@@ -36,9 +36,16 @@ class PostSendReadOnlyTest(unittest.TestCase):
                   "standalone_ack_text_nodes", "editor_ack_text_nodes"}
         data = {k: True for k in booleans}
         data.update({k: 1 for k in counts})
+        data.update({"prompt_ancestors": [{"tag": "DIV", "role": "", "testid": "",
+                                           "classes": ["text-base"]}],
+                     "reply_ancestors": [{"tag": "P", "role": "", "testid": "",
+                                          "classes": []}]})
         self.assertEqual(mod.validate(data), data)
         with self.assertRaises(RuntimeError):
             mod.validate({**data, "message_body": "private"})
+        with self.assertRaises(RuntimeError):
+            mod.validate({**data, "reply_ancestors": [
+                {"tag": "DIV", "role": "", "testid": "private text!", "classes": []}]})
 
     def test_never_clicks_or_navigates(self):
         source = FILE.read_text(encoding="utf-8")

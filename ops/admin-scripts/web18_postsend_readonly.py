@@ -39,14 +39,36 @@ def expression() -> str:
       const count=(body.split(token).length-1);
       const walker=main ? document.createTreeWalker(main,NodeFilter.SHOW_TEXT) : null;
       let n=0,promptNodes=0,ackNodes=0,standaloneAckNodes=0,editorAckNodes=0;
+      const safe = (s,max=64) => typeof s==='string' &&
+        s.length<=max && /^[A-Za-z0-9_-]*$/.test(s) ? s : null;
+      const ancestors = node => {
+        const chain=[];let e=node.parentElement;
+        while(e && chain.length<12) {
+          chain.push({
+            tag:safe(e.tagName,20),
+            role:safe(e.getAttribute('role')||''),
+            testid:safe(e.getAttribute('data-testid')||''),
+            classes:[...e.classList].filter(c=>safe(c)!==null).slice(0,5)
+          });
+          if(e===main)break;
+          e=e.parentElement;
+        }
+        return chain;
+      };
+      let prompt_ancestors=[],reply_ancestors=[];
       while(walker && n<4000) {
         const node=walker.nextNode();if(!node)break;n++;
         const v=node.nodeValue||'';
         if(v.includes(token)) {
           ackNodes++;
-          if(v.includes('This is an authorized one-message connection check'))
+          if(v.includes('This is an authorized one-message connection check')) {
             promptNodes++;
-          if(v.trim()===token)standaloneAckNodes++;
+            if(!prompt_ancestors.length)prompt_ancestors=ancestors(node);
+          }
+          if(v.trim()===token) {
+            standaloneAckNodes++;
+            if(!reply_ancestors.length)reply_ancestors=ancestors(node);
+          }
           if(node.parentElement && node.parentElement.closest('[contenteditable="true"]'))
             editorAckNodes++;
         }
@@ -64,6 +86,8 @@ def expression() -> str:
         prompt_text_nodes:Math.min(99,promptNodes),
         standalone_ack_text_nodes:Math.min(99,standaloneAckNodes),
         editor_ack_text_nodes:Math.min(99,editorAckNodes),
+        prompt_ancestors,
+        reply_ancestors,
         test_prompt_visible:body.includes('This is an authorized one-message connection check'),
         app_root:!!document.querySelector('#__next,#root,#app'),
         role_message_count:Math.min(99,document.querySelectorAll(
@@ -90,11 +114,26 @@ def validate(value) -> dict:
               "testid_turn_count", "message_id_count", "article_count",
               "editor_count", "ack_text_nodes", "prompt_text_nodes",
               "standalone_ack_text_nodes", "editor_ack_text_nodes"}
-    if (type(value) is not dict or set(value) != booleans | counts
+    chains = {"prompt_ancestors", "reply_ancestors"}
+    if (type(value) is not dict or set(value) != booleans | counts | chains
             or any(type(value[k]) is not bool for k in booleans)
             or any(type(value[k]) is not int or
                    not 0 <= value[k] <= (9999 if k == "main_chars" else 99)
-                   for k in counts)):
+                   for k in counts)
+            or any(type(value[k]) is not list or len(value[k]) > 12
+                   for k in chains)
+            or any(type(item) is not dict or set(item) !=
+                   {"tag", "role", "testid", "classes"}
+                   or any(type(item[field]) is not str or len(item[field]) > limit
+                          or re.fullmatch(r"[A-Za-z0-9_-]*", item[field]) is None
+                          for field, limit in (("tag", 20), ("role", 64),
+                                               ("testid", 64)))
+                   or type(item["classes"]) is not list
+                   or len(item["classes"]) > 5
+                   or any(type(c) is not str or len(c) > 64
+                          or re.fullmatch(r"[A-Za-z0-9_-]*", c) is None
+                          for c in item["classes"])
+                   for k in chains for item in value[k])):
         raise RuntimeError("unexpected sanitized conversation DOM shape")
     return value
 
