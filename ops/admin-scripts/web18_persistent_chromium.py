@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import errno
 import os
 from pathlib import Path
 import pwd
@@ -24,6 +25,7 @@ import time
 ROOT = Path("/opt/ai-agent-engine")
 EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 PROFILE = ROOT / "owner-web18-chromium-2"
+PROC = Path("/proc")
 UNIT = "ae-web18-chromium.service"
 UNIT_PATH = Path("/etc/systemd/system") / UNIT
 PROD = ("ae-controller.service", "ae-backup.timer", "ae-host-check.timer")
@@ -71,6 +73,59 @@ def preflight() -> None:
             or stat.S_IMODE(info.st_mode) != 0o700
             or not Path("/usr/bin/chromium").is_file()):
         raise RuntimeError("existing private owner browser profile unavailable; HOLD")
+
+
+def recover_expired_singleton() -> bool:
+    """Remove only a proven orphaned Chromium lock symlink, never profile data.
+
+    Chromium's own POSIX ProcessSingleton::Create replaces the old socket and
+    cookie symlinks after acquiring its lock. We neither touch those symlinks
+    nor their targets. If another process might own the profile, fail closed.
+    """
+    lock = PROFILE / "SingletonLock"
+    if not lock.is_symlink():
+        return False
+    old_target = os.readlink(lock)
+    match = re.fullmatch(r"([A-Za-z0-9._-]{1,100})-([1-9][0-9]{0,8})",
+                         old_target)
+    if not match or match[1] != socket.gethostname():
+        raise RuntimeError("browser lock belongs to unknown host; HOLD")
+    old_pid = int(match[2])
+    try:
+        os.kill(old_pid, 0)
+    except ProcessLookupError:
+        pass
+    else:
+        raise RuntimeError("browser lock PID may still be active; HOLD")
+    # Even a stale PID is not enough: another live process may have reused
+    # this profile without its old lock. Inspect identity only, never log it.
+    for entry in PROC.iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            args = (entry / "cmdline").read_bytes()
+        except FileNotFoundError:
+            continue  # Process exited while enumerating.
+        except OSError as exc:
+            raise RuntimeError("unable to prove browser profile unused; HOLD") from exc
+        if str(PROFILE).encode() in args:
+            raise RuntimeError("another process uses the browser profile; HOLD")
+    link = PROFILE / "SingletonSocket"
+    if link.is_symlink():
+        target = os.readlink(link)
+        if not target.startswith("/tmp/") or len(target.encode()) > 103:
+            raise RuntimeError("browser singleton socket path unexpected; HOLD")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            probe.settimeout(1)
+            status = probe.connect_ex(target)
+        if status not in (errno.ENOENT, errno.ECONNREFUSED):
+            raise RuntimeError("browser singleton socket might be live; HOLD")
+    preflight()
+    if (os.readlink(lock) != old_target
+            or lock.lstat().st_uid != PROFILE.lstat().st_uid):
+        raise RuntimeError("browser singleton ownership changed; HOLD")
+    lock.unlink()  # ONLY the symlink; never its target or profile contents.
+    return True
 
 
 def unit_text() -> str:
@@ -150,12 +205,14 @@ def install() -> None:
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(temp, flags, 0o644)
     created = False
+    stale_lock_recovered = False
     try:
         with os.fdopen(fd, "wb") as out:
             out.write(content)
             out.flush()
             os.fsync(out.fileno())
         preflight()
+        stale_lock_recovered = recover_expired_singleton()
         # link(2) refuses an already installed unit, unlike rename(2) which
         # could overwrite another administrator's concurrent change.
         os.link(temp, UNIT_PATH, follow_symlinks=False)
@@ -198,6 +255,7 @@ def install() -> None:
         "start_on_reboot": True,
         "cdp_loopback_only": True,
         "profile_reused_without_reading": True,
+        "expired_singleton_lock_recovered": stale_lock_recovered,
         "chatgpt_tab_present": has_chatgpt_tab,
         "chatgpt_auth_verified": False,
         "browser_send": False,

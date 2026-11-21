@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import errno
+import socket
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -56,6 +58,58 @@ class PermanentBrowserTests(unittest.TestCase):
             self.assertFalse(unit_path.exists())
             self.assertEqual(command.call_args_list[2].args[0], [
                 "/usr/bin/systemctl", "disable", "--now", mod.UNIT])
+
+    def test_recover_only_dead_lock_and_preserve_socket_and_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "profile"
+            profile.mkdir()
+            proc = Path(directory) / "proc"
+            proc.mkdir()
+            lock = profile / "SingletonLock"
+            lock.symlink_to(socket.gethostname() + "-999999999")
+            sock = profile / "SingletonSocket"
+            sock.symlink_to("/tmp/web18-test-no-listener")
+            important = profile / "Cookies"
+            important.write_text("keep private profile intact")
+            with patch.object(mod, "PROFILE", profile), \
+                    patch.object(mod, "PROC", proc), \
+                    patch.object(mod, "preflight"), \
+                    patch.object(mod.os, "kill", side_effect=ProcessLookupError), \
+                    patch.object(mod.socket, "socket") as open_socket:
+                open_socket.return_value.__enter__.return_value.connect_ex.return_value = errno.ENOENT
+                self.assertTrue(mod.recover_expired_singleton())
+            self.assertFalse(lock.is_symlink())
+            self.assertTrue(sock.is_symlink())
+            self.assertEqual(important.read_text(), "keep private profile intact")
+
+    def test_reject_lock_with_running_pid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory)
+            lock = profile / "SingletonLock"
+            lock.symlink_to(socket.gethostname() + "-999999999")
+            with patch.object(mod, "PROFILE", profile), \
+                    patch.object(mod.os, "kill", return_value=None):
+                with self.assertRaisesRegex(RuntimeError, "PID may still be active"):
+                    mod.recover_expired_singleton()
+            self.assertTrue(lock.is_symlink())
+
+    def test_reject_socket_with_active_listener(self):
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "profile"
+            profile.mkdir()
+            proc = Path(directory) / "proc"
+            proc.mkdir()
+            lock = profile / "SingletonLock"
+            lock.symlink_to(socket.gethostname() + "-999999999")
+            (profile / "SingletonSocket").symlink_to("/tmp/web18-listener")
+            with patch.object(mod, "PROFILE", profile), \
+                    patch.object(mod, "PROC", proc), \
+                    patch.object(mod.os, "kill", side_effect=ProcessLookupError), \
+                    patch.object(mod.socket, "socket") as open_socket:
+                open_socket.return_value.__enter__.return_value.connect_ex.return_value = 0
+                with self.assertRaisesRegex(RuntimeError, "might be live"):
+                    mod.recover_expired_singleton()
+            self.assertTrue(lock.is_symlink())
 
 
 if __name__ == "__main__":
