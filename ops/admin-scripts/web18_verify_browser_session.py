@@ -94,7 +94,9 @@ def read_exact(stream, length: int) -> bytes:
 
 
 def send_frame(sock: socket.socket, payload: bytes) -> None:
-    if len(payload) > 4096:
+    # Current fixed, audited UI selector probe serializes to over 4 KiB.
+    # Permit bounded protocol frames, never arbitrary-size CDP commands.
+    if len(payload) > 8192:
         raise RuntimeError("CDP request too large")
     mask = os.urandom(4)
     header = b"\x81"

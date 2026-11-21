@@ -41,6 +41,16 @@ class BrowserSessionProbeTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             mod.read_exact(BytesIO(b"short"), 10)
 
+    def test_bounded_extended_websocket_request(self):
+        sock = mock.Mock()
+        mod.send_frame(sock, b"x" * 5000)
+        frame = sock.sendall.call_args.args[0]
+        self.assertEqual(frame[:4], b"\x81\xfe\x13\x88")
+        self.assertEqual(len(frame), 5000 + 8)
+        with self.assertRaisesRegex(RuntimeError, "too large"):
+            mod.send_frame(sock, b"x" * 8193)
+        self.assertEqual(sock.sendall.call_count, 1)
+
     def test_unmasked_text_response_parsed(self):
         from io import BytesIO
         self.assertEqual(mod.receive_frame(BytesIO(b'\x81\x08{"id":1}')),
