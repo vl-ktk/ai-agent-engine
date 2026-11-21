@@ -116,6 +116,24 @@ class PickerMenuReadOnlyTests(unittest.TestCase):
             "label_unchanged", "editor_empty_before", "editor_empty_after")))
         self.assertEqual(result["modes"], ["Instant", "Medium", "High"])
 
+    def test_owner_project_subroute_is_allowed_but_conversation_is_not(self):
+        page = FakePicker()
+        page.url += "/project"
+        self.assertTrue(run_child(page)["owner_project_tab"])
+        self.assertEqual((page.clicks, page.escapes), (1, 1))
+        for path in ("/c/12345678-1234-1234-1234-123456789abc",
+                     "/unrelated/c/draft"):
+            foreign = FakePicker()
+            foreign.url += path
+            result = run_child(foreign)
+            self.assertFalse(result["owner_project_tab"])
+            self.assertEqual((foreign.clicks, foreign.escapes), (0, 0))
+        foreign = FakePicker()
+        foreign.url = foreign.url.replace("g-p-6afb16c6a7e4819188b93bda33bccf59",
+                                          "g-p-00000000000000000000000000000000")
+        self.assertFalse(run_child(foreign)["owner_project_tab"])
+        self.assertEqual(foreign.clicks, 0)
+
     def test_unverified_trigger_or_draft_never_clicked(self):
         for page in (FakePicker(haspopup=None), FakePicker(empty=False)):
             with self.subTest(page=page.haspopup):

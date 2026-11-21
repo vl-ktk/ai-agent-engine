@@ -51,7 +51,7 @@ def is_project(url):
   return (u.scheme=="https" and u.netloc=="chatgpt.com"
    and not u.query and not u.fragment and
    (slug==project or slug.startswith(project+"-"))
-   and len(parts)==3)
+   and len(parts)>=3 and "/c/" not in u.path)
  except ValueError:
   return False
 def inspect_menu(page):
