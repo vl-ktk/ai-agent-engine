@@ -37,6 +37,20 @@ def expression() -> str:
       const main=document.querySelector('main');
       const body=main ? main.innerText : '';
       const count=(body.split(token).length-1);
+      const walker=main ? document.createTreeWalker(main,NodeFilter.SHOW_TEXT) : null;
+      let n=0,promptNodes=0,ackNodes=0,standaloneAckNodes=0,editorAckNodes=0;
+      while(walker && n<4000) {
+        const node=walker.nextNode();if(!node)break;n++;
+        const v=node.nodeValue||'';
+        if(v.includes(token)) {
+          ackNodes++;
+          if(v.includes('This is an authorized one-message connection check'))
+            promptNodes++;
+          if(v.trim()===token)standaloneAckNodes++;
+          if(node.parentElement && node.parentElement.closest('[contenteditable="true"]'))
+            editorAckNodes++;
+        }
+      }
       const shown=e=>!!e && e.getClientRects().length>0 &&
         getComputedStyle(e).visibility!=='hidden';
       return {
@@ -46,6 +60,10 @@ def expression() -> str:
         main_visible:shown(main),
         main_chars:Math.min(9999,body.length),
         marker_occurrences:Math.min(99,count),
+        ack_text_nodes:Math.min(99,ackNodes),
+        prompt_text_nodes:Math.min(99,promptNodes),
+        standalone_ack_text_nodes:Math.min(99,standaloneAckNodes),
+        editor_ack_text_nodes:Math.min(99,editorAckNodes),
         test_prompt_visible:body.includes('This is an authorized one-message connection check'),
         app_root:!!document.querySelector('#__next,#root,#app'),
         role_message_count:Math.min(99,document.querySelectorAll(
@@ -70,7 +88,8 @@ def validate(value) -> dict:
                 "challenge_visible", "error_alert", "document_ready"}
     counts = {"main_chars", "marker_occurrences", "role_message_count",
               "testid_turn_count", "message_id_count", "article_count",
-              "editor_count"}
+              "editor_count", "ack_text_nodes", "prompt_text_nodes",
+              "standalone_ack_text_nodes", "editor_ack_text_nodes"}
     if (type(value) is not dict or set(value) != booleans | counts
             or any(type(value[k]) is not bool for k in booleans)
             or any(type(value[k]) is not int or

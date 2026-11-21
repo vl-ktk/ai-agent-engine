@@ -32,7 +32,8 @@ class PostSendReadOnlyTest(unittest.TestCase):
                     "challenge_visible", "error_alert", "document_ready"}
         counts = {"main_chars", "marker_occurrences", "role_message_count",
                   "testid_turn_count", "message_id_count", "article_count",
-                  "editor_count"}
+                  "editor_count", "ack_text_nodes", "prompt_text_nodes",
+                  "standalone_ack_text_nodes", "editor_ack_text_nodes"}
         data = {k: True for k in booleans}
         data.update({k: 1 for k in counts})
         self.assertEqual(mod.validate(data), data)
