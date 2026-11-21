@@ -142,24 +142,25 @@ User=ae-runtime
 Group=ae-runtime
 WorkingDirectory=/home/ae-runtime
 Environment=HOME=/home/ae-runtime
+Environment=USER=ae-runtime
+Environment=LOGNAME=ae-runtime
 Environment=LANG=C.UTF-8
+Environment=AE_WEB18_BROWSER_REV=web18-persistent-v1
 Environment=XDG_RUNTIME_DIR=/run/ae-web18-chromium
 RuntimeDirectory=ae-web18-chromium
 RuntimeDirectoryMode=0700
 UMask=0077
-NoNewPrivileges=yes
 # Chromium's existing ProcessSingleton links use the host /tmp namespace.
 PrivateTmp=no
-ProtectSystem=full
-CapabilityBoundingSet=
-RestrictSUIDSGID=yes
-LockPersonality=yes
+# Retain Chromium's own sandbox. The ae-runtime profile started directly,
+# but exited under the additional systemd restrictions. Their individual
+# effects have not been isolated; match the proven unprivileged launch first.
 KillMode=control-group
 Restart=always
 RestartSec=10
 RuntimeMaxSec=infinity
 TimeoutStopSec=25
-ExecStart=/usr/bin/chromium --headless=new --no-first-run --no-default-browser-check --user-data-dir=/opt/ai-agent-engine/owner-web18-chromium-2 --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 https://chatgpt.com/
+ExecStart=/usr/bin/chromium --headless=new --no-first-run --no-default-browser-check --disable-gpu --user-data-dir=/opt/ai-agent-engine/owner-web18-chromium-2 --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 https://chatgpt.com/
 
 [Install]
 WantedBy=multi-user.target
@@ -250,6 +251,7 @@ def install() -> None:
     print("WEB18_PERSISTENT_CHROMIUM " + json.dumps({
         "status": "PRIVATE_CHROMIUM_PERSISTENT_ACTIVE",
         "unit": UNIT,
+        "browser_service_revision": "web18-persistent-v1",
         "runtime_max_seconds": None,
         "restarts_when_exited": True,
         "start_on_reboot": True,
