@@ -49,6 +49,11 @@ class ModelControlsReadOnlyTests(unittest.TestCase):
         self.assertIn("model_label", expression)
         self.assertIn("effort_label", expression)
         self.assertIn("project_label", expression)
+        # Identity, not equality of labels, proves whether a model button is
+        # being misidentified as an independent reasoning-effort control.
+        self.assertIn("efforts.includes(model)", expression)
+        self.assertIn("efforts.filter(e=>e!==model)", expression)
+        self.assertIn("distinct_effort_count", expression)
         for forbidden in (".click(", ".focus(", ".submit(", ".fill(",
                           "document.cookie", "localStorage", "sessionStorage",
                           "innerHTML", "fetch(", "XMLHttpRequest", "window.open",
@@ -61,6 +66,7 @@ class ModelControlsReadOnlyTests(unittest.TestCase):
         self.assertIn("installer.current_browser_healthy()", source)
         self.assertIn("helper.cdp_read_only_evaluate", source)
         self.assertIn('"effort_selected_verified": False', source)
+        self.assertIn('"independent_effort_control_present":', source)
         self.assertIn('"browser_send": False', source)
         for forbidden in ('"PUT", "/json/new"', "new_page", "page.goto",
                           "os.replace(", "promote_release(", "cookies("):

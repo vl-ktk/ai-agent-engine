@@ -15,8 +15,9 @@ import re
 
 HERE = Path(__file__).resolve().parent
 EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
-FIELDS_BOOL = {"valid_origin", "owner_project_route", "challenge_visible"}
-FIELDS_COUNT = {"model_count", "effort_count", "editor_count",
+FIELDS_BOOL = {"valid_origin", "owner_project_route", "challenge_visible",
+               "model_is_effort_candidate"}
+FIELDS_COUNT = {"model_count", "effort_count", "distinct_effort_count", "editor_count",
                 "project_link_count", "message_count"}
 FIELDS_TEXT = {"model_label", "model_aria", "model_testid", "effort_label",
                "effort_aria", "effort_testid", "project_label"}
@@ -43,6 +44,7 @@ def expression() -> str:
         /reasoning|thinking|effort/i.test(b.getAttribute('data-testid')||'') ||
         /^(instant|thinking|extended thinking|auto|standard|advanced)$/i.test(text(b)));
       const effort=efforts.length===1 ? efforts[0] : null;
+      const independentEfforts=efforts.filter(e=>e!==model);
       const projectLinks=[...document.querySelectorAll('a[href*="'+id+'"]')]
         .filter(shown);
       const project=projectLinks.length===1 ? projectLinks[0] : null;
@@ -56,6 +58,8 @@ def expression() -> str:
         model_aria:model ? safe(model.getAttribute('aria-label')) : null,
         model_testid:model ? safe(model.getAttribute('data-testid')) : null,
         effort_count:Math.min(99,efforts.length),
+        model_is_effort_candidate:!!model && efforts.includes(model),
+        distinct_effort_count:Math.min(99,independentEfforts.length),
         effort_label:effort ? safe(text(effort)) : null,
         effort_aria:effort ? safe(effort.getAttribute('aria-label')) : null,
         effort_testid:effort ? safe(effort.getAttribute('data-testid')) : null,
@@ -122,6 +126,7 @@ def main() -> None:
     print("WEB18_MODEL_UI_READONLY " + json.dumps({
         "status": "VISIBLE_MODEL_CONTROL_FOUND" if ready else "MODEL_UI_HOLD",
         "ui": result, "effort_selected_verified": False,
+        "independent_effort_control_present": result["distinct_effort_count"] > 0,
         "conversation_pinned": False, "browser_send": False,
         "browser_navigation": False, "conversation_text_read": False,
         "browser_profile_read": False, "production_unchanged": True,
