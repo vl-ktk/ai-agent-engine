@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
+import stat
 from subprocess import CompletedProcess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -76,6 +79,16 @@ class UnlimitedGuiTests(unittest.TestCase):
         self.assertEqual(called.call_args.args[0], [
             "/usr/sbin/runuser", "-u", "ae-runtime", "--",
             "/usr/bin/test", "-r", "/run/private/Xauthority"])
+
+    def test_runtime_parent_is_traversable_despite_owner_umask(self):
+        with tempfile.TemporaryDirectory() as parent:
+            runtime = Path(parent) / "private-xorg-parent"
+            old_umask = os.umask(0o077)
+            try:
+                mod.prepare_runtime_dir(runtime)
+                self.assertEqual(stat.S_IMODE(runtime.stat().st_mode), 0o755)
+            finally:
+                os.umask(old_umask)
 
     def test_browser_launch_matches_previous_gui_and_is_bounded(self):
         source = SOURCE.read_text(encoding="utf-8")

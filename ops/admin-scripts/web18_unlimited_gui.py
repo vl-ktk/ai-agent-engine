@@ -102,6 +102,12 @@ def x11_auth_readable(auth: Path) -> bool:
                     "/usr/bin/test", "-r", str(auth)], timeout=8)
 
 
+def prepare_runtime_dir(runtime: Path) -> None:
+    """The owner runner has umask 077; user needs traverse-only parent."""
+    runtime.mkdir(mode=0o755)
+    runtime.chmod(0o755)  # mkdir mode is masked by the owner runner's umask.
+
+
 def start_unit(unit: str, args: list[str], *, user: str | None = None,
                env: dict[str, str] | None = None) -> None:
     cmd = ["/usr/bin/systemd-run", "--unit=" + unit,
@@ -146,7 +152,7 @@ def main() -> None:
     x11_root_works = False
     x11_auth_file_readable = False
     try:
-        runtime.mkdir(mode=0o755)
+        prepare_runtime_dir(runtime)
         xdg = runtime / "xdg-runtime"
         xdg.mkdir(mode=0o700)
         os.chown(xdg, account.pw_uid, account.pw_gid)
