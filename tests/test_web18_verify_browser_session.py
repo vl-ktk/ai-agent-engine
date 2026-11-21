@@ -60,6 +60,8 @@ class BrowserSessionProbeTest(unittest.TestCase):
         self.assertIn("generic_editor_visible", source)
         self.assertIn("sendish_button_count", source)
         self.assertIn("current_engine_project_link", source)
+        self.assertIn("new_chat_named_controls", source)
+        self.assertIn("new_chat_testid_controls", source)
         self.assertIn("title_challenge", source)
         self.assertIn("user_menu_marker_present", source)
         for forbidden in ("Network.getCookies", "Storage.getCookies",

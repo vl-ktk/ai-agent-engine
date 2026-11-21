@@ -174,6 +174,14 @@ def probe_ui(websocket_url: str) -> dict:
           'a[href*="g-p-6afb16c6a7e4819188b93bda33bccf59"]'),
         model_controls: Math.min(99, document.querySelectorAll(
           'button[data-testid*="model"], button[aria-label*="model"]').length),
+        new_chat_named_controls: Math.min(99, document.querySelectorAll(
+          'button[aria-label="New chat"], a[aria-label="New chat"], ' +
+          'button[aria-label="Новый чат"], a[aria-label="Новый чат"]').length),
+        new_chat_testid_controls: Math.min(99, document.querySelectorAll(
+          '[data-testid*="new-chat"], [data-testid*="create-chat"]').length),
+        project_new_chat_links: Math.min(99, document.querySelectorAll(
+          'a[href*="/g/g-p-"][href*="/new"], ' +
+          'a[href*="/project/"][href*="/new"]').length),
         form_count: Math.min(99, document.querySelectorAll('form').length),
         iframe_count: Math.min(99, document.querySelectorAll('iframe').length),
         button_count: Math.min(99, document.querySelectorAll('button').length),
@@ -228,7 +236,8 @@ def probe_ui(websocket_url: str) -> dict:
                 integer_fields = {"generic_editable_count", "form_count",
                                   "iframe_count", "button_count", "script_count",
                                   "sendish_button_count", "project_sidebar_links",
-                                  "model_controls"}
+                                  "model_controls", "new_chat_named_controls",
+                                  "new_chat_testid_controls", "project_new_chat_links"}
                 bool_fields = {
                     "valid_origin", "home_route", "auth_route", "project_route",
                     "conversation_route", "title_chatgpt", "title_challenge",
