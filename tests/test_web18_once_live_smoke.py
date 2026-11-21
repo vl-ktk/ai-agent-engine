@@ -25,6 +25,8 @@ class OneLiveSmokeTest(unittest.TestCase):
         self.assertIn("emptyChat", mod.common_js())
         self.assertIn(mod.PROMPT, mod.send_once_js())
         self.assertIn(mod.PROMPT, mod.ready_to_send_js())
+        self.assertIn('button[aria-label*="Send"]', mod.SEND)
+        self.assertIn('button[aria-label*="Отправ"]', mod.SEND)
         self.assertEqual(source.count("send[0].click()"), 1)
         self.assertNotIn("page.reload(", source)
         self.assertNotIn("Network.getCookies", source)

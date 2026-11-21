@@ -26,7 +26,11 @@ PROMPT = ("This is an authorized one-message connection check in the "
           "nothing else: " + ACK)
 SELECTOR = '[contenteditable="true"][role="textbox"]'
 MODEL = 'button[data-testid*="model"], button[aria-label*="model"]'
-SEND = 'button[data-testid="send-button"], button[aria-label="Send prompt"]'
+# The live 21.11.2026 draft probe found one enabled aria-labeled Send
+# control, but neither legacy exact "Send prompt" nor data-testid="send-button".
+# Still require precisely ONE visible enabled candidate at dispatch time.
+SEND = ('button[data-testid="send-button"], '
+        'button[aria-label*="Send"], button[aria-label*="Отправ"]')
 
 
 def cdpcall(ws: str, method: str, params: dict, funcs: dict):
