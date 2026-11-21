@@ -53,8 +53,8 @@ def unit_unlimited(unit: str) -> bool:
     return result.returncode == 0 and result.stdout.strip() == "infinity"
 
 
-def systemd_flags(unit: str) -> dict[str, bool]:
-    """Return finite boolean diagnostics; never emit unit text or journals."""
+def systemd_flags(unit: str) -> dict[str, bool | int | None]:
+    """Only boolean/byte-sized exit diagnostics; never emit unit text."""
     result = subprocess.run(
         ["/usr/bin/systemctl", "show", unit,
          "--property=ActiveState,Result,MainPID,ExecMainStatus,NRestarts"],
@@ -62,6 +62,9 @@ def systemd_flags(unit: str) -> dict[str, bool]:
         timeout=8, check=False)
     values = dict(line.split("=", 1) for line in result.stdout.splitlines()
                   if line.count("=") == 1) if result.returncode == 0 else {}
+    exit_string = values.get("ExecMainStatus", "")
+    exit_code = int(exit_string) if (exit_string.isdecimal()
+                                     and int(exit_string) <= 255) else None
     return {
         "active": values.get("ActiveState") == "active",
         "failed": values.get("ActiveState") == "failed",
@@ -70,9 +73,24 @@ def systemd_flags(unit: str) -> dict[str, bool]:
         "main_pid_running": values.get("MainPID", "0").isdecimal()
         and int(values.get("MainPID", "0")) > 0,
         "main_exit_zero": values.get("ExecMainStatus") == "0",
+        "exit_status": exit_code,
         "restarted": values.get("NRestarts", "0").isdecimal()
         and int(values.get("NRestarts", "0")) > 0,
     }
+
+
+def x11_accessible(env: dict[str, str]) -> tuple[bool, bool]:
+    """A read-only X11 handshake as ae-runtime, without screen/profile data."""
+    runuser = Path("/usr/sbin/runuser")
+    xset = Path("/usr/bin/xset")
+    xdpyinfo = Path("/usr/bin/xdpyinfo")
+    probe = xset if xset.is_file() else xdpyinfo
+    if not runuser.is_file() or not probe.is_file():
+        return False, False
+    cmd = [str(runuser), "-u", "ae-runtime", "--", "/usr/bin/env",
+           *[key + "=" + value for key, value in env.items()], str(probe)]
+    cmd.extend(["q"] if probe == xset else ["-display", DISPLAY])
+    return True, command(cmd, timeout=10)
 
 
 def start_unit(unit: str, args: list[str], *, user: str | None = None,
@@ -114,6 +132,8 @@ def main() -> None:
         raise RuntimeError("browser runtime already exists; HOLD")
     account = pwd.getpwnam("ae-runtime")
     started: list[str] = []
+    x11_probe_available = False
+    x11_auth_works = False
     try:
         runtime.mkdir(mode=0o755)
         xdg = runtime / "xdg-runtime"
@@ -141,6 +161,7 @@ def main() -> None:
             time.sleep(.5)
         else:
             raise RuntimeError("unlimited Xorg not healthy")
+        x11_probe_available, x11_auth_works = x11_accessible(environment)
         started.append(names[1] + ".service")
         start_unit(names[1], ["/usr/bin/openbox"], user="ae-runtime",
                    env=environment)
@@ -178,6 +199,8 @@ def main() -> None:
                     "units": [systemd_flags(unit) for unit in started],
                     "unlimited": [unit_unlimited(unit) for unit in started],
                     "x_socket_present": XSOCKET.is_socket(),
+                    "x11_probe_available": x11_probe_available,
+                    "x11_auth_works": x11_auth_works,
                     "cdp_port_reachable": gui.port_busy(),
                     "chatgpt_tab_present": gui.chatgpt_tab_present(),
                 }, sort_keys=True, separators=(",", ":")), flush=True)

@@ -49,7 +49,20 @@ class UnlimitedGuiTests(unittest.TestCase):
         self.assertTrue(flags["failed"])
         self.assertTrue(flags["restarted"])
         self.assertTrue(flags["result_exit_code"])
-        self.assertTrue(all(type(value) is bool for value in flags.values()))
+        self.assertEqual(flags["exit_status"], 1)
+        self.assertTrue(all(type(value) is bool for key, value in flags.items()
+                            if key != "exit_status"))
+
+    def test_x11_probe_is_read_only_and_unprivileged(self):
+        with patch.object(mod.Path, "is_file", return_value=True):
+            with patch.object(mod, "command", return_value=True) as called:
+                self.assertEqual(mod.x11_accessible({"DISPLAY": ":18"}),
+                                 (True, True))
+        args = called.call_args.args[0]
+        self.assertEqual(args[:5], ["/usr/sbin/runuser", "-u", "ae-runtime",
+                                    "--", "/usr/bin/env"])
+        self.assertIn("DISPLAY=:18", args)
+        self.assertEqual(args[-2:], ["/usr/bin/xset", "q"])
 
     def test_browser_launch_matches_previous_gui_and_is_bounded(self):
         source = SOURCE.read_text(encoding="utf-8")
