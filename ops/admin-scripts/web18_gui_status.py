@@ -23,7 +23,7 @@ GUI = ("aeweb18-cde71037-xorg.service",
 FIELDS = ("ActiveState", "SubState", "Result", "RuntimeMaxUSec")
 
 
-def unit_status(unit: str) -> dict[str, str]:
+def unit_status(unit: str) -> dict[str, bool]:
     if unit not in PROD + GUI:
         raise ValueError("unit outside owner WEB-18 scope")
     command = ["/usr/bin/systemctl", "show", unit, "--no-pager",
@@ -34,19 +34,20 @@ def unit_status(unit: str) -> dict[str, str]:
         raise RuntimeError("unit status unavailable")
     parsed = dict(line.split("=", 1) for line in result.stdout.splitlines()
                   if "=" in line)
-    if (set(parsed) != set(FIELDS)
-            or parsed["ActiveState"] not in
-            {"active", "inactive", "failed", "activating", "deactivating",
-             "reloading", "maintenance", "refreshing"}
-            or re.fullmatch(r"[a-z-]{1,40}", parsed["SubState"]) is None
-            or parsed["Result"] not in
-            {"success", "timeout", "exit-code", "signal", "core-dump",
-             "watchdog", "resources", "protocol", "start-limit-hit",
-             "oom-kill", "exec-condition", "dependency", ""}
-            or re.fullmatch(r"(?:[0-9]+(?:us|ms|s|min|h|d|y)?|infinity)",
-                            parsed["RuntimeMaxUSec"]) is None):
+    if ("ActiveState" not in parsed or not set(parsed).issubset(FIELDS)
+            or any(len(value) > 128 for value in parsed.values())):
         raise RuntimeError("untrusted unit state shape")
-    return parsed
+    # Only fixed booleans leave the host; unknown systemd formatting and
+    # human-oriented values are never echoed or mistaken for proof of health.
+    return {
+        "active": parsed["ActiveState"] == "active",
+        "inactive": parsed["ActiveState"] == "inactive",
+        "failed": parsed["ActiveState"] == "failed",
+        "result_timeout": parsed.get("Result") == "timeout",
+        "result_success": parsed.get("Result") == "success",
+        "runtime_bounded": parsed.get("RuntimeMaxUSec") not in
+                           (None, "", "infinity"),
+    }
 
 
 def main() -> None:
@@ -60,8 +61,8 @@ def main() -> None:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as connection:
         connection.settimeout(1)
         cdp_listening = connection.connect_ex(("127.0.0.1", 9222)) == 0
-    prod_active = all(units[name]["ActiveState"] == "active" for name in PROD)
-    gui_active = all(units[name]["ActiveState"] == "active" for name in GUI)
+    prod_active = all(units[name]["active"] for name in PROD)
+    gui_active = all(units[name]["active"] for name in GUI)
     result = {
         "status": "OWNER_GUI_READY" if current_ok and prod_active and gui_active
                   and cdp_listening else "OWNER_GUI_HOLD",

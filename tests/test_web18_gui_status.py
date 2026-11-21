@@ -23,19 +23,24 @@ class GUIStatusTests(unittest.TestCase):
         with patch.object(mod.subprocess, "run", return_value=SimpleNamespace(
                 returncode=0, stdout=output)) as call:
             observed = mod.unit_status(mod.GUI[0])
-        self.assertEqual(observed["Result"], "timeout")
+        self.assertTrue(observed["result_timeout"])
+        self.assertTrue(observed["inactive"])
         self.assertEqual(call.call_args.args[0][:3], [
             "/usr/bin/systemctl", "show", mod.GUI[0]])
         with self.assertRaises(ValueError):
             mod.unit_status("ssh.service")
 
-    def test_unknown_or_leaky_systemd_values_rejected(self):
+    def test_private_unit_values_never_echoed(self):
         with patch.object(mod.subprocess, "run", return_value=SimpleNamespace(
                 returncode=0, stdout=("ActiveState=inactive\nSubState=dead\n"
                                           "Result=private session text\n"
                                           "RuntimeMaxUSec=2h\n"))):
-            with self.assertRaises(RuntimeError):
-                mod.unit_status(mod.GUI[0])
+            observed = mod.unit_status(mod.GUI[0])
+            self.assertEqual(set(observed), {"active", "inactive", "failed",
+                                             "result_timeout", "result_success",
+                                             "runtime_bounded"})
+            self.assertTrue(all(type(v) is bool for v in observed.values()))
+            self.assertNotIn("private", repr(observed))
 
     def test_no_browser_or_service_mutation(self):
         source = SOURCE.read_text(encoding="utf-8")
