@@ -1,4 +1,12 @@
-# HANDOFF — 21.11.2026 / WEB-18 BLOCKED НА РЕАЛЬНОМ NETCUP
+# HANDOFF — 21.11.2026 / WEB-18: РАЗРЕШЕНИЕ ВЛАДЕЛЬЦА ЗАФИКСИРОВАНО, NETCUP READINESS PASS
+
+**Подтверждение Владислава 21.11.2026:** владелец прямо сообщил, что разрешение на намеченное подключение ChatGPT через браузер **уже было получено ранее**, и поручил считать этот вопрос решённым в рабочем плане, продолжить WEB-18 непосредственно на действующем Netcup, без отдельного тестового сервера и без платного API. **Эта запись подтверждает заявление и волю владельца;** в переданных исходниках нет текста/идентификатора/сферы действия разрешения самого OpenAI, поэтому нельзя приписать ему конкретные условия или выдать независимо проверенный `POLICY_GO`. Право владельца на работы на собственном сервере подтверждено; статус разрешения провайдера — `OWNER_ATTESTED / DOCUMENT_NOT_ON_FILE`.
+
+**Фактически выполненная новая работа WEB-18:** source [f4ae730](https://github.com/vl-ktk/ai-agent-engine/commit/f4ae7306208f551c32d1f2d49e869d7f1aa67bc4) — проверяемый read-only `ops/admin-scripts/web18_netcup_readiness.py` и пять unit tests; единичный owner-request [e9afc19](https://github.com/vl-ktk/ai-agent-engine/commit/e9afc1981afe0f5decefe042741a576ab8e263b0) исполнен на **рабочем Netcup**: [Actions #44912163882](https://github.com/vl-ktk/ai-agent-engine/actions/runs/44912163882) `SUCCESS`, фактический маркер `WEB18_NETCUP_READINESS_PASS`. Все три службы active, текущий release `0e04af007375d82daf8f7d3b36c71abb0c784e0b`, SQLite task `v14`, `quick_check=PASS`, установленный резервный хук соответствует reviewed v14–v17, **один существующий** snapshot успешно verified и восстановлен в отдельный временный каталог. **Production unchanged:** нет изменений SQLite, сервисов, release, секретов, нет browser ChatGPT send и платного API. Локально **1321 tests OK (3 skipped)**, новая пятёрка PASS; полный GitHub Linux suite прошёл внутри admin workflow. Предыдущий live release одновременно rollback ID; новый production release не создавался. WEB-18 остаётся `[ ] PARTIAL / NO LIVE GPT`, WEB-19 не начинать.
+
+---
+
+# АРХИВ HANDOFF — 21.11.2026 / WEB-18 ПЕРВАЯ ПРОВЕРКА
 
 **Решение владельца:** удалить WEB-17 из действующего плана и перейти прямо к WEB-18 на **рабочем Netcup**, без промежуточного отдельного тестового хоста. Номера WEB-18…20 не перенумерованы; после удаления остаётся 19 внутренних WEB-пунктов, из них 16 закрыты только как source/offline/mock. **Source baseline/rollback перед этой документационной правкой:** GitHub `main` после status-запроса `7befaa81cd8f02a41900d86b54dc903124a52cb5`. Код `0.3.41a0` не менялся и не выкладывался на сервер.
 
