@@ -53,6 +53,28 @@ def unit_unlimited(unit: str) -> bool:
     return result.returncode == 0 and result.stdout.strip() == "infinity"
 
 
+def systemd_flags(unit: str) -> dict[str, bool]:
+    """Return finite boolean diagnostics; never emit unit text or journals."""
+    result = subprocess.run(
+        ["/usr/bin/systemctl", "show", unit,
+         "--property=ActiveState,Result,MainPID,ExecMainStatus,NRestarts"],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        timeout=8, check=False)
+    values = dict(line.split("=", 1) for line in result.stdout.splitlines()
+                  if line.count("=") == 1) if result.returncode == 0 else {}
+    return {
+        "active": values.get("ActiveState") == "active",
+        "failed": values.get("ActiveState") == "failed",
+        "result_exit_code": values.get("Result") == "exit-code",
+        "result_success": values.get("Result") == "success",
+        "main_pid_running": values.get("MainPID", "0").isdecimal()
+        and int(values.get("MainPID", "0")) > 0,
+        "main_exit_zero": values.get("ExecMainStatus") == "0",
+        "restarted": values.get("NRestarts", "0").isdecimal()
+        and int(values.get("NRestarts", "0")) > 0,
+    }
+
+
 def start_unit(unit: str, args: list[str], *, user: str | None = None,
                env: dict[str, str] | None = None) -> None:
     cmd = ["/usr/bin/systemd-run", "--unit=" + unit,
@@ -148,6 +170,19 @@ def main() -> None:
             raise RuntimeError("GUI browser failed short stability check; HOLD")
         browser.baseline()
     except Exception:
+        if started:
+            # Capture only fixed booleans BEFORE stopping our failed units.
+            # No journal/profile/tab text, process argv or credentials leave host.
+            try:
+                print("WEB18_UNLIMITED_GUI_HEALTH " + json.dumps({
+                    "units": [systemd_flags(unit) for unit in started],
+                    "unlimited": [unit_unlimited(unit) for unit in started],
+                    "x_socket_present": XSOCKET.is_socket(),
+                    "cdp_port_reachable": gui.port_busy(),
+                    "chatgpt_tab_present": gui.chatgpt_tab_present(),
+                }, sort_keys=True, separators=(",", ":")), flush=True)
+            except Exception:
+                pass  # A diagnostics failure must not prevent scoped rollback.
         for unit in reversed(started):
             command(["/usr/bin/systemctl", "stop", unit], timeout=20)
         if (runtime.is_dir() and not runtime.is_symlink()

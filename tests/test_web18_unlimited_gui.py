@@ -40,6 +40,17 @@ class UnlimitedGuiTests(unittest.TestCase):
                 args=[], returncode=0, stdout="2h\n")):
             self.assertFalse(mod.unit_unlimited("private-xorg.service"))
 
+    def test_systemd_failure_diagnostics_only_boolean_values(self):
+        status = ("ActiveState=failed\nResult=exit-code\nMainPID=0\n"
+                  "ExecMainStatus=1\nNRestarts=2\n")
+        with patch.object(mod.subprocess, "run", return_value=CompletedProcess(
+                args=[], returncode=0, stdout=status)):
+            flags = mod.systemd_flags("private-chromium.service")
+        self.assertTrue(flags["failed"])
+        self.assertTrue(flags["restarted"])
+        self.assertTrue(flags["result_exit_code"])
+        self.assertTrue(all(type(value) is bool for value in flags.values()))
+
     def test_browser_launch_matches_previous_gui_and_is_bounded(self):
         source = SOURCE.read_text(encoding="utf-8")
         for required in ('"/usr/lib/xorg/Xorg"', '"/usr/bin/openbox"',
