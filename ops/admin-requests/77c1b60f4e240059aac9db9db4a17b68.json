@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "77c1b60f4e240059aac9db9db4a17b68",
+  "source_sha": "0c17f72b97ea53c9d2b07409b36b70e8f5c482c4",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_stage_cdp_release.py",
+  "script_sha256": "1414750c9c799394f47c97a1579f6e1b01e68999ece2c82cc7580d00db389716"
+}
