@@ -69,10 +69,23 @@ class CleanupTests(unittest.TestCase):
         self.assertTrue(candidate.closed)
         self.assertEqual(result["after_count"], 2)
 
+    def test_closes_correct_page_regardless_of_cdp_page_order(self):
+        for order in ((2, 0, 1), (1, 2, 0), (1, 0, 2)):
+            with self.subTest(order=order):
+                context, candidate = context_with_temporary()
+                originals = context.pages[:2]
+                context.pages = [context.pages[index] for index in order]
+                result = run_child(context)
+                self.assertTrue(result["candidate_closed"])
+                self.assertTrue(result["two_original_tabs_preserved"])
+                self.assertCountEqual(context.pages, originals)
+                self.assertTrue(candidate.closed)
+
     def test_ambiguity_holds_and_does_not_close(self):
         scenarios = (
             {"original_age": 300000},
             {"candidate_age": 2200000},
+            {"original_age": 120000},
             {"candidate_draft": False},
             {"candidate_route": "https://chatgpt.com/g/foreign"},
         )

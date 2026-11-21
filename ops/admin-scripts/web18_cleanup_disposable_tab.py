@@ -24,7 +24,8 @@ BOOL_FIELDS = frozenset(("one_context", "three_tabs", "originals_verified",
                          "original_draft_present", "candidate_verified",
                          "candidate_is_newer", "candidate_closed",
                          "two_original_tabs_preserved", "original_draft_after"))
-COUNT_FIELDS = frozenset(("before_count", "after_count"))
+COUNT_FIELDS = frozenset(("before_count", "after_count", "home_count",
+                          "project_count"))
 
 
 CHILD_PROBE = r'''import json
@@ -35,7 +36,7 @@ out={"one_context":False,"three_tabs":False,"originals_verified":False,
  "original_draft_present":False,"candidate_verified":False,
  "candidate_is_newer":False,"candidate_closed":False,
  "two_original_tabs_preserved":False,"original_draft_after":False,
- "before_count":0,"after_count":0}
+ "before_count":0,"after_count":0,"home_count":0,"project_count":0}
 def is_home(address):
  try:
   u=urlsplit(address)
@@ -66,46 +67,48 @@ with sync_playwright() as p:
   out["before_count"]=min(99,len(pages))
   out["three_tabs"]=len(pages)==3
   if out["three_tabs"]:
-   originals=pages[:2]
-   candidate=pages[2]
-   original_urls=[page.url for page in originals]
-   homes=[page for page in originals if is_home(page.url)]
-   projects=[page for page in originals if is_project(page.url)]
-   out["originals_verified"]=(len(homes)==1 and len(projects)==1)
-   out["candidate_verified"]=(out["originals_verified"]
-    and is_project(candidate.url) and candidate is not projects[0])
-   if out["originals_verified"] and out["candidate_verified"]:
-    original=projects[0]
-    editor=original.locator('[contenteditable="true"][role="textbox"]')
-    other=candidate.locator('[contenteditable="true"][role="textbox"]')
+   homes=[page for page in pages if is_home(page.url)]
+   projects=[page for page in pages if is_project(page.url)]
+   out["home_count"]=min(99,len(homes))
+   out["project_count"]=min(99,len(projects))
+   out["originals_verified"]=(len(homes)==1 and len(projects)==2)
+   if out["originals_verified"]:
     try:
+     age0=age_ms(projects[0])
+     age1=age_ms(projects[1])
+     if age0 is None or age1 is None or age0==age1:
+      raise RuntimeError("page ages cannot distinguish original")
+     original,candidate=(projects if age0>age1 else projects[::-1])
+     old_age,new_age=(max(age0,age1),min(age0,age1))
+     originals=[homes[0],original]
+     original_urls=[page.url for page in originals]
+     out["candidate_verified"]=(candidate is not original and
+      is_project(original.url) and is_project(candidate.url))
+     editor=original.locator('[contenteditable="true"][role="textbox"]')
+     other=candidate.locator('[contenteditable="true"][role="textbox"]')
      out["original_draft_present"]=(editor.count()==1 and
       editor.evaluate("e => !!(e.textContent||'').trim()") is True)
      candidate_draft=(other.count()==1 and
       other.evaluate("e => !!(e.textContent||'').trim()") is True)
-     old_age=age_ms(original)
-     new_age=age_ms(candidate)
      # The old owner tab predates the temporary tab by at least 10 minutes.
-     # A fresh unrelated or reordered tab never satisfies all these guards.
+     # Candidate must also have been opened less than 30 minutes ago.
      out["candidate_is_newer"]=(old_age is not None and new_age is not None
       and old_age-new_age>=600000 and new_age<=1800000)
-     if (out["original_draft_present"] and candidate_draft and
+     if (out["candidate_verified"] and out["original_draft_present"] and
+         candidate_draft and
          out["candidate_is_newer"]):
       candidate.close(run_before_unload=False)
       out["candidate_closed"]=True
-    except Exception:
-     pass
-   current=list(context.pages)
-   out["after_count"]=min(99,len(current))
-   out["two_original_tabs_preserved"]=(len(current)==2 and
-    all(current[i] is originals[i] and current[i].url==original_urls[i]
-     for i in range(2)))
-   if out["originals_verified"]:
-    try:
+     current=list(context.pages)
+     out["two_original_tabs_preserved"]=(len(current)==2 and
+      all(any(page is original_page and page.url==url
+       for page in current) for original_page,url in zip(originals,original_urls)))
      out["original_draft_after"]=(editor.count()==1 and
       editor.evaluate("e => !!(e.textContent||'').trim()") is True)
     except Exception:
      pass
+   current=list(context.pages)
+   out["after_count"]=min(99,len(current))
 print("WEB18_DISPOSABLE_CLEANUP_CHILD "+json.dumps(
  out,sort_keys=True,separators=(",",":")))
 '''
