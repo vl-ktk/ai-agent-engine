@@ -129,9 +129,55 @@ def receive_frame(stream) -> dict | None:
     return result if type(result) is dict else None
 
 
+def cdp_read_only_evaluate(websocket_url: str, expression: str):
+    """Run a fixed, source-reviewed selector expression on local Chromium."""
+    parsed = urlsplit(websocket_url)
+    if (parsed.scheme != "ws" or parsed.netloc != "127.0.0.1:9222"
+            or not re.fullmatch(r"/devtools/page/[A-Za-z0-9-]{8,100}", parsed.path)
+            or parsed.query or parsed.fragment):
+        raise RuntimeError("untrusted local CDP evaluation target")
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    expected_accept = base64.b64encode(hashlib.sha1(
+        (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")
+    ).digest()).decode("ascii")
+    with socket.create_connection(("127.0.0.1", PORT), timeout=8) as sock:
+        sock.settimeout(8)
+        with sock.makefile("rb") as stream:
+            request = (f"GET {parsed.path} HTTP/1.1\r\n"
+                       f"Host: 127.0.0.1:{PORT}\r\n"
+                       "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                       f"Sec-WebSocket-Key: {key}\r\n"
+                       "Sec-WebSocket-Version: 13\r\n\r\n")
+            sock.sendall(request.encode("ascii"))
+            status = stream.readline(1024)
+            headers = {}
+            for _ in range(32):
+                line = stream.readline(2048)
+                if line in (b"\r\n", b"\n"):
+                    break
+                if b":" not in line:
+                    raise RuntimeError("invalid local CDP upgrade")
+                name, value = line.split(b":", 1)
+                headers[name.decode("ascii").lower()] = value.strip().decode("ascii")
+            if (b" 101 " not in status or headers.get("sec-websocket-accept")
+                    != expected_accept):
+                raise RuntimeError("local CDP websocket refused inspection")
+            payload = {"id": 918, "method": "Runtime.evaluate", "params": {
+                "expression": expression, "returnByValue": True,
+                "awaitPromise": False, "silent": True}}
+            send_frame(sock, json.dumps(payload).encode("utf-8"))
+            for _ in range(24):
+                reply = receive_frame(stream)
+                if reply is None or reply.get("id") != 918:
+                    continue
+                if "exceptionDetails" in reply.get("result", {}):
+                    raise RuntimeError("local CDP selector expression failed")
+                return reply.get("result", {}).get("result", {}).get("value")
+    raise RuntimeError("local CDP UI verification timed out")
+
+
 def probe_ui(websocket_url: str) -> dict:
     """Evaluate only selector presence/visibility, without page text."""
-    parsed = urlsplit(websocket_url)
     expression = """(() => {
       const shown = e => !!e && e.getClientRects().length > 0 &&
         getComputedStyle(e).visibility !== 'hidden';
@@ -200,65 +246,29 @@ def probe_ui(websocket_url: str) -> dict:
         document_ready: document.readyState === 'complete'
       };
     })()"""
-    key = base64.b64encode(os.urandom(16)).decode("ascii")
-    expected_accept = base64.b64encode(hashlib.sha1(
-        (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")
-    ).digest()).decode("ascii")
-    with socket.create_connection(("127.0.0.1", PORT), timeout=8) as sock:
-        sock.settimeout(8)
-        with sock.makefile("rb") as stream:
-            request = (f"GET {parsed.path} HTTP/1.1\r\n"
-                       f"Host: 127.0.0.1:{PORT}\r\n"
-                       "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-                       f"Sec-WebSocket-Key: {key}\r\n"
-                       "Sec-WebSocket-Version: 13\r\n\r\n")
-            sock.sendall(request.encode("ascii"))
-            status = stream.readline(1024)
-            headers = {}
-            for _ in range(32):
-                line = stream.readline(2048)
-                if line in (b"\r\n", b"\n"):
-                    break
-                if b":" not in line:
-                    raise RuntimeError("invalid local CDP upgrade")
-                name, value = line.split(b":", 1)
-                headers[name.decode("ascii").lower()] = value.strip().decode("ascii")
-            if (b" 101 " not in status or headers.get("sec-websocket-accept")
-                    != expected_accept):
-                raise RuntimeError("local CDP websocket refused inspection")
-            payload = {"id": 918, "method": "Runtime.evaluate", "params": {
-                "expression": expression, "returnByValue": True,
-                "awaitPromise": False, "silent": True}}
-            send_frame(sock, json.dumps(payload).encode("utf-8"))
-            for _ in range(24):
-                reply = receive_frame(stream)
-                if reply is None or reply.get("id") != 918:
-                    continue
-                result = reply.get("result", {}).get("result", {}).get("value")
-                integer_fields = {"generic_editable_count", "form_count",
-                                  "iframe_count", "button_count", "script_count",
-                                  "sendish_button_count", "project_sidebar_links",
-                                  "model_controls", "new_chat_named_controls",
-                                  "new_chat_testid_controls", "project_new_chat_links"}
-                bool_fields = {
-                    "valid_origin", "home_route", "auth_route", "project_route",
-                    "conversation_route", "title_chatgpt", "title_challenge",
-                    "title_login", "app_root_present", "main_present",
-                    "nav_present", "challenge_marker_present",
-                    "user_menu_marker_present", "composer_visible",
-                    "send_button_visible", "login_button_visible", "document_ready",
-                    "generic_editor_visible", "editor_is_div", "editor_role_textbox",
-                    "editor_data_lexical", "editor_inside_form",
-                    "editor_is_prosemirror", "sendish_button_visible",
-                    "sendish_button_disabled", "current_engine_project_link"}
-                if (type(result) is not dict or set(result) !=
-                        bool_fields | integer_fields
-                        or any(type(result[field]) is not bool for field in bool_fields)
-                        or any(type(result[field]) is not int or not 0 <= result[field] <= 99
-                               for field in integer_fields)):
-                    raise RuntimeError("unexpected CDP UI verification response")
-                return result
-    raise RuntimeError("local CDP UI verification timed out")
+    result = cdp_read_only_evaluate(websocket_url, expression)
+    integer_fields = {"generic_editable_count", "form_count", "iframe_count",
+                      "button_count", "script_count", "sendish_button_count",
+                      "project_sidebar_links", "model_controls",
+                      "new_chat_named_controls", "new_chat_testid_controls",
+                      "project_new_chat_links"}
+    bool_fields = {
+        "valid_origin", "home_route", "auth_route", "project_route",
+        "conversation_route", "title_chatgpt", "title_challenge",
+        "title_login", "app_root_present", "main_present", "nav_present",
+        "challenge_marker_present", "user_menu_marker_present",
+        "composer_visible", "send_button_visible", "login_button_visible",
+        "document_ready", "generic_editor_visible", "editor_is_div",
+        "editor_role_textbox", "editor_data_lexical", "editor_inside_form",
+        "editor_is_prosemirror", "sendish_button_visible",
+        "sendish_button_disabled", "current_engine_project_link"}
+    if (type(result) is not dict or set(result) !=
+            bool_fields | integer_fields
+            or any(type(result[field]) is not bool for field in bool_fields)
+            or any(type(result[field]) is not int or not 0 <= result[field] <= 99
+                   for field in integer_fields)):
+        raise RuntimeError("unexpected CDP UI verification response")
+    return result
 
 
 def main() -> None:
