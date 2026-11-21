@@ -24,9 +24,13 @@ MODES = ("Instant", "Medium", "High", "Extra High", "Pro Standard",
 BOOL_FIELDS = frozenset(("one_context", "owner_project_tab", "trigger_closed",
                          "trigger_clicked", "escape_sent", "popup_visible",
                          "popup_closed", "url_unchanged", "label_unchanged",
-                         "editor_empty_before", "editor_empty_after"))
+                         "editor_empty_before", "editor_empty_after",
+                         "editor_content_blank", "editor_visible_blank",
+                         "editor_placeholder_marker", "editor_empty_dom_marker",
+                         "editor_nonplaceholder_text_leaf", "editor_direct_text_node"))
 COUNT_FIELDS = frozenset(("page_count", "project_tab_count", "trigger_count",
-                          "editor_count", "popup_count", "item_count"))
+                          "editor_count", "popup_count", "item_count",
+                          "editor_child_count"))
 
 
 # No imported project code in the unprivileged child: the pinned venv is used
@@ -41,8 +45,12 @@ out={"one_context":False,"owner_project_tab":False,"trigger_closed":False,
  "trigger_clicked":False,"escape_sent":False,"popup_visible":False,
  "popup_closed":False,"url_unchanged":False,"label_unchanged":False,
  "editor_empty_before":False,"editor_empty_after":False,
+ "editor_content_blank":False,"editor_visible_blank":False,
+ "editor_placeholder_marker":False,"editor_empty_dom_marker":False,
+ "editor_nonplaceholder_text_leaf":False,"editor_direct_text_node":False,
  "page_count":0,"project_tab_count":0,"trigger_count":0,
- "editor_count":0,"popup_count":0,"item_count":0,"modes":[]}
+ "editor_count":0,"popup_count":0,"item_count":0,
+ "editor_child_count":0,"modes":[]}
 def is_project(url):
  try:
   u=urlsplit(url)
@@ -71,6 +79,26 @@ def inspect_menu(page):
   return {popup_count:Math.min(99,roots.length),
     item_count:Math.min(99,options.length),modes:seen};
 }""")
+def inspect_editor(editor):
+ # Only booleans and bounded counts leave the browser; no raw draft text.
+ return editor.evaluate("""e => {
+  const textNode=n=>n.nodeType===3 && !!(n.nodeValue||'').trim();
+  const isPlaceholder=n=>!!n.closest(
+    '[data-placeholder],[aria-hidden="true"],.placeholder,.is-empty');
+  const leaves=[...e.querySelectorAll('*')].filter(n=>n.children.length===0);
+  return {
+    editor_content_blank:!(e.textContent||'').trim(),
+    editor_visible_blank:!(e.innerText||'').trim(),
+    editor_placeholder_marker:!!e.getAttribute('data-placeholder') ||
+      !!e.querySelector('[data-placeholder],[aria-placeholder]'),
+    editor_empty_dom_marker:e.classList.contains('is-editor-empty') ||
+      !!e.querySelector('.is-editor-empty,.is-empty'),
+    editor_nonplaceholder_text_leaf:leaves.some(n=>
+      !!(n.textContent||'').trim() && !isPlaceholder(n)),
+    editor_direct_text_node:[...e.childNodes].some(textNode),
+    editor_child_count:Math.min(99,e.childNodes.length)
+  };
+}""")
 with sync_playwright() as p:
  browser=p.chromium.connect_over_cdp("http://127.0.0.1:9222",timeout=15000)
  out["one_context"]=len(browser.contexts)==1
@@ -94,8 +122,9 @@ with sync_playwright() as p:
       popup_before=page.evaluate("""() => [...document.querySelectorAll(
        '[role="menu"],[role="listbox"]')].filter(e=>
        e.getClientRects().length>0).length""")
-      out["editor_empty_before"]=editor.evaluate(
-       "e => !(e.textContent||'').trim()") is True
+      editor_metadata=inspect_editor(editor)
+      out.update(editor_metadata)
+      out["editor_empty_before"]=out["editor_content_blank"] is True
       out["trigger_closed"]=(trigger.is_visible() and
        trigger.get_attribute("aria-haspopup") in ("menu","listbox","true") and
        trigger.get_attribute("aria-expanded") in (None,"false") and

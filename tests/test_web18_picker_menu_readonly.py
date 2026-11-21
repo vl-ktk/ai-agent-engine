@@ -41,7 +41,18 @@ class FakePicker:
             inner_text=lambda **kw: "Instant", get_attribute=self.attribute,
             click=self.click)
         self.editor = SimpleNamespace(count=lambda: 1,
-                                      evaluate=lambda script: self.empty)
+                                      evaluate=self.editor_evaluate)
+
+    def editor_evaluate(self, expression):
+        if "editor_content_blank" in expression:
+            return {"editor_content_blank": self.empty,
+                    "editor_visible_blank": self.empty,
+                    "editor_placeholder_marker": False,
+                    "editor_empty_dom_marker": self.empty,
+                    "editor_nonplaceholder_text_leaf": not self.empty,
+                    "editor_direct_text_node": not self.empty,
+                    "editor_child_count": 1}
+        return self.empty
 
     def attribute(self, name):
         return {"aria-haspopup": self.haspopup,
@@ -148,6 +159,8 @@ class PickerMenuReadOnlyTests(unittest.TestCase):
         self.assertIn('button[aria-label="Select ChatGPT model"]', mod.CHILD_PROBE)
         self.assertIn("aria-haspopup", mod.CHILD_PROBE)
         self.assertIn("editor_empty_before", mod.CHILD_PROBE)
+        self.assertIn("editor_visible_blank", mod.CHILD_PROBE)
+        self.assertIn("editor_nonplaceholder_text_leaf", mod.CHILD_PROBE)
         for forbidden in ("page.goto(", ".new_page(", ".fill(", ".select_option(",
                           "send.click(", "document.cookie", "localStorage",
                           "sessionStorage", "page.content(", "screenshot(",
@@ -163,6 +176,8 @@ class PickerMenuReadOnlyTests(unittest.TestCase):
             {**valid_result(), "page_count": 100},
             {**valid_result(), "extra_chat_text": "secret"},
             {**valid_result(), "trigger_clicked": 1},
+            {**valid_result(), "editor_child_count": 100},
+            {**valid_result(), "editor_visible_blank": "draft"},
         ):
             with self.subTest(payload=payload), self.assertRaises(RuntimeError):
                 mod.parse_child("WEB18_CHILD_PICKER " + json.dumps(payload))
