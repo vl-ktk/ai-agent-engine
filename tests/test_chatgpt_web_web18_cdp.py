@@ -47,6 +47,7 @@ class Locator:
         self.click_error = click_error
         self.clicks = 0
         self.fills = []
+        self.node_identity = object()
 
     def count(self):
         return 1
@@ -56,6 +57,9 @@ class Locator:
 
     def inner_text(self, **kwargs):
         return self.text
+
+    def element_handle(self, **kwargs):
+        return ElementHandle(self.node_identity)
 
     def fill(self, text, **kwargs):
         self.fills.append(text)
@@ -72,6 +76,16 @@ class Locator:
         if index != 1:
             raise AssertionError("expected next assistant turn")
         return self
+
+
+class ElementHandle:
+    def __init__(self, identity):
+        self.identity = identity
+
+    def evaluate(self, expression, other):
+        if expression != "(model, effort) => model === effort":
+            raise AssertionError("unexpected browser DOM query")
+        return self.identity is other.identity
 
 
 class StopLocator(Locator):
@@ -147,6 +161,7 @@ class CDPBrowserTests(unittest.TestCase):
             {"conversation_url": "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc"},
             {"chatgpt_project_id": "g-p-wrongprojectid"},
             {"project_label_selector": ""},
+            {"effort_label_selector": "[data-testid=model-label]"},
             {"timeout_seconds": 0},
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
@@ -176,6 +191,25 @@ class CDPBrowserTests(unittest.TestCase):
                 self.assertIn(refused.exception.code,
                               (WebFaultCode.WRONG_PROJECT, WebFaultCode.WRONG_MODEL))
                 self.assertEqual(page.send.clicks, 0)
+
+    def test_two_selectors_alias_same_dom_button_never_send(self):
+        self.cfg = config(model_label="Instant", effort_label="Instant")
+        self.page = Page(self.cfg)
+        # The selectors differ, but the underlying element is identical.
+        # This is what the live ChatGPT project showed for its model picker.
+        self.page.effort.node_identity = self.page.model.node_identity
+        with self.assertRaises(WebPortFault) as refused:
+            self.send()
+        self.assertEqual(refused.exception.code, WebFaultCode.WRONG_MODEL)
+        self.assertEqual(self.page.send.clicks, 0)
+        self.assertEqual(self.page.editor.fills, [])
+
+    def test_unproven_dom_identity_holds_before_send(self):
+        self.page.model.element_handle = lambda **kwargs: None
+        with self.assertRaises(WebPortFault) as refused:
+            self.send()
+        self.assertEqual(refused.exception.code, WebFaultCode.UI_DRIFT)
+        self.assertEqual(self.page.send.clicks, 0)
 
     def test_send_button_must_be_confirmed_and_never_falls_back_to_enter(self):
         self.page.send.visible = False

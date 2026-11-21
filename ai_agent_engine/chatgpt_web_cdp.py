@@ -88,6 +88,8 @@ class CDPBrowserConfig:
                     or "\x00" in selector or type(label) is not str
                     or not 1 <= len(label) <= 120 or "\x00" in label):
                 raise ValueError("exact trusted browser evidence required")
+        if self.model_label_selector == self.effort_label_selector:
+            raise ValueError("model and effort need distinct evidence selectors")
         if (type(self.timeout_seconds) is not int
                 or not 10 <= self.timeout_seconds <= 180
                 or type(self.settle_ms) is not int
@@ -168,6 +170,26 @@ class CDPBrowserPort:
     def _assert_page(self, page, model_id: str) -> None:
         if page.url != self._config.conversation_url:
             raise WebPortFault(WebFaultCode.WRONG_PROJECT)
+        # Two selectors can resolve to *one* DOM button, as the ChatGPT
+        # unified Instant/Medium/High picker does. Never count it as two
+        # independent attestations of model identity and reasoning effort.
+        model = self._one_visible(page, self._config.model_label_selector)
+        effort = self._one_visible(page, self._config.effort_label_selector)
+        try:
+            model_node = model.element_handle(timeout=1500)
+            effort_node = effort.element_handle(timeout=1500)
+            if model_node is None or effort_node is None:
+                raise WebPortFault(WebFaultCode.UI_DRIFT)
+            same_node = model_node.evaluate(
+                "(model, effort) => model === effort", effort_node)
+            if type(same_node) is not bool:
+                raise WebPortFault(WebFaultCode.UI_DRIFT)
+        except WebPortFault:
+            raise
+        except Exception:
+            raise WebPortFault(WebFaultCode.UI_DRIFT) from None
+        if same_node:
+            raise WebPortFault(WebFaultCode.WRONG_MODEL)
         for selector, expected, code in (
             (self._config.project_label_selector, self._config.project_label,
              WebFaultCode.WRONG_PROJECT),
