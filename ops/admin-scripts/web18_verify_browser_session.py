@@ -137,9 +137,28 @@ def probe_ui(websocket_url: str) -> dict:
         [...document.querySelectorAll(s)].some(shown));
       return {
         valid_origin: location.origin === 'https://chatgpt.com',
+        home_route: location.pathname === '/',
+        auth_route: /^\\/auth(\\/|$)/.test(location.pathname),
         project_route: location.pathname.includes('/g-p-') ||
           location.pathname.startsWith('/g/g-p-'),
         conversation_route: /\\/c\\/[0-9a-f-]{32,36}$/.test(location.pathname),
+        title_chatgpt: document.title === 'ChatGPT',
+        title_challenge: /just a moment|attention required|checking your browser/i
+          .test(document.title),
+        title_login: /log in|sign in|welcome back/i.test(document.title),
+        app_root_present: !!document.querySelector('#__next, #root, #app'),
+        main_present: !!document.querySelector('main'),
+        nav_present: !!document.querySelector('nav'),
+        challenge_marker_present: !!document.querySelector(
+          '#challenge-running, #cf-challenge-running, [id^="cf-chl"]'),
+        generic_editable_count: Math.min(99, document.querySelectorAll(
+          '[contenteditable="true"], textarea, [role="textbox"]').length),
+        form_count: Math.min(99, document.querySelectorAll('form').length),
+        iframe_count: Math.min(99, document.querySelectorAll('iframe').length),
+        button_count: Math.min(99, document.querySelectorAll('button').length),
+        script_count: Math.min(99, document.querySelectorAll('script').length),
+        user_menu_marker_present: !!document.querySelector(
+          '[data-testid="profile-button"], [data-testid="user-menu-button"]'),
         composer_visible: match(['#prompt-textarea',
           '[data-testid="prompt-textarea"]',
           'div[contenteditable="true"][data-lexical-editor="true"]']),
@@ -185,11 +204,20 @@ def probe_ui(websocket_url: str) -> dict:
                 if reply is None or reply.get("id") != 918:
                     continue
                 result = reply.get("result", {}).get("result", {}).get("value")
-                if (type(result) is not dict or set(result) != {
-                    "valid_origin", "project_route", "conversation_route",
-                    "composer_visible", "send_button_visible",
-                    "login_button_visible", "document_ready"}
-                        or any(type(value) is not bool for value in result.values())):
+                integer_fields = {"generic_editable_count", "form_count",
+                                  "iframe_count", "button_count", "script_count"}
+                bool_fields = {
+                    "valid_origin", "home_route", "auth_route", "project_route",
+                    "conversation_route", "title_chatgpt", "title_challenge",
+                    "title_login", "app_root_present", "main_present",
+                    "nav_present", "challenge_marker_present",
+                    "user_menu_marker_present", "composer_visible",
+                    "send_button_visible", "login_button_visible", "document_ready"}
+                if (type(result) is not dict or set(result) !=
+                        bool_fields | integer_fields
+                        or any(type(result[field]) is not bool for field in bool_fields)
+                        or any(type(result[field]) is not int or not 0 <= result[field] <= 99
+                               for field in integer_fields)):
                     raise RuntimeError("unexpected CDP UI verification response")
                 return result
     raise RuntimeError("local CDP UI verification timed out")

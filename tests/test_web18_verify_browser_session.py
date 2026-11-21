@@ -56,9 +56,13 @@ class BrowserSessionProbeTest(unittest.TestCase):
     def test_read_only_command_and_no_secrets_api(self):
         source = FILE.read_text(encoding="utf-8")
         self.assertIn('"method": "Runtime.evaluate"', source)
+        self.assertIn("generic_editable_count", source)
+        self.assertIn("title_challenge", source)
+        self.assertIn("user_menu_marker_present", source)
         for forbidden in ("Network.getCookies", "Storage.getCookies",
                           "Runtime.callFunctionOn", "Input.dispatchKeyEvent",
-                          "Page.navigate", "Network.getAllCookies"):
+                          "Page.navigate", "Network.getAllCookies",
+                          "innerText", "textContent", "document.cookie"):
             self.assertNotIn(forbidden, source)
 
     def test_owner_release_guard_blocks_before_network(self):
