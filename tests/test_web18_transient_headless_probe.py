@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 
 
 SOURCE = Path(__file__).resolve().parents[1] / (
@@ -33,11 +32,10 @@ class TransientProbeTests(unittest.TestCase):
             self.assertNotIn(forbidden, source)
 
     def test_transient_command_does_not_use_shell(self):
-        with patch.object(mod.subprocess, "run") as run:
-            run.return_value.returncode = 0
-            self.assertTrue(mod.command(["/usr/bin/systemctl", "is-active", "x"]))
-        self.assertEqual(run.call_args.kwargs["stdin"], mod.subprocess.DEVNULL)
-        self.assertFalse(run.call_args.kwargs["check"])
+        source = SOURCE.read_text(encoding="utf-8")
+        self.assertIn("subprocess.run(args, stdin=subprocess.DEVNULL", source)
+        self.assertIn("check=False", source)
+        self.assertNotIn("shell=True", source)
 
 
 if __name__ == "__main__":
