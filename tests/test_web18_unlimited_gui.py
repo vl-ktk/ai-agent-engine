@@ -63,6 +63,19 @@ class UnlimitedGuiTests(unittest.TestCase):
                                     "--", "/usr/bin/env"])
         self.assertIn("DISPLAY=:18", args)
         self.assertEqual(args[-2:], ["/usr/bin/xset", "q"])
+        with patch.object(mod.Path, "is_file", return_value=True):
+            with patch.object(mod, "command", return_value=True) as called:
+                self.assertEqual(mod.x11_accessible(
+                    {"DISPLAY": ":18"}, unprivileged=False), (True, True))
+        self.assertEqual(called.call_args.args[0][:3], [
+            "/usr/bin/env", "DISPLAY=:18", "/usr/bin/xset"])
+
+    def test_cookie_file_check_does_not_read_contents(self):
+        with patch.object(mod, "command", return_value=False) as called:
+            self.assertFalse(mod.x11_auth_readable(Path("/run/private/Xauthority")))
+        self.assertEqual(called.call_args.args[0], [
+            "/usr/sbin/runuser", "-u", "ae-runtime", "--",
+            "/usr/bin/test", "-r", "/run/private/Xauthority"])
 
     def test_browser_launch_matches_previous_gui_and_is_bounded(self):
         source = SOURCE.read_text(encoding="utf-8")

@@ -79,18 +79,27 @@ def systemd_flags(unit: str) -> dict[str, bool | int | None]:
     }
 
 
-def x11_accessible(env: dict[str, str]) -> tuple[bool, bool]:
-    """A read-only X11 handshake as ae-runtime, without screen/profile data."""
+def x11_accessible(env: dict[str, str], *, unprivileged: bool = True
+                   ) -> tuple[bool, bool]:
+    """Read-only X11 handshake as root or ae-runtime, no screen data."""
     runuser = Path("/usr/sbin/runuser")
     xset = Path("/usr/bin/xset")
     xdpyinfo = Path("/usr/bin/xdpyinfo")
     probe = xset if xset.is_file() else xdpyinfo
-    if not runuser.is_file() or not probe.is_file():
+    if (unprivileged and not runuser.is_file()) or not probe.is_file():
         return False, False
-    cmd = [str(runuser), "-u", "ae-runtime", "--", "/usr/bin/env",
-           *[key + "=" + value for key, value in env.items()], str(probe)]
+    cmd = ([str(runuser), "-u", "ae-runtime", "--"]
+           if unprivileged else [])
+    cmd.extend(["/usr/bin/env",
+                *[key + "=" + value for key, value in env.items()], str(probe)])
     cmd.extend(["q"] if probe == xset else ["-display", DISPLAY])
     return True, command(cmd, timeout=10)
+
+
+def x11_auth_readable(auth: Path) -> bool:
+    """Check the unprivileged file access bit without reading the cookie."""
+    return command(["/usr/sbin/runuser", "-u", "ae-runtime", "--",
+                    "/usr/bin/test", "-r", str(auth)], timeout=8)
 
 
 def start_unit(unit: str, args: list[str], *, user: str | None = None,
@@ -134,6 +143,8 @@ def main() -> None:
     started: list[str] = []
     x11_probe_available = False
     x11_auth_works = False
+    x11_root_works = False
+    x11_auth_file_readable = False
     try:
         runtime.mkdir(mode=0o755)
         xdg = runtime / "xdg-runtime"
@@ -161,7 +172,16 @@ def main() -> None:
             time.sleep(.5)
         else:
             raise RuntimeError("unlimited Xorg not healthy")
-        x11_probe_available, x11_auth_works = x11_accessible(environment)
+        x11_auth_file_readable = x11_auth_readable(auth)
+        for _ in range(12):
+            x11_probe_available, x11_auth_works = x11_accessible(environment)
+            _, x11_root_works = x11_accessible(
+                environment, unprivileged=False)
+            if x11_auth_works:
+                break
+            time.sleep(.5)
+        if not x11_auth_works:
+            raise RuntimeError("X11 connection denied to ae-runtime; HOLD")
         started.append(names[1] + ".service")
         start_unit(names[1], ["/usr/bin/openbox"], user="ae-runtime",
                    env=environment)
@@ -201,6 +221,8 @@ def main() -> None:
                     "x_socket_present": XSOCKET.is_socket(),
                     "x11_probe_available": x11_probe_available,
                     "x11_auth_works": x11_auth_works,
+                    "x11_root_works": x11_root_works,
+                    "x11_auth_file_readable": x11_auth_file_readable,
                     "cdp_port_reachable": gui.port_busy(),
                     "chatgpt_tab_present": gui.chatgpt_tab_present(),
                 }, sort_keys=True, separators=(",", ":")), flush=True)
