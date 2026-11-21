@@ -57,6 +57,9 @@ class BrowserSessionProbeTest(unittest.TestCase):
         source = FILE.read_text(encoding="utf-8")
         self.assertIn('"method": "Runtime.evaluate"', source)
         self.assertIn("generic_editable_count", source)
+        self.assertIn("generic_editor_visible", source)
+        self.assertIn("sendish_button_count", source)
+        self.assertIn("current_engine_project_link", source)
         self.assertIn("title_challenge", source)
         self.assertIn("user_menu_marker_present", source)
         for forbidden in ("Network.getCookies", "Storage.getCookies",

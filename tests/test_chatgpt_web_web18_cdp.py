@@ -83,14 +83,24 @@ class StopLocator(Locator):
         return next(self.sequence, False)
 
 
+class SendAfterTyping(Locator):
+    def __init__(self, editor):
+        super().__init__()
+        self.editor = editor
+
+    def is_visible(self):
+        return bool(self.editor.fills and self.editor.fills[-1])
+
+
 class Page:
-    def __init__(self, cfg, *, final_url=None, stop=(True, False), reply="Answer"):
+    def __init__(self, cfg, *, final_url=None, stop=(True, False), reply="Answer",
+                 send_after_fill=False):
         self.url = final_url or cfg.conversation_url
         self.project = Locator(text=cfg.project_label)
         self.model = Locator(text=cfg.model_label)
         self.effort = Locator(text=cfg.effort_label)
         self.editor = Locator()
-        self.send = Locator()
+        self.send = SendAfterTyping(self.editor) if send_after_fill else Locator()
         self.reply = Locator(text=reply)
         self.stop = StopLocator(stop)
         self.parts = {
@@ -98,6 +108,7 @@ class Page:
             cfg.model_label_selector: self.model,
             cfg.effort_label_selector: self.effort,
             '#prompt-textarea': self.editor,
+            '[contenteditable="true"]': self.editor,
             'button[data-testid="send-button"]': self.send,
             '[data-message-author-role="assistant"]': self.reply,
             'button[data-testid="stop-button"]': self.stop,
@@ -171,7 +182,27 @@ class CDPBrowserTests(unittest.TestCase):
         with self.assertRaises(WebPortFault) as refused:
             self.send()
         self.assertEqual(refused.exception.code, WebFaultCode.UI_DRIFT)
-        self.assertEqual(self.page.editor.fills, [])
+        self.assertEqual(self.page.editor.fills, ["Ping", ""])
+        self.assertEqual(self.page.send.clicks, 0)
+
+    def test_unique_generic_editable_and_send_control_after_typing(self):
+        self.page = Page(self.cfg, send_after_fill=True)
+        self.page.parts['#prompt-textarea'] = Locator(visible=False)
+        ticks = count(0)
+        with patch("ai_agent_engine.chatgpt_web_cdp.time.monotonic",
+                   side_effect=lambda: next(ticks) * 0.3):
+            result = self.send()
+        self.assertEqual(result.text, "Answer")
+        self.assertEqual(self.page.editor.fills, ["Ping"])
+        self.assertEqual(self.page.send.clicks, 1)
+
+    def test_ambiguous_generic_editables_never_send(self):
+        self.page.parts['#prompt-textarea'] = Locator(visible=False)
+        self.page.parts['[contenteditable="true"]'] = Locator(visible=True)
+        self.page.parts['[contenteditable="true"]'].count = lambda: 2
+        with self.assertRaises(WebPortFault) as refused:
+            self.send()
+        self.assertEqual(refused.exception.code, WebFaultCode.AUTH_REQUIRED)
         self.assertEqual(self.page.send.clicks, 0)
 
     def test_failed_click_is_unknown_send_no_retry(self):

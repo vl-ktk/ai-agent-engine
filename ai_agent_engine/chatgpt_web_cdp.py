@@ -28,6 +28,8 @@ _PROMPT_SELECTORS = (
     '#prompt-textarea',
     '[data-testid="prompt-textarea"]',
     'div[contenteditable="true"][data-lexical-editor="true"]',
+    '[contenteditable="true"][role="textbox"]',
+    '[contenteditable="true"]',
 )
 _SEND_SELECTORS = ('button[data-testid="send-button"]',
                    'button[aria-label="Send prompt"]')
@@ -192,6 +194,17 @@ class CDPBrowserPort:
         raise WebPortFault(WebFaultCode.AUTH_REQUIRED)
 
     @staticmethod
+    def _send_control(page):
+        for selector in _SEND_SELECTORS:
+            try:
+                candidate = page.locator(selector)
+                if candidate.count() == 1 and candidate.is_visible():
+                    return candidate
+            except Exception:
+                raise WebPortFault(WebFaultCode.UI_DRIFT) from None
+        raise WebPortFault(WebFaultCode.UI_DRIFT)
+
+    @staticmethod
     def _prompt(messages: tuple[Message, ...]) -> str:
         if (type(messages) is not tuple or len(messages) not in (1, 2)
                 or any(type(m) is not Message or type(m.content) is not str
@@ -229,17 +242,21 @@ class CDPBrowserPort:
                 assistant = page.locator(_ASSISTANT_SELECTOR)
                 before = assistant.count()
                 composer = self._composer(page)
-                send = None
-                for selector in _SEND_SELECTORS:
-                    candidate = page.locator(selector)
-                    if candidate.count() == 1 and candidate.is_visible():
-                        send = candidate
-                        break
-                if send is None:
-                    raise WebPortFault(WebFaultCode.UI_DRIFT)
-                # Every pre-send failure is provably before the browser action.
-                composer.fill(payload, timeout=5000)
-                self._assert_page(page, model_id)
+                # Recent ChatGPT UI renders/enables send only *after* typing.
+                # A pre-send failure is safe to classify as UI_DRIFT, and any
+                # unsubmitted draft is cleared before returning HOLD.
+                try:
+                    composer.fill(payload, timeout=5000)
+                    self._assert_page(page, model_id)
+                    send = self._send_control(page)
+                except Exception as error:
+                    try:
+                        composer.fill("", timeout=3000)
+                    except Exception:
+                        pass
+                    if isinstance(error, WebPortFault):
+                        raise
+                    raise WebPortFault(WebFaultCode.UI_DRIFT) from None
                 # No fallback to Enter and no second click under any outcome.
                 try:
                     send.click(timeout=5000)

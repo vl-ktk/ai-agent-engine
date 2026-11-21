@@ -135,6 +135,12 @@ def probe_ui(websocket_url: str) -> dict:
         getComputedStyle(e).visibility !== 'hidden';
       const match = selectors => selectors.some(s =>
         [...document.querySelectorAll(s)].some(shown));
+      const editables = [...document.querySelectorAll(
+        '[contenteditable="true"], textarea, [role="textbox"]')];
+      const editor = editables.length === 1 ? editables[0] : null;
+      const sendish = [...document.querySelectorAll(
+        'button[data-testid*="send"], button[data-testid*="submit"], ' +
+        'button[aria-label*="Send"], button[aria-label*="Отправить"]')];
       return {
         valid_origin: location.origin === 'https://chatgpt.com',
         home_route: location.pathname === '/',
@@ -153,6 +159,21 @@ def probe_ui(websocket_url: str) -> dict:
           '#challenge-running, #cf-challenge-running, [id^="cf-chl"]'),
         generic_editable_count: Math.min(99, document.querySelectorAll(
           '[contenteditable="true"], textarea, [role="textbox"]').length),
+        generic_editor_visible: shown(editor),
+        editor_is_div: !!editor && editor.tagName === 'DIV',
+        editor_role_textbox: !!editor && editor.getAttribute('role') === 'textbox',
+        editor_data_lexical: !!editor && editor.hasAttribute('data-lexical-editor'),
+        editor_inside_form: !!editor && !!editor.closest('form'),
+        editor_is_prosemirror: !!editor && editor.classList.contains('ProseMirror'),
+        sendish_button_count: Math.min(99, sendish.length),
+        sendish_button_visible: sendish.some(shown),
+        sendish_button_disabled: sendish.some(e => e.disabled === true),
+        project_sidebar_links: Math.min(99, document.querySelectorAll(
+          'a[href*="/g/g-p-"], a[href*="/project/"]').length),
+        current_engine_project_link: !!document.querySelector(
+          'a[href*="g-p-6afb16c6a7e4819188b93bda33bccf59"]'),
+        model_controls: Math.min(99, document.querySelectorAll(
+          'button[data-testid*="model"], button[aria-label*="model"]').length),
         form_count: Math.min(99, document.querySelectorAll('form').length),
         iframe_count: Math.min(99, document.querySelectorAll('iframe').length),
         button_count: Math.min(99, document.querySelectorAll('button').length),
@@ -205,14 +226,20 @@ def probe_ui(websocket_url: str) -> dict:
                     continue
                 result = reply.get("result", {}).get("result", {}).get("value")
                 integer_fields = {"generic_editable_count", "form_count",
-                                  "iframe_count", "button_count", "script_count"}
+                                  "iframe_count", "button_count", "script_count",
+                                  "sendish_button_count", "project_sidebar_links",
+                                  "model_controls"}
                 bool_fields = {
                     "valid_origin", "home_route", "auth_route", "project_route",
                     "conversation_route", "title_chatgpt", "title_challenge",
                     "title_login", "app_root_present", "main_present",
                     "nav_present", "challenge_marker_present",
                     "user_menu_marker_present", "composer_visible",
-                    "send_button_visible", "login_button_visible", "document_ready"}
+                    "send_button_visible", "login_button_visible", "document_ready",
+                    "generic_editor_visible", "editor_is_div", "editor_role_textbox",
+                    "editor_data_lexical", "editor_inside_form",
+                    "editor_is_prosemirror", "sendish_button_visible",
+                    "sendish_button_disabled", "current_engine_project_link"}
                 if (type(result) is not dict or set(result) !=
                         bool_fields | integer_fields
                         or any(type(result[field]) is not bool for field in bool_fields)
