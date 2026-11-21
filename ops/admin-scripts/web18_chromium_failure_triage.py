@@ -10,6 +10,8 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
+import stat
 import subprocess
 
 
@@ -33,6 +35,40 @@ def classify(log: str) -> dict[str, bool]:
             for key, pattern in indicators.items()}
 
 
+def singleton_status(profile: Path) -> dict[str, bool]:
+    lock = profile / "SingletonLock"
+    sock = profile / "SingletonSocket"
+    valid_target = False
+    pid_running = False
+    pid_owns_profile = False
+    if lock.is_symlink():
+        target = os.readlink(lock)
+        found = re.fullmatch(r"([A-Za-z0-9._-]{1,100})-([1-9][0-9]{0,8})", target)
+        if found and found[1] == socket.gethostname():
+            valid_target = True
+            pid = int(found[2])
+            try:
+                proc = Path("/proc") / str(pid)
+                pid_running = proc.is_dir()
+                if pid_running:
+                    # Read process identity only; never emit command lines.
+                    cmdline = (proc / "cmdline").read_bytes()[:8192]
+                    pid_owns_profile = (str(profile).encode() in cmdline
+                                        and b"chromium" in cmdline.lower())
+            except (OSError, PermissionError):
+                pass
+    socket_target_live = False
+    if sock.is_symlink():
+        try:
+            socket_target_live = stat.S_ISSOCK(sock.stat().st_mode)
+        except (OSError, ValueError):
+            pass
+    return {"lock_target_same_host_valid": valid_target,
+            "lock_pid_running": pid_running,
+            "lock_pid_uses_profile": pid_owns_profile,
+            "singleton_socket_target_live": socket_target_live}
+
+
 def main() -> None:
     if (os.geteuid() != 0
             or os.environ.get("AE_EXPECTED_CURRENT") != EXPECTED
@@ -43,7 +79,7 @@ def main() -> None:
         raise RuntimeError("production release changed; HOLD")
     cmd = ["/usr/bin/journalctl", "--unit=" + UNIT,
            "--since=2026-11-21 17:28:40 UTC",
-           "--until=2026-11-21 17:29:50 UTC", "--no-pager", "--output=cat",
+           "--until=2026-11-21 17:39:10 UTC", "--no-pager", "--output=cat",
            "--lines=200"]
     result = subprocess.run(cmd, capture_output=True, text=True,
                             stdin=subprocess.DEVNULL, timeout=15, check=False)
@@ -61,6 +97,7 @@ def main() -> None:
         "profile_directory_present": profile.is_dir() and not profile.is_symlink(),
         "singleton_lock_present": (profile / "SingletonLock").is_symlink(),
         "singleton_socket_present": (profile / "SingletonSocket").is_symlink(),
+        "singleton_identity": singleton_status(profile),
         "failed_unit_still_active": running.returncode == 0,
         "persistent_unit_file_present": (Path("/etc/systemd/system") / UNIT).exists(),
         "raw_logs_exported": False,

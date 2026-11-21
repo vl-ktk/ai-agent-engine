@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from unittest.mock import patch
+import tempfile
 import unittest
 
 
@@ -33,6 +35,33 @@ class FailureTriageTest(unittest.TestCase):
                           '"restart"', '"start"', '"stop"', '"disable"',
                           "Path.unlink", "os.remove", "os.rename", ".click("):
             self.assertNotIn(forbidden, source)
+
+    def test_unowned_stale_lock_does_not_claim_profile_in_use(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)
+            (profile / "SingletonLock").symlink_to("other-host-4294967")
+            (profile / "SingletonSocket").symlink_to("/tmp/missing-web18-socket")
+            result = mod.singleton_status(profile)
+        self.assertEqual(result, {
+            "lock_target_same_host_valid": False,
+            "lock_pid_running": False,
+            "lock_pid_uses_profile": False,
+            "singleton_socket_target_live": False,
+        })
+
+    def test_same_host_lock_identity_does_not_export_process_args(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)
+            (profile / "SingletonLock").symlink_to("localhost-4321")
+            with patch.object(mod.socket, "gethostname", return_value="localhost"):
+                result = mod.singleton_status(profile)
+        self.assertTrue(result["lock_target_same_host_valid"])
+        self.assertFalse(result["lock_pid_uses_profile"])
+        self.assertEqual(set(result), {
+            "lock_target_same_host_valid", "lock_pid_running",
+            "lock_pid_uses_profile", "singleton_socket_target_live",
+        })
+        self.assertTrue(all(type(value) is bool for value in result.values()))
 
 
 if __name__ == "__main__":
