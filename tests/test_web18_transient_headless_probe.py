@@ -19,11 +19,15 @@ class TransientProbeTests(unittest.TestCase):
     def test_transient_only_and_exact_cleanup(self):
         source = SOURCE.read_text(encoding="utf-8")
         self.assertIn('"--property=RuntimeMaxSec=45s"', source)
+        self.assertIn('"--property=Type=exec"', source)
         self.assertIn('"--uid=ae-runtime"', source)
+        self.assertIn('"/usr/bin/dbus-run-session"', source)
         self.assertIn('"--remote-debugging-address=127.0.0.1"', source)
         self.assertIn('"about:blank"', source)
         self.assertIn('"stop", unit', source)
         self.assertIn('"persistent_unit_installed": False', source)
+        self.assertIn('"variant": "dbus-session-headless"', source)
+        self.assertIn("tick >= 15", source)
         self.assertIn('browser.preflight()', source)
         self.assertIn('browser.baseline()', source)
         for forbidden in ('"enable"', '"disable"', '"restart"',
