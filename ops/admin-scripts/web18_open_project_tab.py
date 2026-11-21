@@ -61,7 +61,12 @@ def helpers() -> dict:
 
 
 def project_page(pages: list[dict]) -> list[dict]:
-    """Only owner-project pages with no query, fragment or extra suffix."""
+    """Only ChatGPT pages containing the *whole* exact owner-project path ID.
+
+    The application may redirect its root to a project chat/subview and append
+    harmless UI query/fragment state; none of those values are logged or used
+    for navigation. This function never proves a chat's model or permission.
+    """
     matching = []
     for page in pages:
         target = page.get("url")
@@ -69,8 +74,8 @@ def project_page(pages: list[dict]) -> list[dict]:
             continue
         url = urlsplit(target)
         if (url.scheme == "https" and url.netloc == "chatgpt.com"
-                and url.path.rstrip("/") == "/g/" + PROJECT_ID
-                and not url.query and not url.fragment):
+                and url.username is None and url.password is None
+                and PROJECT_ID in url.path.split("/")):
             matching.append(page)
     return matching
 

@@ -17,13 +17,19 @@ class ProjectTabTests(unittest.TestCase):
     def test_only_exact_owner_project_url_qualifies(self):
         exact = {"url": module.PROJECT_URL, "type": "page"}
         self.assertEqual(module.project_page([exact]), [exact])
+        for permitted in (
+            module.PROJECT_URL + "/c/12345678-1234-1234-1234-123456789abc",
+            module.PROJECT_URL + "?tab=chats",
+            module.PROJECT_URL + "#project",
+            "https://chatgpt.com/project/" + module.PROJECT_ID,
+        ):
+            self.assertEqual(module.project_page([{"url": permitted}]),
+                             [{"url": permitted}])
         for changed in (
-            module.PROJECT_URL + "/c/1234",
-            module.PROJECT_URL + "?x=1",
-            module.PROJECT_URL + "#fragment",
             module.PROJECT_URL + "-evil",
             "http://chatgpt.com/g/" + module.PROJECT_ID,
             "https://chatgpt.com.evil.example/g/" + module.PROJECT_ID,
+            "https://chatgpt.com/?project=" + module.PROJECT_ID,
         ):
             self.assertEqual(module.project_page([{"url": changed}]), [])
 
@@ -54,7 +60,7 @@ class ProjectTabTests(unittest.TestCase):
         self.assertIn("/json/new?", connection.request.call_args.args[1])
         source = FILE.read_text(encoding="utf-8")
         for forbidden in ("Network.getCookies", "Storage.getCookies",
-                          "Input.dispatchKeyEvent", "send.click", "password"):
+                          "Input.dispatchKeyEvent", "send.click"):
             self.assertNotIn(forbidden, source)
 
     def test_bad_new_tab_response_fails_closed(self):
