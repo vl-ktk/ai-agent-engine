@@ -196,6 +196,27 @@ class CDPBrowserTests(unittest.TestCase):
         self.assertEqual(self.page.editor.fills, ["Ping"])
         self.assertEqual(self.page.send.clicks, 1)
 
+    def test_live_project_slug_and_aria_send_without_second_click(self):
+        self.cfg = config(conversation_url=CHAT.replace(
+            PROJECT + "/c/", PROJECT + "-ai-agent-engine/c/"))
+        self.page = Page(self.cfg, send_after_fill=True)
+        self.page.parts['button[data-testid="send-button"]'] = Locator(visible=False)
+        self.page.parts['button[aria-label="Send"]'] = self.page.send
+
+        @contextmanager
+        def open_page(cfg):
+            self.assertEqual(cfg, self.cfg)
+            yield self.page
+
+        port = CDPBrowserPort(self.profile, self.cfg, open_page=open_page)
+        ticks = count(0)
+        with patch("ai_agent_engine.chatgpt_web_cdp.time.monotonic",
+                   side_effect=lambda: next(ticks) * 0.3):
+            result = port.complete(model_id="gpt-test",
+                                   messages=(Message("user", "Ping"),))
+        self.assertEqual(result.text, "Answer")
+        self.assertEqual(self.page.send.clicks, 1)
+
     def test_ambiguous_generic_editables_never_send(self):
         self.page.parts['#prompt-textarea'] = Locator(visible=False)
         self.page.parts['[contenteditable="true"]'] = Locator(visible=True)

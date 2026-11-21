@@ -32,7 +32,8 @@ _PROMPT_SELECTORS = (
     '[contenteditable="true"]',
 )
 _SEND_SELECTORS = ('button[data-testid="send-button"]',
-                   'button[aria-label="Send prompt"]')
+                   'button[aria-label="Send prompt"]',
+                   'button[aria-label="Send"]')
 _ASSISTANT_SELECTOR = '[data-message-author-role="assistant"]'
 _STOP_SELECTOR = 'button[data-testid="stop-button"]'
 _PORT = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})\Z")
@@ -62,11 +63,15 @@ class CDPBrowserConfig:
         if port is None or not 1024 <= int(port[1]) <= 65535:
             raise ValueError("CDP must be attached to local unprivileged port")
         parsed = urlsplit(self.conversation_url)
+        segments = parsed.path.split("/")
+        project_segment = segments[2] if len(segments) > 2 and segments[1] == "g" else ""
+        project_match = (project_segment == self.chatgpt_project_id or
+                         project_segment.startswith(self.chatgpt_project_id + "-"))
         if (parsed.scheme != "https" or parsed.netloc != "chatgpt.com"
                 or parsed.username is not None or parsed.password is not None
                 or parsed.query or parsed.fragment
                 or not _EXTERNAL_PROJECT.fullmatch(self.chatgpt_project_id)
-                or self.chatgpt_project_id not in parsed.path.split("/")
+                or not project_match
                 or not re.search(r"/c/[0-9a-f-]{32,36}\Z", parsed.path)):
             raise ValueError("one exact existing ChatGPT Project chat URL required")
         if (not isinstance(self.model_id, str)
