@@ -88,15 +88,19 @@ Group=ae-runtime
 WorkingDirectory=/home/ae-runtime
 Environment=HOME=/home/ae-runtime
 Environment=LANG=C.UTF-8
+Environment=XDG_RUNTIME_DIR=/run/ae-web18-chromium
+RuntimeDirectory=ae-web18-chromium
+RuntimeDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=yes
-PrivateTmp=yes
+# Chromium's existing ProcessSingleton links use the host /tmp namespace.
+PrivateTmp=no
 ProtectSystem=full
 CapabilityBoundingSet=
 RestrictSUIDSGID=yes
 LockPersonality=yes
 KillMode=control-group
-Restart=on-failure
+Restart=always
 RestartSec=10
 RuntimeMaxSec=infinity
 TimeoutStopSec=25
@@ -107,19 +111,19 @@ WantedBy=multi-user.target
 """
 
 
-def installed_cdp() -> bool:
+def installed_cdp() -> tuple[bool, bool]:
     if not active(UNIT) or not port_busy():
-        return False
+        return False, False
     result = subprocess.run(["/usr/bin/ss", "-H", "-lnt"],
                             capture_output=True, text=True, timeout=8, check=False)
     if result.returncode:
-        return False
+        return False, False
     listening = [line.split()[3] for line in result.stdout.splitlines()
                  if len(line.split()) >= 4
                  and line.split()[3].rsplit(":", 1)[-1] == "9222"]
     if (not listening or any(address not in
             ("127.0.0.1:9222", "[::1]:9222") for address in listening)):
-        return False
+        return False, False
     try:
         conn = http.client.HTTPConnection("127.0.0.1", 9222, timeout=4)
         try:
@@ -130,12 +134,13 @@ def installed_cdp() -> bool:
             conn.close()
         tabs = json.loads(raw)
     except (OSError, ValueError, http.client.HTTPException):
-        return False
-    return (response.status == 200 and len(raw) <= 65536
-            and type(tabs) is list and any(
-                type(tab) is dict and tab.get("type") == "page"
-                and type(tab.get("url")) is str
-                and tab["url"].startswith("https://chatgpt.com/") for tab in tabs))
+        return False, False
+    if response.status != 200 or len(raw) > 65536 or type(tabs) is not list:
+        return False, False
+    has_chatgpt = any(type(tab) is dict and tab.get("type") == "page"
+                      and type(tab.get("url")) is str
+                      and tab["url"].startswith("https://chatgpt.com/") for tab in tabs)
+    return True, has_chatgpt
 
 
 def install() -> None:
@@ -160,8 +165,10 @@ def install() -> None:
             raise RuntimeError("systemd reload failed")
         if not command(["/usr/bin/systemctl", "enable", "--now", UNIT]):
             raise RuntimeError("owner browser could not start")
+        has_chatgpt_tab = False
         for _ in range(35):
-            if installed_cdp():
+            cdp_ready, has_chatgpt_tab = installed_cdp()
+            if cdp_ready:
                 break
             time.sleep(1)
         else:
@@ -187,11 +194,11 @@ def install() -> None:
         "status": "PRIVATE_CHROMIUM_PERSISTENT_ACTIVE",
         "unit": UNIT,
         "runtime_max_seconds": None,
-        "restarts_on_failure": True,
+        "restarts_when_exited": True,
         "start_on_reboot": True,
         "cdp_loopback_only": True,
         "profile_reused_without_reading": True,
-        "chatgpt_tab_present": True,
+        "chatgpt_tab_present": has_chatgpt_tab,
         "chatgpt_auth_verified": False,
         "browser_send": False,
         "production_unchanged": True,

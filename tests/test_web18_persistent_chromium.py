@@ -21,7 +21,9 @@ class PermanentBrowserTests(unittest.TestCase):
     def test_persistent_unit_keeps_private_cdp_and_no_two_hour_timeout(self):
         unit = mod.unit_text()
         self.assertIn("RuntimeMaxSec=infinity", unit)
-        self.assertIn("Restart=on-failure", unit)
+        self.assertIn("Restart=always", unit)
+        self.assertIn("RuntimeDirectory=ae-web18-chromium", unit)
+        self.assertIn("PrivateTmp=no", unit)
         self.assertIn("WantedBy=multi-user.target", unit)
         self.assertIn("User=ae-runtime", unit)
         self.assertIn("--remote-debugging-address=127.0.0.1", unit)
@@ -33,7 +35,7 @@ class PermanentBrowserTests(unittest.TestCase):
             unit_path = Path(directory) / mod.UNIT
             with patch.object(mod, "UNIT_PATH", unit_path), \
                     patch.object(mod, "preflight"), \
-                    patch.object(mod, "installed_cdp", return_value=True), \
+                    patch.object(mod, "installed_cdp", return_value=(True, False)), \
                     patch.object(mod, "baseline"), \
                     patch.object(mod, "command", return_value=True) as command, \
                     patch.dict(mod.os.environ, {"AE_REQUEST_ID": "a" * 32}):
