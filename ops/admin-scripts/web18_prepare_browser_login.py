@@ -23,8 +23,11 @@ import time
 
 ROOT = Path("/opt/ai-agent-engine")
 EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
-PROFILE = ROOT / "owner-web18-chromium"
-RUNTIME = Path("/run/ae-web18-browser")
+# The first attempt stopped before Xorg/browser launch because a root-owned
+# run directory prevented xauth's unprivileged lock-file creation. Use fresh
+# paths: never remove or silently re-purpose a possibly occupied profile.
+PROFILE = ROOT / "owner-web18-chromium-2"
+RUNTIME = Path("/run/ae-web18-browser-2")
 AUTH = RUNTIME / "Xauthority"
 DISPLAY = ":18"
 XSOCKET = Path("/tmp/.X11-unix/X18")
@@ -189,22 +192,28 @@ def transient(unit: str, args: list[str], *, user: str | None = None,
         raise RuntimeError("private WEB18 graphical unit could not start")
 
 
+def configure_xauthority(uid: int, gid: int) -> None:
+    # Xauthority updates create lock files in its parent directory. That
+    # directory is root-owned; write as root, then transfer ONLY the completed
+    # new cookie file to the unprivileged browser account at private mode.
+    AUTH.touch(mode=0o600)
+    cookie = secrets.token_hex(16)
+    if not command(["/usr/bin/xauth", "-f", str(AUTH), "add", DISPLAY,
+                    ".", cookie]):
+        raise RuntimeError("private Xauthority could not be configured")
+    os.chown(AUTH, uid, gid)
+    AUTH.chmod(0o600)
+
+
 def start_login() -> dict[str, object]:
     account = pwd.getpwnam("ae-runtime")
     PROFILE.mkdir(mode=0o700)
     os.chown(PROFILE, account.pw_uid, account.pw_gid)
     RUNTIME.mkdir(mode=0o755)
     RUNTIME.chmod(0o755)
-    AUTH.touch(mode=0o600)
-    os.chown(AUTH, account.pw_uid, account.pw_gid)
-    AUTH.chmod(0o600)
     (RUNTIME / "xdg-runtime").mkdir(mode=0o700)
     os.chown(RUNTIME / "xdg-runtime", account.pw_uid, account.pw_gid)
-    cookie = secrets.token_hex(16)
-    if not command(["/usr/sbin/runuser", "-u", "ae-runtime", "--",
-                    "/usr/bin/xauth", "-f", str(AUTH), "add", DISPLAY,
-                    ".", cookie]):
-        raise RuntimeError("private Xauthority could not be configured")
+    configure_xauthority(account.pw_uid, account.pw_gid)
     suffix = os.environ["AE_REQUEST_ID"][:8]
     if not re.fullmatch(r"[0-9a-f]{8}", suffix):
         raise RuntimeError("invalid owner request ID")

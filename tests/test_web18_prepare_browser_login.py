@@ -80,6 +80,25 @@ class ChromiumLoginTests(unittest.TestCase):
                 login.preflight()
             apt.assert_not_called()
 
+    def test_xauthority_lock_is_created_by_root_before_private_chown(self):
+        events = []
+
+        def execute(args):
+            self.assertEqual(args[:3], ["/usr/bin/xauth", "-f", str(login.AUTH)])
+            events.append("root-xauth")
+            return True
+
+        def own(path, uid, gid):
+            self.assertEqual((path, uid, gid), (login.AUTH, 123, 456))
+            events.append("private-chown")
+
+        with patch.object(login.Path, "touch"), \
+                patch.object(login.Path, "chmod"), \
+                patch.object(login, "command", side_effect=execute), \
+                patch.object(login.os, "chown", side_effect=own):
+            login.configure_xauthority(123, 456)
+        self.assertEqual(events, ["root-xauth", "private-chown"])
+
 
 if __name__ == "__main__":
     unittest.main()
