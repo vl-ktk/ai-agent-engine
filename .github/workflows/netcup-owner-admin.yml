@@ -39,7 +39,12 @@ jobs:
           python3 scripts/check_workflow_boundaries.py
           python3 -m compileall -q ai_agent_engine scripts ops/admin-scripts
           python3 -m pip install --disable-pip-version-check -q -r requirements-siwc.txt
-          python3 -m unittest discover -s tests -q
+          # The quiet suite can leave no progress markers if a test hangs on
+          # a hosted runner. Keep the reviewed -q invocation, add per-test
+          # names and bound the wait before any privileged server connection.
+          echo 'OWNER_ADMIN_TESTS_START'
+          timeout --signal=TERM --kill-after=15s 300s python3 -m unittest discover -s tests -q -v
+          echo 'OWNER_ADMIN_TESTS_PASS'
       - name: Prepare immutable source and wheel on GitHub hosted runner
         env:
           SOURCE_SHA: ${{ steps.request.outputs.source_sha }}
