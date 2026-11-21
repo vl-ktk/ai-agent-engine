@@ -199,6 +199,43 @@ def installed_cdp() -> tuple[bool, bool]:
     return True, has_chatgpt
 
 
+def health_failure_diagnostics() -> dict[str, bool]:
+    """Only fixed booleans, never systemd logs, profile data or CDP URLs."""
+    flags = {"unit_active": active(UNIT), "port_9222_reachable": port_busy()}
+    command_line = ["/usr/bin/systemctl", "show", UNIT,
+                    "--property=ActiveState,Result,MainPID,ExecMainStatus,NRestarts"]
+    try:
+        info = subprocess.run(command_line, capture_output=True, text=True,
+                              timeout=8, check=False)
+        data = dict(line.split("=", 1) for line in info.stdout.splitlines()
+                    if line.count("=") == 1) if info.returncode == 0 else {}
+    except (OSError, subprocess.TimeoutExpired):
+        data = {}
+    flags.update({
+        "systemd_active_state_active": data.get("ActiveState") == "active",
+        "systemd_result_exit_code": data.get("Result") == "exit-code",
+        "systemd_result_success": data.get("Result") == "success",
+        "systemd_main_pid_nonzero": data.get("MainPID", "0").isdecimal()
+        and int(data.get("MainPID", "0")) > 0,
+        "systemd_main_exit_zero": data.get("ExecMainStatus") == "0",
+        "systemd_restarted_at_least_once": data.get("NRestarts", "0").isdecimal()
+        and int(data.get("NRestarts", "0")) > 0,
+    })
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", 9222, timeout=2)
+        try:
+            conn.request("GET", "/json/version")
+            reply = conn.getresponse()
+            flags["cdp_version_http_200"] = reply.status == 200
+            reply.read(8193)
+        finally:
+            conn.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        flags["cdp_version_http_200"] = False
+    flags["cdp_list_health_ready"] = installed_cdp()[0]
+    return flags
+
+
 def install() -> None:
     preflight()
     content = unit_text().encode("utf-8")
@@ -230,6 +267,9 @@ def install() -> None:
                 break
             time.sleep(1)
         else:
+            print("WEB18_CHROMIUM_HEALTH_DIAG " + json.dumps(
+                health_failure_diagnostics(), sort_keys=True,
+                separators=(",", ":")), flush=True)
             raise RuntimeError("persistent Chromium health check failed")
         baseline()
     except Exception:

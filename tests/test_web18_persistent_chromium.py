@@ -118,6 +118,25 @@ class PermanentBrowserTests(unittest.TestCase):
                     mod.recover_expired_singleton()
             self.assertTrue(lock.is_symlink())
 
+    def test_health_failure_diagnostics_are_only_boolean_flags(self):
+        with patch.object(mod, "active", return_value=False), \
+                patch.object(mod, "port_busy", return_value=False), \
+                patch.object(mod, "installed_cdp", return_value=(False, False)), \
+                patch.object(mod.subprocess, "run") as run, \
+                patch.object(mod.http.client, "HTTPConnection",
+                             side_effect=ConnectionRefusedError):
+            run.return_value.returncode = 0
+            run.return_value.stdout = (
+                "ActiveState=failed\nResult=exit-code\nMainPID=0\n"
+                "ExecMainStatus=1\nNRestarts=2\n")
+            result = mod.health_failure_diagnostics()
+        self.assertFalse(result["unit_active"])
+        self.assertFalse(result["port_9222_reachable"])
+        self.assertTrue(result["systemd_result_exit_code"])
+        self.assertTrue(result["systemd_restarted_at_least_once"])
+        self.assertFalse(result["cdp_version_http_200"])
+        self.assertTrue(all(type(v) is bool for v in result.values()))
+
 
 if __name__ == "__main__":
     unittest.main()
