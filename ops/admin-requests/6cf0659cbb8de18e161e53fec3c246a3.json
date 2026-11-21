@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "6cf0659cbb8de18e161e53fec3c246a3",
+  "source_sha": "3121a5a8a883d46b6bc7e219a54bb6e7b2ecf818",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_cleanup_disposable_tab.py",
+  "script_sha256": "104540296ff56de8b04189abe8407363dcaae2f17bb41f16a3c29d0434d75bde"
+}
