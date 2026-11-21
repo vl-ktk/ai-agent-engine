@@ -1,0 +1,203 @@
+"""Replace the expired WEB-18 login browser with a persistent private service.
+
+The existing owner-authenticated Chromium profile is reused without reading,
+copying, deleting or exporting its contents. Only one new, dedicated headless
+Chromium service is installed. No ChatGPT prompt is sent, and production core,
+SQLite, secrets and three existing production units are not modified.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import socket
+import stat
+import subprocess
+import time
+
+
+ROOT = Path("/opt/ai-agent-engine")
+EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
+PROFILE = ROOT / "owner-web18-chromium-2"
+UNIT = "ae-web18-chromium.service"
+UNIT_PATH = Path("/etc/systemd/system") / UNIT
+PROD = ("ae-controller.service", "ae-backup.timer", "ae-host-check.timer")
+OLD_GUI = ("aeweb18-cde71037-xorg.service",
+           "aeweb18-cde71037-openbox.service",
+           "aeweb18-cde71037-chromium.service")
+
+
+def command(args: list[str], timeout: int = 20) -> bool:
+    result = subprocess.run(args, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            timeout=timeout, check=False)
+    return result.returncode == 0
+
+
+def active(unit: str) -> bool:
+    return command(["/usr/bin/systemctl", "is-active", "--quiet", unit])
+
+
+def port_busy() -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn:
+        conn.settimeout(.5)
+        return conn.connect_ex(("127.0.0.1", 9222)) == 0
+
+
+def baseline() -> None:
+    if (os.geteuid() != 0 or os.environ.get("AE_EXPECTED_CURRENT") != EXPECTED
+            or not re.fullmatch(r"[a-f0-9]{32}",
+                                os.environ.get("AE_REQUEST_ID", ""))):
+        raise RuntimeError("authenticated owner deployment required")
+    if (os.readlink(ROOT / "current") != "releases/" + EXPECTED
+            or not all(active(unit) for unit in PROD)):
+        raise RuntimeError("production baseline changed; HOLD")
+
+
+def preflight() -> None:
+    baseline()
+    if (UNIT_PATH.exists() or UNIT_PATH.is_symlink() or active(UNIT)
+            or any(active(unit) for unit in OLD_GUI) or port_busy()
+            or Path("/tmp/.X11-unix/X18").exists()):
+        raise RuntimeError("browser unit, CDP port or former GUI still occupied; HOLD")
+    owner = pwd.getpwnam("ae-runtime")
+    info = PROFILE.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != owner.pw_uid
+            or stat.S_IMODE(info.st_mode) != 0o700
+            or not Path("/usr/bin/chromium").is_file()):
+        raise RuntimeError("existing private owner browser profile unavailable; HOLD")
+
+
+def unit_text() -> str:
+    return """[Unit]
+Description=AI Agent Engine owner private Chromium (WEB-18)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=ae-runtime
+Group=ae-runtime
+WorkingDirectory=/home/ae-runtime
+Environment=HOME=/home/ae-runtime
+Environment=LANG=C.UTF-8
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+LockPersonality=yes
+KillMode=control-group
+Restart=on-failure
+RestartSec=10
+RuntimeMaxSec=infinity
+TimeoutStopSec=25
+ExecStart=/usr/bin/chromium --headless=new --no-first-run --no-default-browser-check --user-data-dir=/opt/ai-agent-engine/owner-web18-chromium-2 --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 https://chatgpt.com/
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def installed_cdp() -> bool:
+    if not active(UNIT) or not port_busy():
+        return False
+    result = subprocess.run(["/usr/bin/ss", "-H", "-lnt"],
+                            capture_output=True, text=True, timeout=8, check=False)
+    if result.returncode:
+        return False
+    listening = [line.split()[3] for line in result.stdout.splitlines()
+                 if len(line.split()) >= 4
+                 and line.split()[3].rsplit(":", 1)[-1] == "9222"]
+    if (not listening or any(address not in
+            ("127.0.0.1:9222", "[::1]:9222") for address in listening)):
+        return False
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", 9222, timeout=4)
+        try:
+            conn.request("GET", "/json/list")
+            response = conn.getresponse()
+            raw = response.read(65537)
+        finally:
+            conn.close()
+        tabs = json.loads(raw)
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    return (response.status == 200 and len(raw) <= 65536
+            and type(tabs) is list and any(
+                type(tab) is dict and tab.get("type") == "page"
+                and type(tab.get("url")) is str
+                and tab["url"].startswith("https://chatgpt.com/") for tab in tabs))
+
+
+def install() -> None:
+    preflight()
+    content = unit_text().encode("utf-8")
+    temp = UNIT_PATH.with_name(UNIT_PATH.name + "." + os.environ["AE_REQUEST_ID"] + ".tmp")
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(temp, flags, 0o644)
+    created = False
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(content)
+            out.flush()
+            os.fsync(out.fileno())
+        preflight()
+        # link(2) refuses an already installed unit, unlike rename(2) which
+        # could overwrite another administrator's concurrent change.
+        os.link(temp, UNIT_PATH, follow_symlinks=False)
+        created = True
+        temp.unlink()
+        if not command(["/usr/bin/systemctl", "daemon-reload"]):
+            raise RuntimeError("systemd reload failed")
+        if not command(["/usr/bin/systemctl", "enable", "--now", UNIT]):
+            raise RuntimeError("owner browser could not start")
+        for _ in range(35):
+            if installed_cdp():
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("persistent Chromium health check failed")
+        baseline()
+    except Exception:
+        # Roll back only this newly created unit. Keep the private profile,
+        # old expired GUI and the production release untouched.
+        if created:
+            command(["/usr/bin/systemctl", "disable", "--now", UNIT])
+            try:
+                if (UNIT_PATH.is_file() and not UNIT_PATH.is_symlink()
+                        and hashlib.sha256(UNIT_PATH.read_bytes()).digest()
+                        == hashlib.sha256(content).digest()):
+                    UNIT_PATH.unlink()
+            finally:
+                command(["/usr/bin/systemctl", "daemon-reload"])
+        elif temp.exists():
+            temp.unlink()
+        raise
+
+    print("WEB18_PERSISTENT_CHROMIUM " + json.dumps({
+        "status": "PRIVATE_CHROMIUM_PERSISTENT_ACTIVE",
+        "unit": UNIT,
+        "runtime_max_seconds": None,
+        "restarts_on_failure": True,
+        "start_on_reboot": True,
+        "cdp_loopback_only": True,
+        "profile_reused_without_reading": True,
+        "chatgpt_tab_present": True,
+        "chatgpt_auth_verified": False,
+        "browser_send": False,
+        "production_unchanged": True,
+        "old_release_for_rollback": EXPECTED,
+    }, sort_keys=True, separators=(",", ":")), flush=True)
+
+
+if __name__ == "__main__":
+    install()
