@@ -144,7 +144,7 @@ with sync_playwright() as p:
    finally:
     if temp is not None:
      try:
-      temp.close(timeout=5000)
+      temp.close(run_before_unload=False)
       out["temporary_closed"]=True
      except Exception:
       pass

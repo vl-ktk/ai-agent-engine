@@ -98,8 +98,8 @@ class FakePage:
             return self.escapes == 1
         raise AssertionError("unreviewed page evaluation")
 
-    def close(self, *, timeout):
-        if self.ctx is None or timeout > 5000:
+    def close(self, *, run_before_unload=False):
+        if self.ctx is None or run_before_unload:
             raise AssertionError("attempt to close an original user tab")
         self.closed = True
         self.ctx.pages.remove(self)
