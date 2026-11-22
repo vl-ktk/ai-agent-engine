@@ -1,5 +1,13 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — Netcup structural boundary live:**
+[owner-admin #45038172111](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45038172111)
+SUCCESS; два эксклюзивных `div` под одним `div` с двумя детьми, depth 9/9,
+но `TOPOLOGY_ONLY`, `boundary_proven=false`, автор/turn отсутствует:
+`NO_TURN`/`PINNED_ACK_HOLD`. URL same-chat stable, временная вкладка закрыта,
+оригинальные вкладки/черновики и production/SQLite сохранены, Send=false.
+CI Ubuntu+wheel PASS, Windows CI-WIN-001 FAIL. WEB-18 `[ ] PARTIAL`.
+
 **WEB-18, 22.11.2026 — source-only boundary topology:** новый
 `BOUNDARY_PROBE_JS` считает только структурные параметры общего предка
 двух известных узлов и их эксклюзивных ветвей (в bounded DOM snapshot).

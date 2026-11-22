@@ -1,5 +1,24 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**WEB-18 live boundary topology, 22.11.2026 — READ-ONLY SUCCESS / ROLE HOLD.**
+Однократная owner-admin проверка [#45038172111](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45038172111)
+закончилась SUCCESS для закреплённых source `717bd048ec0fda39a2ec8f2a0f8b1408b20b0110`,
+request `031574dc2148ef5917c7bced4dc253721dd9d580`. Реальный ChatGPT UI:
+`boundary_safely_observed=true`, `branches_separate=true`, LCA `div`,
+`common_child_count=2`, ветви `div/div`, обе depth=9; *только*
+`boundary_reason=TOPOLOGY_ONLY`, `boundary_proven=false`.
+`role_match_reason=NO_TURN`, `message_pair_verified=false`, статус
+`PINNED_ACK_HOLD`. Пин того же чата и стабильность URL подтверждены;
+временная вкладка закрыта, 2 исходные вкладки, оба черновика/URL сохранены,
+`browser_send=false`, production `0.3.11a0` и SQLite не менялись.
+Linux 3.11/3.12/3.13 + wheel на request CI [#45038172130](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45038172130)
+PASS, Windows общая совместимость FAIL (`CI-WIN-001`). Следующий WEB-18:
+создать **независимый контракт границ полного message container** по
+реальной двухветвевой структуре, с негативными тестами quote/nested/toolbar,
+только потом подключать `TemporalJournaledCycle` к CDP. Без независимой
+проверки не ставить `boundary_proven`, роль assistant или TaskInbox ACK.
+Откат действующего release: `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **WEB-18 live-boundary topology source gate, 22.11.2026.**
 `ops/admin-scripts/web18_pinned_ack_readonly.py` получил `BOUNDARY_PROBE_JS`:
 в уже закреплённом read-only тестовом разговоре вычисляются только
