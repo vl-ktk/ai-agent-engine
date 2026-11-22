@@ -222,3 +222,20 @@ ACK. Код, цитата, editor, duplicate, nested/unknown author, URL change 
 приравнивает `copy` к assistant или `edit` к user; только следующий staged
 read-only live результат позволит оценить независимость этих сигналов.
 Текущий `CDPBrowserPort`, production, SQLite и условие `POLICY_GO` неизменны.
+
+Live sanitized-controls gate [#45027941597](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45027941597)
+подтвердил `edit/copy` и coarse right alignment в **пользовательской**
+ветви запроса; отдельный ACK — full-width markup без собственных buttons
+в десяти проверенных эксклюзивных предках. Это информативная асимметрия,
+но не строгий message author contract: явных author/turn attrs нет.
+Результат `PINNED_ACK_HOLD/NO_TURN`, оригинальные draft/tabs сохранены,
+Send и production writes отсутствовали. Дальнейшее добавление CSS
+эвристик как `VERIFIED` без независимого proof запрещено.
+
+Предлагаемое следующее source-only направление — temporal baseline/delta:
+надёжно зафиксировать состояние конкретного разговора до единственного
+owner-approved Send, затем однозначно привязать новые user/assistant DOM
+ветви к тому же task, проверить completion/stream stop и стабильность,
+при любых повторениях/цитатах/дрейфе/unknown send вернуть HOLD без auto-retry.
+Такой механизм ещё не реализован и не проходил live E2E, и не обходит
+требования `TECH_GO/POLICY_GO/INTEGRATION_GO`.
