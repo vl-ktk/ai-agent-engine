@@ -1,5 +1,13 @@
 # WEB-18 — открытые инструменты чтения сайтов и выбор для ChatGPT UI
 
+**22.11.2026, принято новое направление владельца:** цель расширена с
+read-only evidence для одного ChatGPT message до полноценного browser
+operation surface (вкладки, проекты, переходы, скриншоты, формы). Подробное
+сравнение дополнительных готовых движков, выбранный базис Playwright и
+source-only 17 tool API: [WEB18_BROWSER_OPERATOR.md](../infra/orchestrator/WEB18_BROWSER_OPERATOR.md).
+Старый вывод ниже относится **только** к точному author/ACK evidence и не
+отменяет новый универсальный браузерный слой.
+
 **22.11.2026, source review only.** Проверены актуальные upstream README,
 официальные Playwright/CDP API и текущая локальная архитектура. Никакой
 сторонний пакет не устанавливался и живой ChatGPT не вызывался.

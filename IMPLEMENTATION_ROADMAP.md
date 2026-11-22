@@ -1,5 +1,31 @@
 # AI Agent Engine — единый план реализации
 
+**WEB-18, 22.11.2026 — этап source-only `Agent → Browser` внутри 7.11.**
+К уже опубликованным 17 Playwright browser tools добавлены точные
+per-project URL prefixes и scoped `TaskBrowserTools` → существующий
+`ToolRegistry/Agent` для 15 текстовых операций. Каждая требует
+`EXECUTE_TOOL`, запись внешнего эффекта — дополнительно `EXTERNAL_REQUEST`;
+один browser Chrome profile защищён `flock` lease на 0700 каталоге,
+TaskInbox assignment/RUNNING проверяются перед вызовом. Тестовая AI-модель
+проводит полный fake-browser цикл; это **не реальный ChatGPT Send/ACK**,
+не Netcup live и не production. Документация обновлена в
+[WEB18_BROWSER_OPERATOR.md](./infra/orchestrator/WEB18_BROWSER_OPERATOR.md).
+7.11/WEB-18 `[ ] PARTIAL`, следующие пункты и 169 галочек не изменены.
+
+**WEB-18 browser controller pivot (решение владельца 22.11.2026),
+пункт 7.11 остаётся открытым.** Изучены готовые Playwright MCP,
+Browser Harness, Chrome DevTools MCP, Browser Use, agent-browser,
+Stagehand, Crawl4AI, Computer Use; выбран reuse уже установленного
+Python Playwright/CDP с 17 безопасными generic tool calls, SQLite
+`TaskPermissionGate.run` для внешних действий и отдельными разрешениями
+для ChatGPT. Реализация и матрица в
+[WEB18_BROWSER_OPERATOR.md](./infra/orchestrator/WEB18_BROWSER_OPERATOR.md).
+Это source-only подготовка ко всему браузеру/вкладкам, **не** E2E,
+`TECH_GO`, `POLICY_GO`, ChatGPT ACK или production deploy; никаких новых
+галочек и подпунктов. Дальше — disposable live-browser integration и
+подключение к task worker после проверки scope/leases. Источник и rollback
+в [HANDOFF](./HANDOFF.md).
+
 **WEB-18 DOM selector fix, 22.11.2026:**
 Live [Netcup #45056348977](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45056348977)
 измерил `NO_COMPOSER` в strict leaf collector при сохранении исходных
