@@ -91,6 +91,26 @@ class UnattributedDeltaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             TemporalSendCorrelation(baseline, prompt_sha256=sha256(draft.encode()).hexdigest())
 
+    def test_unique_role_textbox_editor_without_legacy_id(self):
+        fallback = document("known-answer", editor="unsent-draft").replace(
+            'id="prompt-textarea"', 'role="textbox"')
+        data = self.js(fallback)
+        self.assertEqual(data["status"], "OK")
+        self.assertEqual(data["composer_state"], "filled")
+        self.assertEqual(data["composer_sha256"],
+                         sha256(b"unsent-draft").hexdigest())
+        self.assertNotIn("unsent-draft", json.dumps(data))
+        # A second, distinct editor is ambiguous even if both are visible.
+        duplicate = fallback.replace(
+            "</body>", '<div id="prompt-textarea" contenteditable="true">'
+                       'other-draft</div></body>')
+        self.assert_js_hold(duplicate, "NO_COMPOSER")
+
+    def test_both_editor_markers_on_same_element_are_not_ambiguous(self):
+        combined = document("old", editor="draft").replace(
+            'id="prompt-textarea"', 'id="prompt-textarea" role="textbox"')
+        self.assertEqual(self.js(combined)["status"], "OK")
+
     def test_pre_post_stream_settle_only_observed_not_candidate(self):
         before = self.frame(document("old", editor="draft"))
         monitor = UnattributedDeltaMonitor(before, settle_ms=500)

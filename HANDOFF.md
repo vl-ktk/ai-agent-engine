@@ -1,5 +1,26 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18, 22.11.2026 — доказана первичная причина native AX/CDP HOLD, editor selector SOURCE ONLY.**
+[Owner-admin #45056348977](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45056348977)
+(pinned request `0c6c9b2a07713edf6ee55bbdf5ba75cf48b234bd`, source
+`1e9301209594ce640354df2a1cb22f068bc5caf4`) выполнил 1694 runner
+tests PASS (1 skipped), owner/netcup gate SUCCESS, подтвердил сохранение
+исходных вкладок/черновиков, no Send, production unchanged.
+Новый оригинальный strict leaf код показал **`dom_hold_code=NO_COMPOSER`**:
+в pinned временном проектном чате не найден строго ожидаемый
+`#prompt-textarea`. Поэтому `AX_DOM_DRIFT`/`CDP_DOM_DRIFT` пока были
+обобщённым следствием этого HOLD, а не доказанным DOM race. Следующий
+source-only patch в `chatgpt_web_temporal_dom.py` и `_delta.py` допускает
+**два ранее засвидетельствованных селектора** для *одного и того же* редактора:
+`#prompt-textarea` либо `[contenteditable="true"][role="textbox"]`.
+Объединение через `Set`, ровно 1 уникальный видимый editor, контроль
+`contenteditable=true` и прежние hash/draft/stop правила; при 0/2
+редакторах HOLD. Synthetic Node JS tests проверяют id-only, role-only,
+both-on-same-node и два различных editor → HOLD. Полный локальный
+regression **1697 tests OK, 4 skipped, 71.616 s**, wheel/compileall/
+source-boundary PASS. Это не сообщение GPT, не provider ACK, не
+гарантирует наличие редактора в новой временной вкладке.
+
 **WEB-18, 22.11.2026 — CDP+AX live source-only probe выполнен, root-cause diagnostic.**
 [Owner-admin #45055692648](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055692648)
 по immutable `213a804e6c4553ad33356834606e79675ba77001`

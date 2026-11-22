@@ -29,7 +29,13 @@ TEMPORAL_DELTA_JS = r"""async (scope) => {
     if (mains.length !== 1 || !mains[0].getClientRects().length)
       return hold('NO_MAIN');
     const main = mains[0];
-    const editors = [...document.querySelectorAll('#prompt-textarea')];
+    // The owner UI exposes a role=textbox contenteditable editor without
+    // guaranteeing the legacy #prompt-textarea id. Union the two reviewed
+    // selectors and require ONE actual element; never guess between drafts.
+    const editors = [...new Set([
+      ...document.querySelectorAll('#prompt-textarea'),
+      ...document.querySelectorAll('[contenteditable="true"][role="textbox"]')
+    ])];
     if (editors.length !== 1 || !editors[0].getClientRects().length)
       return hold('NO_COMPOSER');
     const editor = editors[0];

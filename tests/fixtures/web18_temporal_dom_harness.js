@@ -30,6 +30,8 @@ class Element {
   matches(selector) {
     if (selector === 'main') return this.tag === 'main';
     if (selector === '#prompt-textarea') return this.attributes.id === 'prompt-textarea';
+    if (selector === '[contenteditable="true"][role="textbox"]')
+      return this.attributes.contenteditable === 'true' && this.attributes.role === 'textbox';
     if (selector === '[data-testid^="conversation-turn"]')
       return (this.attributes['data-testid'] || '').startsWith('conversation-turn');
     if (selector === '[data-message-author-role]')

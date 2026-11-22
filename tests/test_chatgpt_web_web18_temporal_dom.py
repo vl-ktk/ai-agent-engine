@@ -148,6 +148,20 @@ class TemporalDOMTests(unittest.TestCase):
         self.assertEqual(frame.composer_state, "filled")
         self.assertTrue(frame.nodes[0].boundary_proven)
 
+    def test_attested_role_textbox_editor_id_fallback_requires_uniqueness(self):
+        baseline = markup(turn(1, "user", "old"), editor="draft")
+        role_only = baseline.replace('id="prompt-textarea"', 'role="textbox"')
+        observed = self.observe_js(role_only)
+        self.assertEqual(observed["status"], "OK")
+        self.assertEqual(observed["composer_state"], "filled")
+        same_element = baseline.replace(
+            'id="prompt-textarea"', 'id="prompt-textarea" role="textbox"')
+        self.assertEqual(self.observe_js(same_element)["status"], "OK")
+        two_editors = role_only.replace(
+            "</body>", '<div id="prompt-textarea" contenteditable="true">'
+                       'other</div></body>')
+        self.assert_hold(two_editors, "NO_COMPOSER")
+
     def test_evaluations_are_stable_and_change_only_with_new_content(self):
         before_doc = markup(turn(1, "user", "older"), editor="new prompt")
         once, twice = self.capture(before_doc), self.capture(before_doc, rev=2, tick=2_000)

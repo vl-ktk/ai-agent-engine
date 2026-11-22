@@ -1,5 +1,18 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — реальная причина HOLD = NO_COMPOSER:**
+[Netcup #45056348977](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45056348977)
+SUCCESS (1694 runner tests, 1 skip), `dom_hold_code=NO_COMPOSER`, а
+AX/CDP оба обобщённых DOM_DRIFT, 0 leaf/count. Изначальные вкладки,
+редакторы/хеши, URL сохранены, Send=false, production `0.3.11a0`.
+Это **не** подтверждение динамических DOM изменений. Исправление source-only:
+две проверенные формы редактора `#prompt-textarea` или
+`[contenteditable="true"][role="textbox"]`, объединение элементов
+по identity и ровно один видимый editable. При двух редакторах fail-closed.
+Synthetic Node JS позитивные/негативные тесты на все варианты прошли,
+полный локальный regression **1697 tests OK (4 skipped)**, wheel PASS;
+живой повтор после patch пока не выполнен.
+
 **WEB-18, 22.11.2026 — AX+native CDP server gate и причина обобщённого HOLD:**
 [Owner-admin #45055692648](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055692648)
 SUCCESS (1693 runner tests PASS, 1 skipped, wheel и server), исходник

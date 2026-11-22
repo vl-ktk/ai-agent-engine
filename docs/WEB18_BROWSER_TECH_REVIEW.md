@@ -43,6 +43,15 @@ prompt injection. Это вывод по их заявленным API и наш
 
 ## Дополнительный широкий обзор и интеграция 22.11.2026
 
+**Обнаруженная live селекторная несовместимость (Netcup owner #45056348977):**
+перед AX и CDP `capture_unattributed_delta` отдаёт `NO_COMPOSER`, так как
+строго ожидал `#prompt-textarea` на pinned проектном чате. На исходных
+вкладках уже проверена другая структура редактора: уникальный
+`[contenteditable="true"][role="textbox"]`. Подготовлен source-only
+fallback на объединение этих двух селекторов по идентичности одного DOM
+узла. Если найдено 0 либо более 1 различных редакторов, по-прежнему HOLD.
+Этот fallback не решает границ сообщений, автора или provider ACK.
+
 Вторым проходом сверены upstream код/документация Microsoft Playwright,
 Chromium DevTools Protocol, `browser-use` DOM/enhanced snapshot, Puppeteer,
 Steel Browser, AgentQL, Stagehand и Crawl4AI. Результат по новому материалу:

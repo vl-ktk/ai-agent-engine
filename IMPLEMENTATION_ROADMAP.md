@@ -1,5 +1,16 @@
 # AI Agent Engine — единый план реализации
 
+**WEB-18 DOM selector fix, 22.11.2026:**
+Live [Netcup #45056348977](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45056348977)
+измерил `NO_COMPOSER` в strict leaf collector при сохранении исходных
+двух вкладок/драфтов и отсутствии Send; AX/CDP обобщённый HOLD не доказывал
+реальное изменение DOM. В source-only `_dom.py` и `_delta.py` добавлен
+строго уникальный fallback редактора `role=textbox` + `contenteditable=true`
+в дополнение к старому ID. Дубликат или отсутствие остаются HOLD,
+pre-Send composer proof не ослаблен, Node JS негативные сценарии PASS,
+полный локальный regression **1697 OK (4 skipped)**, wheel PASS.
+Далее immutable source, отдельный pinned Netcup read-only.
+
 **WEB-18 staged native CDP result, 22.11.2026:**
 [Netcup #45055692648](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055692648)
 SUCCESS с сохранностью исходных табов/черновиков и без Send,

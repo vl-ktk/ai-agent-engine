@@ -79,7 +79,12 @@ TEMPORAL_DOM_JS = r"""async (scope) => {
     if (mains.length !== 1 || mains[0].getClientRects().length === 0)
       return hold('NO_MAIN');
     const main = mains[0];
-    const composers = [...document.querySelectorAll('#prompt-textarea')];
+    // Two attested selectors refer to one editor, not two independent drafts.
+    // Multiple distinct matches remain a hard HOLD, never select the first.
+    const composers = [...new Set([
+      ...document.querySelectorAll('#prompt-textarea'),
+      ...document.querySelectorAll('[contenteditable="true"][role="textbox"]')
+    ])];
     if (composers.length !== 1 || composers[0].getClientRects().length === 0)
       return hold('NO_COMPOSER');
     const composer = composers[0];
