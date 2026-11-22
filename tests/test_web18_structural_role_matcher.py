@@ -239,6 +239,8 @@ class StructuralRoleMatcherTests(unittest.TestCase):
         self.assertTrue(result["branches_separate"])
         self.assertTrue(result["boundary_safely_observed"])
         self.assertFalse(result["boundary_proven"])
+        self.assertFalse(result["region_exclusive_candidate"])
+        self.assertEqual(result["region_candidate_reason"], "UNSCOPED")
         self.assertEqual(result["common_tag"], "main")
         self.assertEqual(result["common_child_count"], 2)
         self.assertEqual(result["prompt_branch_tag"], "section")
@@ -248,6 +250,7 @@ class StructuralRoleMatcherTests(unittest.TestCase):
         self.assertEqual(set(result), {
             "boundary_safely_observed", "boundary_proven", "branches_separate",
             "semantic_label_pair", "prompt_accessible_label", "reply_accessible_label",
+            "region_exclusive_candidate", "region_candidate_reason",
             "boundary_reason", "common_tag", "prompt_branch_tag",
             "reply_branch_tag", "common_child_count",
             "prompt_branch_depth", "reply_branch_depth"})
@@ -258,6 +261,70 @@ class StructuralRoleMatcherTests(unittest.TestCase):
         self.assertEqual(result["boundary_reason"], "TOPOLOGY_ONLY")
         self.assertTrue(result["branches_separate"])
         self.assertFalse(result["boundary_proven"])
+        self.assertEqual(result["region_candidate_reason"], "SAME_MESSAGE_SHAPE")
+
+    def test_disjoint_container_text_is_only_a_candidate_never_role_proof(self):
+        body = ('<div><section><div><p>' + PROMPT + '</p></div></section>'
+                '<section><div><p>' + TOKEN + '</p></div></section></div>')
+        result = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertTrue(result["region_exclusive_candidate"])
+        self.assertEqual(result["region_candidate_reason"], "EXCLUSIVE_TEXT_ONLY")
+        self.assertFalse(result["boundary_proven"])
+        self.assertFalse(result["semantic_label_pair"])
+
+    def test_two_divs_inside_one_message_may_be_candidates_but_never_proof(self):
+        # This is a counterexample to treating region exclusivity as a full
+        # message boundary: the same message can render two separate divs.
+        body = ('<section><div><p>' + PROMPT + '</p></div>'
+                '<div><p>' + TOKEN + '</p></div></section>')
+        result = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertTrue(result["region_exclusive_candidate"])
+        self.assertFalse(result["boundary_proven"])
+        self.assertFalse(result["semantic_label_pair"])
+
+    def test_container_candidate_rejects_nested_quote_extra_text_and_toolbar(self):
+        cases = (
+            ('<section><p>' + TOKEN + '</p>'
+             '<blockquote><p>other quoted message</p></blockquote></section>',
+             'NESTED_QUOTE'),
+            ('<section><p>' + TOKEN + '</p><p>second reply</p></section>',
+             'EXTRA_VISIBLE_TEXT'),
+            ('<section><p>' + TOKEN + '</p><button>Edit</button></section>',
+             'EXTRA_VISIBLE_TEXT'),
+            ('<section><p>' + TOKEN + '</p>'
+             '<div data-message-author-role="assistant"></div>'
+             '<div data-message-author-role="user"></div></section>',
+             'NESTED_TURN'),
+        )
+        for reply, reason in cases:
+            with self.subTest(reason=reason):
+                body = '<div><section><p>' + PROMPT + '</p></section>' + reply + '</div>'
+                result = self.observe(body, mod.BOUNDARY_PROBE_JS)
+                self.assertEqual(result["region_candidate_reason"], reason)
+                self.assertFalse(result["region_exclusive_candidate"])
+                self.assertTrue(result["branches_separate"])
+                self.assertFalse(result["boundary_proven"])
+
+    def test_candidate_rejects_unexpected_sibling_and_bounded_text_scan(self):
+        start = '<section><p>' + PROMPT + '</p></section>'
+        end = '<section><p>' + TOKEN + '</p></section>'
+        sibling = self.observe('<div>' + start + end + '<aside>extra</aside></div>',
+                               mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(sibling["region_candidate_reason"], "UNEXPECTED_PEERS")
+        spans = ''.join('<span> </span>' for _ in range(257))
+        limited = self.observe('<div>' + start + '<section>' + spans +
+                               '<p>' + TOKEN + '</p></section></div>',
+                               mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(limited["region_candidate_reason"], "SCAN_LIMIT")
+        self.assertFalse(limited["region_exclusive_candidate"])
+
+    def test_toolbar_icon_is_not_independent_authority(self):
+        body = ('<div><section><p>' + PROMPT +
+                '</p><button aria-label="Edit"></button></section>'
+                '<section><p>' + TOKEN + '</p></section></div>')
+        record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertTrue(record["region_exclusive_candidate"])
+        self.assertFalse(record["boundary_proven"])
 
     def test_boundary_duplicate_reply_or_quote_never_succeeds(self):
         for body, reason in (

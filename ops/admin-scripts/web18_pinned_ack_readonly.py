@@ -35,6 +35,7 @@ CHILD_BOOLS = frozenset({
     "message_pair_verified",
     "semantic_safely_observed", "boundary_safely_observed",
     "boundary_proven", "branches_separate", "semantic_label_pair",
+    "region_exclusive_candidate",
 })
 CHILD_COUNTS = frozenset({"before_pages", "after_pages", "pinned_candidates",
                           "prompt_text_nodes", "standalone_ack_nodes",
@@ -46,7 +47,8 @@ CHILD_ROUTE_STRINGS = frozenset({"initial_route_class", "final_route_class",
                                 "final_url_sha256", "role_match_reason",
                                 "boundary_reason", "common_tag",
                                 "prompt_branch_tag", "reply_branch_tag",
-                                "prompt_accessible_label", "reply_accessible_label"})
+                                "prompt_accessible_label", "reply_accessible_label",
+                                "region_candidate_reason"})
 ROLE_MATCH_REASONS = frozenset({
     "NOT_EVALUATED", "NO_MAIN", "SCAN_LIMIT", "AMBIGUOUS_NODES",
     "QUOTED_ACK", "NO_TURN", "NO_AUTHOR", "ROLE_MISMATCH",
@@ -83,6 +85,11 @@ BOUNDARY_REASONS = frozenset({"NOT_EVALUATED", "NO_MAIN", "SCAN_LIMIT",
                               "NO_COMMON_ROOT", "SAME_BRANCH", "TOPOLOGY_ONLY",
                               "UNEXPECTED_DOM"})
 ACCESSIBLE_LABEL_KINDS = frozenset({"none", "user", "assistant", "ambiguous"})
+REGION_CANDIDATE_REASONS = frozenset({
+    "NOT_EVALUATED", "UNSCOPED", "SAME_MESSAGE_SHAPE", "UNEXPECTED_PEERS",
+    "NESTED_QUOTE", "NESTED_TURN", "EXTRA_VISIBLE_TEXT", "SCAN_LIMIT",
+    "EXCLUSIVE_TEXT_ONLY",
+})
 
 
 # This attests *roles*, not just visual style. In particular, a user CSS
@@ -220,6 +227,7 @@ SEMANTIC_PROBE_JS = r'''() => {
 BOUNDARY_PROBE_JS = r'''() => {
  const empty=reason=>({boundary_safely_observed:false,
   boundary_proven:false,branches_separate:false,semantic_label_pair:false,
+  region_exclusive_candidate:false,region_candidate_reason:'NOT_EVALUATED',
   prompt_accessible_label:'none',reply_accessible_label:'none',
   boundary_reason:reason,
   common_tag:'none',prompt_branch_tag:'none',reply_branch_tag:'none',
@@ -288,9 +296,37 @@ BOUNDARY_PROBE_JS = r'''() => {
   };
   const promptLabel=accessibleLabel(aa.element);
   const replyLabel=accessibleLabel(bb.element);
+  // Necessary-only whole-region falsification, never identity proof.
+  // In particular, two paragraphs in ONE message are not region candidates.
+  const regionReason=()=>{
+   if(lca===main)return 'UNSCOPED';
+   if(lca.childElementCount!==2)return 'UNEXPECTED_PEERS';
+   if(['p','span','li'].includes(tag(aa.element))||
+      ['p','span','li'].includes(tag(bb.element)))return 'SAME_MESSAGE_SHAPE';
+   for(const [root,known] of [[aa.element,a],[bb.element,b]]){
+    if(root.querySelectorAll('blockquote,q,pre,code,[data-quoted="true"],'
+     +'[data-testid*="quote"],[contenteditable="true"]').length)
+     return 'NESTED_QUOTE';
+    if(root.querySelectorAll('[data-testid^="conversation-turn"],'
+     +'[data-message-author-role]').length>1)return 'NESTED_TURN';
+    const inner=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+    let leaf,scanned=0;
+    while((leaf=inner.nextNode())){
+     if(++scanned>256)return 'SCAN_LIMIT';
+     const s=leaf.nodeValue||'';
+     if(s.length>4096)return 'SCAN_LIMIT';
+     if(leaf!==known&&s.trim()&&visible(leaf))
+      return 'EXTRA_VISIBLE_TEXT';
+    }
+   }
+   return 'EXCLUSIVE_TEXT_ONLY';
+  };
+  const regionCandidateReason=regionReason();
   // A disjoint branch is evidence of topology, NOT an independently
   // attested full message boundary or assistant/user authorship.
   return {boundary_safely_observed:true,boundary_proven:false,
+   region_exclusive_candidate:regionCandidateReason==='EXCLUSIVE_TEXT_ONLY',
+   region_candidate_reason:regionCandidateReason,
    semantic_label_pair:promptLabel==='user'&&replyLabel==='assistant',
    prompt_accessible_label:promptLabel,reply_accessible_label:replyLabel,
    branches_separate:true,boundary_reason:'TOPOLOGY_ONLY',
@@ -324,14 +360,15 @@ bools+=("structure_safely_observed","prompt_before_ack","same_turn_container",
  "role_match_safely_evaluated","prompt_role_proven","ack_role_proven",
  "message_pair_verified","semantic_safely_observed",
  "boundary_safely_observed","boundary_proven","branches_separate",
- "semantic_label_pair")
+ "semantic_label_pair","region_exclusive_candidate")
 out={key:False for key in bools}
 out.update(before_pages=0,after_pages=0,pinned_candidates=0,
  prompt_text_nodes=0,standalone_ack_nodes=0,main_chars=0,body_chars=0,
  main_marker_occurrences=0,body_marker_occurrences=0,user_role_count=0,
  assistant_role_count=0,initial_route_class="uninspected",
  final_route_class="uninspected",final_url_sha256="",role_match_reason="NOT_EVALUATED",
- boundary_reason="NOT_EVALUATED",common_tag="none",prompt_branch_tag="none",
+ boundary_reason="NOT_EVALUATED",region_candidate_reason="NOT_EVALUATED",
+ common_tag="none",prompt_branch_tag="none",
  reply_branch_tag="none",common_child_count=0,prompt_branch_depth=0,
  reply_branch_depth=0,prompt_accessible_label="none",reply_accessible_label="none",
  prompt_chain=[],reply_chain=[],prompt_semantic=[],reply_semantic=[])
@@ -658,16 +695,26 @@ with sync_playwright() as p:
                  boundary=boundary_observation(temp)
                  expected={"boundary_safely_observed","boundary_proven",
                   "branches_separate","semantic_label_pair","boundary_reason",
+                  "region_exclusive_candidate","region_candidate_reason",
                   "prompt_accessible_label","reply_accessible_label","common_tag",
                   "prompt_branch_tag","reply_branch_tag","common_child_count",
                   "prompt_branch_depth","reply_branch_depth"}
                  sane=(type(boundary) is dict and set(boundary)==expected
                   and all(type(boundary[k]) is bool for k in (
                    "boundary_safely_observed","boundary_proven",
-                   "branches_separate","semantic_label_pair"))
+                   "branches_separate","semantic_label_pair",
+                   "region_exclusive_candidate"))
                   and boundary["boundary_proven"] is False
                   and type(boundary["boundary_reason"]) is str
                   and boundary["boundary_reason"] in __WEB18_BOUNDARY_REASONS__
+                  and type(boundary["region_candidate_reason"]) is str
+                  and boundary["region_candidate_reason"] in __WEB18_REGION_CANDIDATE_REASONS__
+                  and boundary["region_exclusive_candidate"] == (
+                   boundary["region_candidate_reason"]=="EXCLUSIVE_TEXT_ONLY")
+                  and (boundary["boundary_safely_observed"] or
+                   boundary["region_candidate_reason"]=="NOT_EVALUATED")
+                  and (not boundary["boundary_safely_observed"] or
+                   boundary["region_candidate_reason"]!="NOT_EVALUATED")
                   and all(type(boundary[k]) is str
                    and boundary[k] in __WEB18_ACCESSIBLE_LABEL_KINDS__
                    for k in ("prompt_accessible_label","reply_accessible_label"))
@@ -720,6 +767,7 @@ with sync_playwright() as p:
              prompt_chain=[],reply_chain=[],semantic_safely_observed=False,
              prompt_semantic=[],reply_semantic=[],boundary_safely_observed=False,
              boundary_proven=False,branches_separate=False,semantic_label_pair=False,
+             region_exclusive_candidate=False,region_candidate_reason="NOT_EVALUATED",
              boundary_reason="UNEXPECTED_DOM",common_tag="none",
              prompt_branch_tag="none",reply_branch_tag="none",
              common_child_count=0,prompt_branch_depth=0,reply_branch_depth=0,
@@ -755,6 +803,7 @@ CHILD_PROBE = CHILD_PROBE.replace("__WEB18_SEMANTIC_LAYOUTS__", repr(SEMANTIC_LA
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_BOUNDARY_TAGS__", repr(BOUNDARY_TAGS))
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_BOUNDARY_REASONS__", repr(BOUNDARY_REASONS))
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_ACCESSIBLE_LABEL_KINDS__", repr(ACCESSIBLE_LABEL_KINDS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_REGION_CANDIDATE_REASONS__", repr(REGION_CANDIDATE_REASONS))
 
 
 def module(name: str):
@@ -787,6 +836,12 @@ def parse_child(value: str) -> dict:
             or doc["role_match_reason"] not in ROLE_MATCH_REASONS
             or type(doc["boundary_reason"]) is not str
             or doc["boundary_reason"] not in BOUNDARY_REASONS
+            or type(doc["region_candidate_reason"]) is not str
+            or doc["region_candidate_reason"] not in REGION_CANDIDATE_REASONS
+            or doc["region_exclusive_candidate"] != (
+                doc["region_candidate_reason"] == "EXCLUSIVE_TEXT_ONLY")
+            or (doc["boundary_safely_observed"] ==
+                (doc["region_candidate_reason"] == "NOT_EVALUATED"))
             or any(type(doc[k]) is not str or doc[k] not in ACCESSIBLE_LABEL_KINDS
                    for k in ("prompt_accessible_label", "reply_accessible_label"))
             or doc["semantic_label_pair"] != (

@@ -1,5 +1,17 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — region-exclusivity source-only:** расширен
+read-only topology probe необходимыми проверками двух ветвей: известный
+целевой текст должен быть единственным видимым текстовым узлом в каждой;
+вложенные quote/code/editor, nested author/turn, лишние sibling, большой
+text scan и две `p`-ветви одного сообщения отсеиваются. Только fixed
+`region_candidate_reason` и boolean, без текста/URL; даже положительный
+candidate **не доказывает full message container или автора** (есть
+контрпример с двумя `div` внутри одного сообщения). `boundary_proven=false`,
+`ACK=false`; 5 новых unit tests, полный regression **1637 OK (3 skipped)**,
+compile/public-source/workflow PASS, без нового Netcup run/Send/production изменения. WEB-18
+`[ ] PARTIAL`; следующий отдельный gate — live read-only этой версии.
+
 **WEB-18, 22.11.2026 — Netcup accessibility hints live:**
 [owner-admin #45039470491](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45039470491)
 SUCCESS, source `ee916cd`, request `63b8008`, `OWNER_ADMIN_TESTS_PASS`.

@@ -1,5 +1,26 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**WEB-18 region-exclusivity falsification, 22.11.2026 — SOURCE ONLY.**
+В том же read-only `BOUNDARY_PROBE_JS` добавлен необходимый, **не
+достаточный** gate для полноты отдельных DOM-ветвей: общий предок не `main`,
+ровно два непосредственных ребёнка, сами ветви не `p/span/li`, в ветвях
+нет вложенных цитат/редакторов, более одного `turn/author`-маркера,
+посторонних видимых текстовых узлов; лимиты 256 text nodes и 4096 символов
+на узел. Вывод только `region_exclusive_candidate` и фиксированный enum
+`region_candidate_reason`, без текстов/HTML/атрибутов. Даже `true` **не
+доказывает сообщение и его автора**: два отдельных `div` одного сообщения
+могут дать candidate. `boundary_proven=false`, `message_pair_verified=false`,
+`PINNED_ACK_HOLD` сохраняются. Новые synthetic/negative тесты покрывают
+quote/nested/toolbar/sibling/scan limit и этот контрпример; child и parent
+проверяют точные поля и не позволяют повысить ACK.
+**5 новых unit tests, полный regression 1637 OK (3 skipped) / 67.446s**;
+`compileall`, public-source scan, workflow boundaries и `git diff --check` PASS.
+Следующий шаг WEB-18 —
+отдельная source-pinned read-only проверка на том же Netcup UI, только если
+владелец продолжит; не повторять Send, не менять рабочие вкладки/SQLite/
+production `0.3.11a0`, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`. WEB-18 `[ ] PARTIAL`.
+
 **WEB-18 live semantic-label probe, 22.11.2026 — READ-ONLY SUCCESS / HOLD.**
 Однократный owner-admin [#45039470491](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45039470491)
 по source `ee916cd89cd3a595c5dc17a6a5a2036231b42fb2` и request
