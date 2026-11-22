@@ -43,7 +43,8 @@ class TemporalNode:
                 or not _digest(self.content_sha256)
                 or type(self.content_length) is not int
                 or not 1 <= self.content_length <= _MAX_RESPONSE_CHARS
-                or self.kind not in ("message", "quote", "code", "editor")
+                or self.kind not in ("message", "quote", "code", "editor",
+                                     "unattributed")
                 or type(self.boundary_proven) is not bool):
             raise ValueError("invalid sanitized DOM node")
 

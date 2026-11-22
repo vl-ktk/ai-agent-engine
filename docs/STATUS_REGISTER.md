@@ -1,5 +1,18 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — временное наблюдение + open-source browser review:**
+На базе уже имеющегося Playwright/CDP добавлен отдельный read-only
+`capture_unattributed_delta` и `UnattributedDeltaMonitor`. Hash-only
+ordered `p/li` snapshots проверяются на pinned scope, append-only history,
+Stop visible→gone, cleared editor и стабильность. Результат `OBSERVED`
+означает лишь изменение UI, не роль/границу сообщения/GPT ACK; строгий
+`TemporalSendCorrelation` этот слабый снимок не принимает. Сравнение
+Playwright MCP, browser-use, Stagehand, Crawl4AI и вывод о native
+Playwright/AX + temporal event observation: [обзор](./WEB18_BROWSER_TECH_REVIEW.md).
+Выкладки/live Send/TaskInbox/production/SQLite изменений не было;
+WEB-18 `[ ] PARTIAL`, production `0.3.11a0`, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **WEB-18, 22.11.2026 — Netcup speaker-heading live:**
 [owner-admin #45042997056](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997056)
 SUCCESS, source `62d1055`, request `bb6dbe7`, `OWNER_ADMIN_TESTS_PASS`.

@@ -1,4 +1,30 @@
-# HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
+# HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
+
+**WEB-18 temporal pivot + browser open-source review, 22.11.2026 — SOURCE ONLY.**
+После live `h4.sr-only` без узнаваемых меток автора прекращаем серию
+лексических DOM-probe. В `chatgpt_web_temporal_delta.py` добавлен read-only
+снимок упорядоченных видимых `p/li`-листьев внутри `main`: браузер отдаёт
+только SHA-256 позиции/содержимого, длину, SHA документа, редактор и Stop,
+без raw сообщений/URL/HTML. `UnattributedDeltaMonitor` сверяет pinned URL/
+document, strict time/revision, неизменный исторический префикс, новый
+tail, цикл Stop visible→gone, очищенный редактор и 500–5000 мс стабильности.
+История/маршрут/stream drift, quoted/nested/hidden leaves и timeout → HOLD.
+**`OBSERVED/UNATTRIBUTED_STABLE_APPEND` — только изменение UI, не
+message/assistant proof, не GPT ACK и не `TECH_GO`.** Nodes имеют
+`kind=unattributed`, `boundary_proven=false`; строгий коррелятор их отвергает.
+
+Параллельно заново проверены первичные GitHub-источники Playwright MCP,
+browser-use, Stagehand, Crawl4AI; результат в
+`docs/WEB18_BROWSER_TECH_REVIEW.md`. **Выбор:** интегрировать родные
+read-only Playwright accessibility snapshots и DOM change observation
+в существующий Python CDPBrowserPort после отдельного source-only
+контракта/негативных тестов. Новый MCP/LLM/cloud-сервис пока избыточен;
+никакой инструмент сам по себе не подтверждает авторство и idempotent Send.
+Нет нового live Send, browser attachment, TaskInbox ACK, paid API, Netcup
+deploy и изменения рабочей SQLite. Следующий WEB-18: ограниченный pinned
+read-only owner-admin gate этого наблюдателя, затем независимая проверка
+авторства и journal integration. WEB-18 `[ ] PARTIAL`; production `0.3.11a0`,
+rollback release `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
 
 **WEB-18 live speaker-heading metadata, 22.11.2026 — READ-ONLY SUCCESS / HOLD.**
 Однократный owner-admin

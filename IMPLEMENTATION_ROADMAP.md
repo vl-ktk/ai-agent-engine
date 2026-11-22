@@ -240,6 +240,15 @@ v14, live core v0.3.11a0 / id для отката
 
 **Часть B — техническая и нормативная проверка обычного ChatGPT (без автоматического live допуска):**
 
+**WEB-18 next implementation track (22.11.2026, source-only):**
+вместо новых lexical heading-проверок — read-only pre/post temporal delta.
+Текущий `UnattributedDeltaMonitor` даёт только `OBSERVED` для stable
+append-only `p/li` и намеренно не допускает `assistant`/ACK; сравнение
+open-source браузерных стеков — [WEB18_BROWSER_TECH_REVIEW](./docs/WEB18_BROWSER_TECH_REVIEW.md).
+Следующий gate: pinned read-only Netcup observation, дополнительно
+Playwright accessibility snapshot/DOM mutation evidence, затем independent
+full-message identity + durable journal→TaskInbox proof; no blind resend.
+
 - [ ] **WEB-18 — Ограниченный live E2E на основном Netcup.** **PARTIAL / ONE LIVE GPT SEND + RESPONSE EVIDENCE / NOT ADAPTER E2E, 22.11.2026.** Первоначальная готовность Netcup/backup/SQLite v14 подтверждалась в [root readiness #44912163882](https://github.com/vl-ktk/ai-agent-engine/actions/runs/44912163882). Один реальный ChatGPT Send выполнен [#44925253764](https://github.com/vl-ktk/ai-agent-engine/actions/runs/44925253764); последующие проверки ответа **без повторной отправки** есть в [HANDOFF](./HANDOFF.md). Это **не** завершённый `TaskInbox → CDPBrowserPort → ACK` и не доказательство долговечной работы адаптера. Действующий Netcup по последней серверной проверке: `0.3.11a0`, release/rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`; рабочая SQLite v14/controller не переключались. Owner-authenticated Chromium с отключённым двухчасовым таймером и включённым autostart существует, но холодный reboot не тестировался; на Netcup отдельно доказаны GPT-6 checked и UI slider `0=Instant`, `1=Medium`, `2=High` [#45007281126](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45007281126), с восстановлением исходного Instant и сохранением обоих черновиков. Следующее: отдельная модельная/Thinking аттестация в исходнике, **точный conversation pin** вместо landing URL, изолированная server-side проверка адаптера, затем task delivery/QA/recovery/rotation и отдельный preflight без вмешательства в рабочую БД. Владелец заявил о ранее полученном разрешении (`OWNER_ATTESTED`), но документальные условия не представлены: проверенного `POLICY_GO` нет. Не объявлять `TECH_GO` или production ready, не делать повторный Send при неизвестном исходе, не подключать платный API автоматически.
 - [ ] **WEB-19 — Доказать именно расход лимита обычного ChatGPT.** Измерить/зафиксировать подтверждаемые признаки применимого allowance и rate-limit, отличить от Work/Codex/SIWC/платного API; если данные не наблюдаемы — `UNKNOWN/HOLD`, не выдавать оценку за доказательство. **Критерий:** воспроизводимый протокол либо явный блокер.
  
