@@ -1,6 +1,27 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
-**Текущая работа WEB-18, 22.11.2026 — native AX/DOM Netcup read-only gate, SOURCE ONLY / LIVE PENDING.**
+**WEB-18, 22.11.2026 — исправление первого Netcup gate, SOURCE ONLY.**
+Первый immutable owner-admin
+[#45049834101](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45049834101)
+по source `441f7cb97683ce1336a4b744233047fd1c7a95cd` и request
+`0b66636536b609396f738559f363c0198c5dd9c2` прошёл проверку
+одноразового JSON, source scan, **1672 runner unittest PASS**, wheel и SSH,
+но остановился на Netcup с `RuntimeError: isolated Python missing; HOLD`.
+Причина точно установлена: скрипт ошибочно запрещал стандартный venv symlink
+`venv/bin/python`; прежние проверенные admin scripts разрешали его при
+`is_file()`. Предотвращено до `runuser`/CDP attach и создания вкладки:
+никакого browser Send/новой вкладки/доступа к drafts, prod/SQLite изменений.
+Убран только лишний отказ, `is_file`/pinned runtime manifest сохранены,
+добавлен 10-й тест на реальный symlink в тестовом каталоге.
+Полный локальный regression **1673 OK (4 skipped) / 71.422s**; Python
+compile, public-source/workflow-boundaries, diff-check PASS.
+Нужно опубликовать фикс отдельным
+source commit, потом новый одноразовый request с новым script SHA-256;
+прежний request не перезапускать. WEB-18 `[ ] PARTIAL`,
+production `0.3.11a0`, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
+**Исходная подготовка WEB-18, 22.11.2026 — native AX/DOM Netcup read-only gate, SOURCE ONLY.**
 Новый независимый `ops/admin-scripts/web18_temporal_ax_readonly.py` через
 существующий immutable owner-admin workflow прикрепляется к уже работающему
 owner Chromium, требует ровно две исходные вкладки с неизменяемыми черновиками,
@@ -13,10 +34,9 @@ project slug разрешён внутри приватного процесса
 9 новых offline-тестов проверяют строгий JSON-контракт, отказ на подмену,
 redirect и отсутствие отправки. Полный regression **1672 OK (4 skipped) /
 70.841s**, Python compile, public-source/workflow-boundaries и diff-check PASS.
-**Owner Netcup run ещё не выполнялся**;
-никакого нового Send, production deploy или SQLite изменений.
-Следующий шаг: один pinned request отдельным commit, затем прочитать фактический
-owner-admin result, оформить решение WEB-18 и отметить CI.
+До первого owner Netcup run не было live результатов;
+последовавшая первая попытка закончилась pre-CDP HOLD, см. запись выше.
+Никакого нового Send, production deploy или SQLite изменений.
 WEB-18 `[ ] PARTIAL`; последний известный production `0.3.11a0`, rollback
 release `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
 

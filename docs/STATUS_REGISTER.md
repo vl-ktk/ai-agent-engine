@@ -1,15 +1,26 @@
 # AI Agent Engine — реестр фактических статусов
 
-**WEB-18, 22.11.2026 — isolated owner-admin AX/DOM read-only gate (SOURCE ONLY):**
+**WEB-18, 22.11.2026 — первый Netcup AX/DOM gate STOP до браузера:**
+[owner-admin #45049834101](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45049834101)
+прошёл immutable request, исходник, 1672 runner unittest и wheel,
+но Netcup script закончил `isolated Python missing; HOLD` **до CDP**:
+стандартный `venv/bin/python` — symlink; новый скрипт ошибочно отвергал
+symlink, хотя runtime manifest и `is_file()` корректны. В source исправлен
+этот guard, добавлен offline symlink тест, **1673 полный regression OK
+(4 skipped)**; повторный owner request
+требует отдельного нового commit. **Не было нового ChatGPT Send/открытия
+вкладки или изменения production/SQLite**. WEB-18 `[ ] PARTIAL`.
+
+**WEB-18, 22.11.2026 — исходный isolated AX/DOM gate (SOURCE ONLY):**
 Подготовлен скрипт `ops/admin-scripts/web18_temporal_ax_readonly.py` для
 однократного наблюдения в прежнем test chat, только после immutable
 owner-admin request. Он проверяет две сохранённые исходные вкладки/черновики,
 временную вкладку того же project/chat UUID (включая canonical project slug),
 два native `aria_snapshot` bracket и закрытие временной вкладки. Утечки raw
 сообщений и URL в stdout запрещены строгим JSON-валидатором; ChatGPT Send,
-role proof, TaskInbox ACK, production deploy отсутствуют. **Live ещё нет**;
+role proof, TaskInbox ACK, production deploy отсутствуют. До первой заявки live не было;
 9 новых offline-тестов + **1672 полный регресс OK (4 skipped)**, compile,
-public-source/workflow-boundary/diff-check PASS; GitHub CI ожидается.
+public-source/workflow-boundary/diff-check PASS; первый live pre-CDP HOLD выше.
 WEB-18 `[ ] PARTIAL`, production `0.3.11a0`, rollback release
 `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
 

@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import sys
+import tempfile
 import unittest
 from urllib.parse import urlsplit
 
@@ -33,6 +35,17 @@ def result(**changes):
 
 
 class ReadOnlyAXAdminTests(unittest.TestCase):
+    def test_installed_venv_python_symlink_is_valid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            target = runtime / "venv/bin/python"
+            target.parent.mkdir(parents=True)
+            with self.assertRaisesRegex(RuntimeError, "isolated Python missing"):
+                gate.isolated_python(runtime)
+            target.symlink_to(sys.executable)
+            self.assertTrue(target.is_symlink())
+            self.assertEqual(gate.isolated_python(runtime), target)
+
     def test_script_and_child_parse_without_importing_playwright(self):
         self.assertGreater(len(gate.CHILD), 1000)
         ast.parse(gate.CHILD)

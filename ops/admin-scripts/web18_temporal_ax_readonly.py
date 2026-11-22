@@ -44,6 +44,18 @@ def _module(name: str):
     return result
 
 
+def isolated_python(runtime: Path) -> Path:
+    """Allow the normal venv/bin/python symlink to its installed interpreter.
+
+    The runtime directory and signed manifest are separately pinned by main;
+    a Python venv conventionally creates this executable as a symlink.
+    """
+    python = runtime / "venv/bin/python"
+    if not python.is_file():
+        raise RuntimeError("isolated Python missing; HOLD")
+    return python
+
+
 def parse_child(raw: str) -> dict:
     """Exact sanitized child output, no print of rejected/extra fields."""
     if (type(raw) is not str or len(raw) > 2_048 or raw.count("\n") > 1
@@ -281,9 +293,7 @@ def main() -> None:
     if (entry.get("source_commit") != RUNTIME_SOURCE
             or entry.get("playwright") != "1.65.2"):
         raise RuntimeError("isolated Playwright runtime changed; HOLD")
-    python = runtime / "venv/bin/python"
-    if not python.is_file() or python.is_symlink():
-        raise RuntimeError("isolated Python missing; HOLD")
+    python = isolated_python(runtime)
     with tempfile.TemporaryDirectory(prefix="ae-web18-ax-") as path:
         temporary = Path(path)
         package = temporary / "ai_agent_engine"

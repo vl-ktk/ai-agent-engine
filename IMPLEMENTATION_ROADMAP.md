@@ -1,5 +1,16 @@
 # AI Agent Engine — единый план реализации
 
+**Netcup WEB-18 AX/DOM gate, 22.11.2026 — первая попытка остановилась до CDP:**
+[owner-admin #45049834101](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45049834101)
+с immutable source `441f7cb` провёл **1672 теста PASS** и wheel, но
+серверный guard ошибочно запрещал штатную symlink `venv/bin/python`:
+`isolated Python missing; HOLD`. Код исправлен в source, добавлен
+offline тест на symlink, полный regression **1673 OK (4 skipped)**.
+Первый запуск не прикреплялся к Chromium,
+не открывал вкладку и не делал Send; рабочая SQLite и production без
+изменений. Следующий шаг: новый source commit, затем **новый отдельный**
+pinned owner request; старый не повторять. WEB-18 остаётся `[ ] PARTIAL`.
+
 **Оперативное продолжение WEB-18 от 22.11.2026 — native AX/DOM gate:**
 после 1663 offline-тестов и native `aria_snapshot` контракта добавлен
 source-only owner-admin read-only probe того же Netcup pinned chat.
@@ -9,9 +20,9 @@ source-only owner-admin read-only probe того же Netcup pinned chat.
 project slug redirect допускается только при совпадении UUID и проекта;
 при иной странице и неоднозначной роли — HOLD. 9 новых offline-тестов
 и **1672 регрессионных (4 skipped)** PASS; compile/public-source/workflow
-checks PASS. **Реальный Netcup run
-пока не исполнен**: следующим действием после source publication нужен
-отдельный immutable owner-admin request. WEB-18 `[ ] PARTIAL`,
+checks PASS. На момент source commit Netcup run ещё не исполнялся;
+первая последующая попытка закончилась pre-CDP HOLD (запись выше).
+WEB-18 `[ ] PARTIAL`,
 `TECH_GO/POLICY_GO/INTEGRATION_GO` отсутствуют, production `0.3.11a0`,
 rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
 
