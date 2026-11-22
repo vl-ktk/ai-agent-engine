@@ -108,6 +108,18 @@ class TempPage:
     def evaluate(self, expression):
         assert "WEB18_OK_7f4e97d3c218" in expression
         self.context.evaluate_count += 1
+        if "boundary_safely_observed" in expression:
+            if self.context.boundary_redirect:
+                self.url = OTHER
+            if self.context.boundary_malformed:
+                return {"boundary_safely_observed": True,
+                        "boundary_proven": True, "raw_text": "secret"}
+            return {"boundary_safely_observed": True,
+                    "boundary_proven": False, "branches_separate": True,
+                    "boundary_reason": "TOPOLOGY_ONLY", "common_tag": "main",
+                    "prompt_branch_tag": "section",
+                    "reply_branch_tag": "section", "common_child_count": 2,
+                    "prompt_branch_depth": 2, "reply_branch_depth": 2}
         if "semantic_safely_observed" in expression:
             if self.context.semantic_redirect:
                 self.url = OTHER
@@ -187,7 +199,8 @@ class Context:
                  body_marker_count=2, redirect_after_wait_url=None,
                  structure_malformed=False, structure_redirect=False,
                  matcher_malformed=False, matcher_redirect=False,
-                 semantic_malformed=False, semantic_redirect=False):
+                 semantic_malformed=False, semantic_redirect=False,
+                 boundary_malformed=False, boundary_redirect=False):
         self.reply_present = reply_present
         self.user_role_present = user_role_present
         self.assistant_role_present = assistant_role_present
@@ -206,6 +219,8 @@ class Context:
         self.matcher_redirect = matcher_redirect
         self.semantic_malformed = semantic_malformed
         self.semantic_redirect = semantic_redirect
+        self.boundary_malformed = boundary_malformed
+        self.boundary_redirect = boundary_redirect
         self.content_wait_count = 0
         self.evaluate_count = 0
         self.pages = [OriginalPage("https://chatgpt.com/"),
@@ -276,10 +291,14 @@ class PinnedAckTests(unittest.TestCase):
         self.assertEqual((record["before_pages"], record["after_pages"]), (2, 2))
         self.assertEqual(context.new_page_count, 1)
         self.assertEqual(context.content_wait_count, 1)
-        self.assertEqual(context.evaluate_count, 4)
+        self.assertEqual(context.evaluate_count, 5)
         self.assertEqual(record["role_match_reason"], "NO_AUTHOR")
         self.assertFalse(record["message_pair_verified"])
         self.assertTrue(record["semantic_safely_observed"])
+        self.assertTrue(record["boundary_safely_observed"])
+        self.assertTrue(record["branches_separate"])
+        self.assertFalse(record["boundary_proven"])
+        self.assertEqual(record["boundary_reason"], "TOPOLOGY_ONLY")
         self.assertEqual(record["prompt_semantic"][0]["control_hints"], ["edit"])
         self.assertEqual(record["reply_semantic"][0]["control_hints"], ["copy", "good"])
 
@@ -316,7 +335,7 @@ class PinnedAckTests(unittest.TestCase):
                                 matcher_malformed=True)
         self.assertFalse(record["message_pair_verified"])
         self.assertEqual(record["role_match_reason"], "NOT_EVALUATED")
-        self.assertEqual(context.evaluate_count, 4)
+        self.assertEqual(context.evaluate_count, 5)
         self.assertTrue(record["temporary_closed"])
 
     def test_redirect_during_semantic_probe_revokes_all_evidence(self):
@@ -334,8 +353,43 @@ class PinnedAckTests(unittest.TestCase):
                                 semantic_malformed=True)
         self.assertFalse(record["semantic_safely_observed"])
         self.assertEqual(record["prompt_semantic"], [])
-        self.assertEqual(context.evaluate_count, 4)
+        self.assertEqual(context.evaluate_count, 5)
         self.assertTrue(record["temporary_closed"])
+
+    def test_untrusted_boundary_metadata_never_becomes_verified(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                boundary_malformed=True)
+        self.assertFalse(record["boundary_safely_observed"])
+        self.assertFalse(record["boundary_proven"])
+        self.assertEqual(record["boundary_reason"], "NOT_EVALUATED")
+        self.assertEqual(context.evaluate_count, 5)
+        self.assertTrue(record["temporary_closed"])
+
+    def test_redirect_during_boundary_probe_revokes_all_dom_evidence(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                boundary_redirect=True)
+        self.assertFalse(record["url_stable_for_read"])
+        self.assertFalse(record["boundary_safely_observed"])
+        self.assertFalse(record["branches_separate"])
+        self.assertEqual(record["boundary_reason"], "UNEXPECTED_DOM")
+        self.assertFalse(record["message_pair_verified"])
+        self.assertTrue(record["temporary_closed"])
+        self.assertEqual(context.evaluate_count, 5)
+
+    def test_parent_rejects_forged_boundary_proof(self):
+        record, _ = probe([(CHAT, "Exact Token Reply")])
+        for change in (
+            {"boundary_proven": True},
+            {"boundary_reason": "VERIFIED"},
+            {"common_tag": "private-class"},
+            {"common_child_count": 100},
+            {"branches_separate": False},
+            {"boundary_safely_observed": True, "boundary_reason": "SAME_BRANCH"},
+        ):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps({
+                    **record, **change,
+                }))
 
     def test_parent_parser_rejects_forged_verified_role_flags(self):
         record, _context = probe([(CHAT, "Exact Token Reply")])
@@ -397,7 +451,7 @@ class PinnedAckTests(unittest.TestCase):
                 self.assertEqual(record["final_url_sha256"],
                                  hashlib.sha256(url.encode()).hexdigest())
                 self.assertTrue(record["known_prompt_visible"])
-                self.assertEqual(context.evaluate_count, 4)
+                self.assertEqual(context.evaluate_count, 5)
                 self.assertTrue(record["temporary_closed"])
                 self.assertEqual(len(context.pages), 2)
 

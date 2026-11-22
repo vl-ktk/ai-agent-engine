@@ -1,5 +1,20 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**WEB-18 live-boundary topology source gate, 22.11.2026.**
+`ops/admin-scripts/web18_pinned_ack_readonly.py` получил `BOUNDARY_PROBE_JS`:
+в уже закреплённом read-only тестовом разговоре вычисляются только
+обезличенные глубины двух уникальных ветвей DOM, тип их общего предка и
+ограниченное число его детей; quote/hidden/duplicate, изменения URL или
+неожиданные поля → HOLD. **Даже раздельные ветви — только `TOPOLOGY_ONLY`,
+`boundary_proven=false`, никакого `assistant`/ACK доказательства.**
+7 новых synthetic tests, включая сценарий двух абзацев *одного* сообщения,
+malformed metadata и redirect → PASS; полный regression
+**1626 OK (3 skipped) / 64.444s**. Новый Send/Netcup core/SQLite не менялись;
+`0.3.11a0`, rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+Следующий шаг в WEB-18 — однократная read-only проверка именно этого
+диагностического кода на Netcup через vetted owner-admin; только затем
+решить, существует ли независимое доказательство целого message container.
+
 **Текущий шаг WEB-18, 22.11.2026 — source-only crash/race hardening.**
 В `chatgpt_web_temporal_journal.py` добавлена защита от использования
 SQLite journal FD после `fork`, повторная проверка owner/0700/0600,

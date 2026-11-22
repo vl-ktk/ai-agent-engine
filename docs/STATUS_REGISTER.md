@@ -1,5 +1,13 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — source-only boundary topology:** новый
+`BOUNDARY_PROBE_JS` считает только структурные параметры общего предка
+двух известных узлов и их эксклюзивных ветвей (в bounded DOM snapshot).
+Нет raw текста/URL, CSS/геометрия не удостоверяют автора; раздельные ветви
+означают `TOPOLOGY_ONLY`, не `boundary_proven`. 7 новых negative/mock tests
+PASS, общий regression **1626 OK (3 skipped) / 64.444s**. Планируемый live
+read-only run отдельно от source и production. WEB-18 `[ ] PARTIAL`.
+
 **WEB-18, 22.11.2026 — crash/race hardening, SOURCE ONLY:**
 Приватный temporal SQLite journal теперь повторно проверяет owner/mode
 каталога/файла, inode, schema revision на каждой операции и запрещает

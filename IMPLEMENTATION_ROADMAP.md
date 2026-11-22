@@ -289,6 +289,8 @@ v14, live core v0.3.11a0 / id для отката
 
 **WEB-18 crash/race fault matrix, source-only, 22.11.2026:** жестче привязано владение journal к PID после fork, повторно проверяются directory/file permissions, owner, inode и `application_id/user_version` на каждой операции. 7 новых tests, в том числе 512 трёхшаговых synthetic event trails с имитацией cold reopen, запрещают авто retry и ACK при любой неоднозначности. Полный регресс **1619 OK (3 skipped) / 64.928s**; новый живой Send/Netcup deploy отсутствует, прежний production `0.3.11a0`, WEB-18 `[ ] PARTIAL`.
 
+**WEB-18 bounded DOM boundary graph, source-only, 22.11.2026:** добавлена read-only диагностика LCA/двух ветвей двух уже известных text-node в pinned test conversation, с жёсткой схемой вывода только fixed enum и bounded counts. Разные ветви не доказывают целый message container: вывод остаётся `TOPOLOGY_ONLY`, `boundary_proven=false`, `HOLD` при quote/duplicate/hidden/redirect. 7 новых mock tests, полный regression **1626 OK (3 skipped) / 64.444s**. Действующий Netcup/TaskInbox/SQLite/вкладки не менялись, WEB-18 `[ ] PARTIAL`; следующий отдельный шаг — isolated owner-admin read-only run на точном source SHA.
+
 - [ ] **7.12.** Проверить планирование при недоступной модели. **Критерий:** Очередь ожидания, bounded retries.
 - [ ] **7.13.** Проверить маршрут главный → проектный → исполнитель → результат. **Критерий:** Интеграционный сценарий и артефакты.
 - [ ] **7.14.** Проверить передачу управления назад и окончательную приёмку. **Критерий:** Журнал решений, отказов и владельца.

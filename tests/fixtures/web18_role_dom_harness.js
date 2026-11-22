@@ -15,6 +15,10 @@ class Element {
     if (parent) parent.children.push(this);
     elements.push(this);
   }
+  get tagName() { return this.tag.toUpperCase(); }
+  get childElementCount() {
+    return this.children.filter(child => child instanceof Element).length;
+  }
   getAttribute(name) { return this.attributes[name] ?? null; }
   hasAttribute(name) { return Object.hasOwn(this.attributes, name); }
   getBoundingClientRect() {

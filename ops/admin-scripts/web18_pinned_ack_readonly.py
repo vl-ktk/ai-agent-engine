@@ -33,15 +33,19 @@ CHILD_BOOLS = frozenset({
     "structure_safely_observed", "prompt_before_ack", "same_turn_container",
     "role_match_safely_evaluated", "prompt_role_proven", "ack_role_proven",
     "message_pair_verified",
-    "semantic_safely_observed",
+    "semantic_safely_observed", "boundary_safely_observed",
+    "boundary_proven", "branches_separate",
 })
 CHILD_COUNTS = frozenset({"before_pages", "after_pages", "pinned_candidates",
                           "prompt_text_nodes", "standalone_ack_nodes",
                           "main_chars", "body_chars", "main_marker_occurrences",
                           "body_marker_occurrences", "user_role_count",
-                          "assistant_role_count"})
+                          "assistant_role_count", "common_child_count",
+                          "prompt_branch_depth", "reply_branch_depth"})
 CHILD_ROUTE_STRINGS = frozenset({"initial_route_class", "final_route_class",
-                                "final_url_sha256", "role_match_reason"})
+                                "final_url_sha256", "role_match_reason",
+                                "boundary_reason", "common_tag",
+                                "prompt_branch_tag", "reply_branch_tag"})
 ROLE_MATCH_REASONS = frozenset({
     "NOT_EVALUATED", "NO_MAIN", "SCAN_LIMIT", "AMBIGUOUS_NODES",
     "QUOTED_ACK", "NO_TURN", "NO_AUTHOR", "ROLE_MISMATCH",
@@ -71,6 +75,12 @@ SEMANTIC_FIELDS = frozenset({"tag", "child_elements", "button_count",
 SEMANTIC_CONTROLS = frozenset({"copy", "edit", "good", "bad", "read_aloud",
                                "retry", "more"})
 SEMANTIC_LAYOUTS = frozenset({"left", "center", "right", "full", "none"})
+BOUNDARY_TAGS = frozenset({"none", "main", "article", "section", "div",
+                           "p", "span", "li", "ul", "ol", "other"})
+BOUNDARY_REASONS = frozenset({"NOT_EVALUATED", "NO_MAIN", "SCAN_LIMIT",
+                              "AMBIGUOUS_NODES", "HIDDEN_NODE", "QUOTED",
+                              "NO_COMMON_ROOT", "SAME_BRANCH", "TOPOLOGY_ONLY",
+                              "UNEXPECTED_DOM"})
 
 
 # This attests *roles*, not just visual style. In particular, a user CSS
@@ -202,6 +212,71 @@ SEMANTIC_PROBE_JS = r'''() => {
 }'''
 
 
+# The strongest honest conclusion here is *topological isolation*, never
+# author identity or a complete-message guarantee. Current live UI lacks
+# explicit turn/author markers. No raw message, attribute or URL is exported.
+BOUNDARY_PROBE_JS = r'''() => {
+ const empty=reason=>({boundary_safely_observed:false,
+  boundary_proven:false,branches_separate:false,boundary_reason:reason,
+  common_tag:'none',prompt_branch_tag:'none',reply_branch_tag:'none',
+  common_child_count:0,prompt_branch_depth:0,reply_branch_depth:0});
+ try {
+  const mains=[...document.querySelectorAll('main')];
+  if(mains.length!==1)return empty('NO_MAIN');
+  const main=mains[0],token='WEB18_OK_7f4e97d3c218';
+  const prefix='This is an authorized one-message connection check';
+  let requests=[],replies=[],count=0,n;
+  const walk=document.createTreeWalker(main,NodeFilter.SHOW_TEXT);
+  while((n=walk.nextNode())){
+   if(++count>4000)return empty('SCAN_LIMIT');
+   const value=n.nodeValue||'';
+   if(value.includes(prefix)&&value.includes(token))requests.push(n);
+   if(value.trim()===token)replies.push(n);
+  }
+  if(requests.length!==1||replies.length!==1)return empty('AMBIGUOUS_NODES');
+  const a=requests[0],b=replies[0];
+  const visible=n=>!!n.parentElement&&n.parentElement.getClientRects().length>0
+   &&getComputedStyle(n.parentElement).visibility!=='hidden';
+  if(!visible(a)||!visible(b))return empty('HIDDEN_NODE');
+  for(const n of [a,b]){
+   if(n.parentElement?.closest('blockquote,q,pre,code,[contenteditable="true"]'))
+    return empty('QUOTED');
+  }
+  const ancestors=n=>{
+   const list=[];let e=n.parentElement;
+   while(e&&list.length<48){list.push(e);if(e===main)break;e=e.parentElement;}
+   return list[list.length-1]===main?list:null;
+  };
+  const pa=ancestors(a),pb=ancestors(b);
+  if(!pa||!pb)return empty('NO_COMMON_ROOT');
+  const lca=pa.find(e=>pb.includes(e));
+  if(!lca)return empty('NO_COMMON_ROOT');
+  const branch=n=>{
+   let e=n.parentElement,depth=0;
+   while(e&&e!==lca&&e.parentElement!==lca){e=e.parentElement;depth++;}
+   return {element:e,depth};
+  };
+  const aa=branch(a),bb=branch(b);
+  if(!aa.element||!bb.element||aa.element===bb.element||
+     aa.element===lca||bb.element===lca)return empty('SAME_BRANCH');
+  const tag=e=>{
+   const s=(e.tagName||'').toLowerCase();
+   return ['main','article','section','div','p','span','li','ul','ol']
+    .includes(s)?s:'other';
+  };
+  // A disjoint branch is evidence of topology, NOT an independently
+  // attested full message boundary or assistant/user authorship.
+  return {boundary_safely_observed:true,boundary_proven:false,
+   branches_separate:true,boundary_reason:'TOPOLOGY_ONLY',
+   common_tag:tag(lca),prompt_branch_tag:tag(aa.element),
+   reply_branch_tag:tag(bb.element),
+   common_child_count:Math.min(99,lca.childElementCount),
+   prompt_branch_depth:Math.min(47,aa.depth),
+   reply_branch_depth:Math.min(47,bb.depth)};
+ } catch (_) {return empty('UNEXPECTED_DOM');}
+}'''
+
+
 # The whitelisted marker and known prompt prefix are compared *inside* the
 # browser process. Only booleans and bounded counts leave that process.
 CHILD_PROBE = r'''import hashlib,json,re
@@ -221,13 +296,17 @@ bools=("one_context","originals_exact","drafts_before","unique_pinned_title",
  "same_chat_final","url_stable_for_read")
 bools+=("structure_safely_observed","prompt_before_ack","same_turn_container",
  "role_match_safely_evaluated","prompt_role_proven","ack_role_proven",
- "message_pair_verified","semantic_safely_observed")
+ "message_pair_verified","semantic_safely_observed",
+ "boundary_safely_observed","boundary_proven","branches_separate")
 out={key:False for key in bools}
 out.update(before_pages=0,after_pages=0,pinned_candidates=0,
  prompt_text_nodes=0,standalone_ack_nodes=0,main_chars=0,body_chars=0,
  main_marker_occurrences=0,body_marker_occurrences=0,user_role_count=0,
  assistant_role_count=0,initial_route_class="uninspected",
  final_route_class="uninspected",final_url_sha256="",role_match_reason="NOT_EVALUATED",
+ boundary_reason="NOT_EVALUATED",common_tag="none",prompt_branch_tag="none",
+ reply_branch_tag="none",common_child_count=0,prompt_branch_depth=0,
+ reply_branch_depth=0,
  prompt_chain=[],reply_chain=[],prompt_semantic=[],reply_semantic=[])
 def classify(url):
  try:
@@ -379,6 +458,8 @@ def role_match_observation(page):
  return page.evaluate(__WEB18_ROLE_MATCHER_JS__)
 def semantic_observation(page):
  return page.evaluate(__WEB18_SEMANTIC_PROBE_JS__)
+def boundary_observation(page):
+ return page.evaluate(__WEB18_BOUNDARY_PROBE_JS__)
 with sync_playwright() as p:
  browser=p.chromium.connect_over_cdp("http://127.0.0.1:9222",timeout=15000)
  out["one_context"]=len(browser.contexts)==1
@@ -546,6 +627,40 @@ with sync_playwright() as p:
                    for item in semantic[k]))
                  if sane and temp.url==inspected_url:
                   out.update(semantic)
+                if temp.url==inspected_url:
+                 boundary=boundary_observation(temp)
+                 expected={"boundary_safely_observed","boundary_proven",
+                  "branches_separate","boundary_reason","common_tag",
+                  "prompt_branch_tag","reply_branch_tag","common_child_count",
+                  "prompt_branch_depth","reply_branch_depth"}
+                 sane=(type(boundary) is dict and set(boundary)==expected
+                  and all(type(boundary[k]) is bool for k in (
+                   "boundary_safely_observed","boundary_proven",
+                   "branches_separate"))
+                  and boundary["boundary_proven"] is False
+                  and type(boundary["boundary_reason"]) is str
+                  and boundary["boundary_reason"] in __WEB18_BOUNDARY_REASONS__
+                  and all(type(boundary[k]) is str
+                   and boundary[k] in __WEB18_BOUNDARY_TAGS__
+                   for k in ("common_tag","prompt_branch_tag",
+                             "reply_branch_tag"))
+                  and all(type(boundary[k]) is int
+                   and 0<=boundary[k]<=99 for k in (
+                    "common_child_count","prompt_branch_depth",
+                    "reply_branch_depth"))
+                  and boundary["branches_separate"] ==
+                   (boundary["boundary_reason"]=="TOPOLOGY_ONLY")
+                  and boundary["boundary_safely_observed"] ==
+                   boundary["branches_separate"]
+                  and (boundary["boundary_safely_observed"] or (
+                   boundary["common_tag"]=="none" and
+                   boundary["prompt_branch_tag"]=="none" and
+                   boundary["reply_branch_tag"]=="none" and
+                   boundary["common_child_count"]==0 and
+                   boundary["prompt_branch_depth"]==0 and
+                   boundary["reply_branch_depth"]==0)))
+                 if sane and temp.url==inspected_url:
+                  out.update(boundary)
               elif temp.url!=inspected_url:
                out["url_stable_for_read"]=False
                out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
@@ -566,7 +681,11 @@ with sync_playwright() as p:
              ack_role_proven=False,role_match_safely_evaluated=False,
              role_match_reason="UNEXPECTED_DOM",structure_safely_observed=False,
              prompt_chain=[],reply_chain=[],semantic_safely_observed=False,
-             prompt_semantic=[],reply_semantic=[])
+             prompt_semantic=[],reply_semantic=[],boundary_safely_observed=False,
+             boundary_proven=False,branches_separate=False,
+             boundary_reason="UNEXPECTED_DOM",common_tag="none",
+             prompt_branch_tag="none",reply_branch_tag="none",
+             common_child_count=0,prompt_branch_depth=0,reply_branch_depth=0)
          else:
           out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
         except Exception:
@@ -591,9 +710,12 @@ print("WEB18_PINNED_ACK_CHILD "+json.dumps(out,sort_keys=True,separators=(",",":
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_ROLE_MATCHER_JS__", repr(ROLE_MATCHER_JS))
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_ROLE_REASONS__", repr(ROLE_MATCH_REASONS))
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_SEMANTIC_PROBE_JS__", repr(SEMANTIC_PROBE_JS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_BOUNDARY_PROBE_JS__", repr(BOUNDARY_PROBE_JS))
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_STRUCT_TAGS__", repr(STRUCT_TAGS))
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_SEMANTIC_CONTROLS__", repr(SEMANTIC_CONTROLS))
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_SEMANTIC_LAYOUTS__", repr(SEMANTIC_LAYOUTS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_BOUNDARY_TAGS__", repr(BOUNDARY_TAGS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_BOUNDARY_REASONS__", repr(BOUNDARY_REASONS))
 
 
 def module(name: str):
@@ -624,6 +746,24 @@ def parse_child(value: str) -> dict:
             or type(doc["final_url_sha256"]) is not str
             or type(doc["role_match_reason"]) is not str
             or doc["role_match_reason"] not in ROLE_MATCH_REASONS
+            or type(doc["boundary_reason"]) is not str
+            or doc["boundary_reason"] not in BOUNDARY_REASONS
+            or any(type(doc[k]) is not str or doc[k] not in BOUNDARY_TAGS
+                   for k in ("common_tag", "prompt_branch_tag", "reply_branch_tag"))
+            or doc["boundary_proven"] is not False
+            or doc["branches_separate"] != (doc["boundary_reason"] == "TOPOLOGY_ONLY")
+            or doc["boundary_safely_observed"] != doc["branches_separate"]
+            or (doc["boundary_safely_observed"] and (
+                doc["common_child_count"] < 2
+                or doc["prompt_branch_tag"] == "none"
+                or doc["reply_branch_tag"] == "none"
+                or doc["prompt_branch_depth"] > 47
+                or doc["reply_branch_depth"] > 47))
+            or (not doc["boundary_safely_observed"] and (
+                any(doc[k] != "none" for k in (
+                    "common_tag", "prompt_branch_tag", "reply_branch_tag"))
+                or any(doc[k] != 0 for k in (
+                    "common_child_count", "prompt_branch_depth", "reply_branch_depth"))))
             or doc["message_pair_verified"] != (doc["role_match_reason"] == "VERIFIED")
             or doc["message_pair_verified"] != (
                 doc["prompt_role_proven"] and doc["ack_role_proven"])

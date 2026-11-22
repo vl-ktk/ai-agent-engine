@@ -346,3 +346,18 @@ unattended ChatGPT Web transport нельзя.
 после каждого сценария проверяют отсутствие second Send permission и
 provider ACK, сохраняя потенциальный результат только `CANDIDATE`.
 Ни внешний браузер, ни real ChatGPT messages при этих тестах не читались.
+
+### Independent boundary topology inventory (source-only)
+
+`web18_pinned_ack_readonly.py` дополнен `BOUNDARY_PROBE_JS` поверх уже
+закреплённого ограниченного read-only Netcup протокола. Он находит только
+единственные известные prompt/standalone ACK text-node в `main`, не выводит
+их содержимое и вычисляет на месте LCA и две эксклюзивные child branches:
+whitelisted tag family, bounded direct-child count и ancestor depths.
+Неизвестный DOM, скопированный/цитируемый токен, скрытые или повторные узлы,
+общее дерево без независимых ветвей → redacted HOLD. **Даже успешный
+`TOPOLOGY_ONLY` никогда не даёт `boundary_proven`, role proof или ACK.**
+URL pin и сохранение исходных вкладок/черновиков проверяются как раньше.
+Сценарий двух разных `<p>` внутри *одного* message container специально
+доказывает недостаточность topology для авторства: нельзя повышать статус
+пока не найден независимый семантический message boundary contract.

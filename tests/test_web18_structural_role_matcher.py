@@ -231,6 +231,57 @@ class StructuralRoleMatcherTests(unittest.TestCase):
         self.assertTrue(any(a["button_count"] == 49 for a in result["prompt_semantic"]))
         self.assertTrue(all(a["button_count"] <= 49 for a in result["prompt_semantic"]))
 
+    def test_boundary_topology_reports_disjoint_branches_not_authority(self):
+        document = ('<section><div><p>' + PROMPT + '</p></div></section>'
+                    '<section><div><p>' + TOKEN + '</p></div></section>')
+        result = self.observe(document, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(result["boundary_reason"], "TOPOLOGY_ONLY")
+        self.assertTrue(result["branches_separate"])
+        self.assertTrue(result["boundary_safely_observed"])
+        self.assertFalse(result["boundary_proven"])
+        self.assertEqual(result["common_tag"], "main")
+        self.assertEqual(result["common_child_count"], 2)
+        self.assertEqual(result["prompt_branch_tag"], "section")
+        self.assertEqual(result["reply_branch_tag"], "section")
+        self.assertEqual(result["prompt_branch_depth"], 2)
+        self.assertEqual(result["reply_branch_depth"], 2)
+        self.assertEqual(set(result), {
+            "boundary_safely_observed", "boundary_proven", "branches_separate",
+            "boundary_reason", "common_tag", "prompt_branch_tag",
+            "reply_branch_tag", "common_child_count",
+            "prompt_branch_depth", "reply_branch_depth"})
+
+    def test_boundary_two_paragraphs_within_one_message_never_prove_role(self):
+        body = '<section><p>' + PROMPT + '</p><p>' + TOKEN + '</p></section>'
+        result = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(result["boundary_reason"], "TOPOLOGY_ONLY")
+        self.assertTrue(result["branches_separate"])
+        self.assertFalse(result["boundary_proven"])
+
+    def test_boundary_duplicate_reply_or_quote_never_succeeds(self):
+        for body, reason in (
+            (turn(1, "", PROMPT) + turn(2, "", TOKEN) + turn(3, "", TOKEN),
+             "AMBIGUOUS_NODES"),
+            (turn(1, "", PROMPT) + '<blockquote><p>' + TOKEN + '</p></blockquote>',
+             "QUOTED"),
+            (turn(1, "", PROMPT) + turn(2, "", TOKEN, extra='style="display:none"'),
+             "HIDDEN_NODE"),
+        ):
+            with self.subTest(reason=reason):
+                result = self.observe(body, mod.BOUNDARY_PROBE_JS)
+                self.assertEqual(result["boundary_reason"], reason)
+                self.assertFalse(result["boundary_safely_observed"])
+                self.assertFalse(result["boundary_proven"])
+                self.assertFalse(result["branches_separate"])
+                self.assertEqual(result["common_tag"], "none")
+
+    def test_boundary_raw_private_labels_cannot_leave_browser(self):
+        body = ('<section title="PRIVATE_SECRET_42"><p>' + PROMPT + '</p></section>'
+                '<section class="PRIVATE_SECRET_42"><p>' + TOKEN + '</p></section>')
+        result = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertNotIn("PRIVATE_SECRET_42", str(result))
+        self.assertFalse(result["boundary_proven"])
+
 
 if __name__ == "__main__":
     unittest.main()
