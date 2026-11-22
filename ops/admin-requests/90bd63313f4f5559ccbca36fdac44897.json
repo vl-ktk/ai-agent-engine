@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "90bd63313f4f5559ccbca36fdac44897",
+  "source_sha": "297650cd1558c20a22705c9becd2262247670e49",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_project_picker_with_draft.py",
+  "script_sha256": "704a0acc6d8f9eb03a3b1807bb21c0e1753a27a9339d2d600f029e7ca001951d"
+}
