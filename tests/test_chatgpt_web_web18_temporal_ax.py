@@ -225,7 +225,14 @@ class TemporalAXTests(unittest.TestCase):
                          "local Chromium required for isolated browser integration")
     def test_actual_playwright_chromium_offline_no_send(self):
         """Native aria_snapshot against intercepted synthetic page; no network."""
-        from playwright.sync_api import sync_playwright
+        try:
+            from playwright.sync_api import sync_playwright
+        except ModuleNotFoundError as error:
+            # The core CI job intentionally does not install the optional
+            # pyproject.toml [web] extra. Do not turn this into a CI failure.
+            if error.name == "playwright":
+                raise unittest.SkipTest("optional Playwright web extra absent") from None
+            raise
 
         html = document("older", editor="draft")
         with sync_playwright() as playwright:

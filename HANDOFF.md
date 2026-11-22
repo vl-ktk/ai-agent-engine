@@ -17,7 +17,16 @@ Playwright API проверен по официальной документац
 unit кейсов PASS; локальный Chromium integration test в этом executor
 пропущен: socket `Operation not permitted`, обхода не было. Полный локальный
 regression **1663 OK (4 skipped) / 72.323s**, compileall,
-workflow-boundary и diff-check PASS. Нет Netcup
+workflow-boundary и diff-check PASS.
+**CI correction:** исходный run
+[#45048064306](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45048064306)
+показал Linux 3.11/3.12/3.13 FAIL исключительно из-за
+`ModuleNotFoundError: playwright` в дополнительном Chromium-тесте:
+core CI умышленно не устанавливает optional `[web]` extra. Тест теперь
+делает `SkipTest` **только** если optional `playwright` отсутствует;
+это отдельно проверено под `python -S` и обычным Python (10 OK,
+1 skipped в обоих случаях). Исправление не касается runtime коррелятора.
+Нет Netcup
 live, Send, автоматического повтора, рабочих SQLite/production/draft изменений,
 платных API. Следующий gate: source-pinned owner-admin **read-only** на том же
 pinned Netcup conversation. WEB-18 `[ ] PARTIAL`, production `0.3.11a0`,
