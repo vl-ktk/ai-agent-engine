@@ -137,7 +137,7 @@ with sync_playwright() as p:
       out.update(inspect_menu(page))
       out["popup_seen"]=out["popup_count"]>=1
      finally:
-      page.keyboard.press("Escape",timeout=3500)
+      page.keyboard.press("Escape")
       out["escape_sent"]=True
       out["popup_closed"]=menu_count(page)==0
     out["model_label_stable"]=(trigger.inner_text(timeout=1500).strip()

@@ -114,6 +114,7 @@ class ProjectPickerWithDraftTests(unittest.TestCase):
         ast.parse(mod.CHILD_PROBE)
         self.assertEqual(mod.CHILD_PROBE.count("trigger.click("), 1)
         self.assertEqual(mod.CHILD_PROBE.count('page.keyboard.press("Escape"'), 1)
+        self.assertNotIn('page.keyboard.press("Escape",timeout=', mod.CHILD_PROBE)
         for forbidden in ("home.click(", ".fill(", ".goto(", ".new_page(",
                           ".select_option(", "send.click(", "document.cookie",
                           "localStorage", "page.content(", "screenshot(",
