@@ -1,5 +1,13 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — source-only DOM snapshot collector:** реализован один
+атомарный синтетический DOM read (без live browser), hash-only сериализация
+контейнеров/редактора и строгая валидация результата в `TemporalFrame`.
+13 новых DOM mock tests и полный regression 1585 OK (3 skipped).
+Отсутствующие в реальном UI turn/author attributes по-прежнему означают
+HOLD, не `TECH_GO`. Никакого Send/Netcup deploy/SQLite write; WEB-18 `[ ] PARTIAL`.
+Остальное в [HANDOFF](../HANDOFF.md).
+
 **WEB-18, 22.11.2026 — temporal source-only:** добавлен независимый
 `TemporalSendCorrelation` для синтетических неизменяемых снимков до и после
 единственной *логической* попытки Send. Итог при успешных проверках только

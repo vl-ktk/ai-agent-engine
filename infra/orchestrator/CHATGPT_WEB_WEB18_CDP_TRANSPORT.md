@@ -269,3 +269,29 @@ single-evaluate collector для текущего DOM ChatGPT нет. Этот �
 ChatGPT. Свидетельства владельца о ранее полученном разрешении без
 проверяемых условий недостаточно для `POLICY_GO`; новый live Send,
 автоматический extraction и production promotion здесь **не разрешались**.
+
+### Atomic temporal DOM collector (source-only follow-up)
+
+`ai_agent_engine/chatgpt_web_temporal_dom.py` теперь содержит
+`TEMPORAL_DOM_JS` и строгий Python `capture_temporal_dom`:
+
+- Единственная операция JS собирает **синхронно до первого await** снимок
+  `main`, bounded top-level `conversation-turn` с единственным явным
+  `user/assistant` region и отдельным `message-body`, composer/stop, exact
+  project URL. Только после завершения чтений хеширует замороженный снимок
+  через WebCrypto SHA-256; raw strings/URL/role attr наружу не возвращаются.
+- Python принимает **строго перечисленные** поля `status/document_sha256/nodes/
+  composer_state/composer_sha256/stop_visible`, сверяет допустимые SHA/размеры,
+  привязывает их к заранее доверенному task/conversation/lease и создаёт
+  неизменяемый `TemporalFrame`. Любые unexpected fields/exception,
+  quote/code, скрытая или повторяющаяся ветвь, unknown ancestor, role drift,
+  page change → `TemporalCaptureHold`, без повторной отправки.
+- `tests/test_chatgpt_web_web18_temporal_dom.py` и
+  `tests/fixtures/web18_temporal_dom_harness.js` дают 13 offline сценариев,
+  включая сквозную synthetic последовательность collector→temporal candidate.
+
+**Ограничение:** показанный Netcup DOM не имел `conversation-turn` и
+`data-message-author-role`; новая реализация **на нём не прошла бы** strict
+boundary proof. Реальный Chromium не запускали, никакого браузерного
+подключения/Send/ответа/TaskInbox ACK нет. Без нового independently-proven
+boundary contract и отдельного `POLICY_GO` нет разрешённого live integration.
