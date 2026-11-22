@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "9a6e2acdbaaaa73b37c092a2178a2653",
+  "source_sha": "e33e20a3e8141390da068b590b29b990db31061a",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_model_button_metadata.py",
+  "script_sha256": "95252431ae35885e87d7e789c89636bf2d90fec0e8b81ca80b2c54bec7f34048"
+}
