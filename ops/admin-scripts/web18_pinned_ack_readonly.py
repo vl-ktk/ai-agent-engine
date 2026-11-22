@@ -1,0 +1,272 @@
+"""WEB-18: verify the known test ACK in one disposable pinned project tab.
+
+The only new tab is closed in finally. Never Send, type, click, change models,
+access cookies/profile/secrets, or print any raw private conversation text/URL.
+If cleanup is uncertain, stop: do not repeat an owner-browser operation.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = Path("/opt/ai-agent-engine")
+EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
+RUNTIME_SOURCE = "cd5d47a3428f0d4da3c0ed2b45b7a95d95ecd40d"
+PROJECT_ID = "g-p-6afb16c6a7e4819188b93bda33bccf59"
+PIN_SHA256 = "e4ac86920ecaa44153cb0af2f97da3632dd2288f2422e0b68d97aae0d57f7432"
+CHILD_BOOLS = frozenset({
+    "one_context", "originals_exact", "drafts_before", "unique_pinned_title",
+    "temporary_created", "temporary_navigated", "url_stayed_pinned",
+    "main_visible", "known_prompt_visible", "user_role_visible",
+    "separate_ack_visible", "assistant_role_visible", "temporary_closed", "originals_preserved",
+    "drafts_after", "shapes_preserved", "urls_preserved",
+})
+CHILD_COUNTS = frozenset({"before_pages", "after_pages", "pinned_candidates",
+                          "prompt_text_nodes", "standalone_ack_nodes"})
+
+
+# The whitelisted marker and known prompt prefix are compared *inside* the
+# browser process. Only booleans and bounded counts leave that process.
+CHILD_PROBE = r'''import hashlib,json,re
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+project="g-p-6afb16c6a7e4819188b93bda33bccf59"
+pin="e4ac86920ecaa44153cb0af2f97da3632dd2288f2422e0b68d97aae0d57f7432"
+title_hint="Exact Token Reply"
+uuid=re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
+bools=("one_context","originals_exact","drafts_before","unique_pinned_title",
+ "temporary_created","temporary_navigated","url_stayed_pinned",
+ "main_visible","known_prompt_visible","user_role_visible","separate_ack_visible",
+ "assistant_role_visible","temporary_closed","originals_preserved",
+ "drafts_after","shapes_preserved","urls_preserved")
+out={key:False for key in bools}
+out.update(before_pages=0,after_pages=0,pinned_candidates=0,
+ prompt_text_nodes=0,standalone_ack_nodes=0)
+def classify(url):
+ try:
+  u=urlsplit(url)
+  if u.scheme!="https" or u.netloc!="chatgpt.com" or u.query or u.fragment:
+   return "other"
+  if u.path=="/":return "home"
+  parts=u.path.split("/")
+  if (len(parts)>=3 and parts[1]=="g" and
+      (parts[2]==project or parts[2].startswith(project+"-")) and
+      "/c/" not in u.path):return "project"
+ except ValueError:pass
+ return "other"
+def scoped_url(href):
+ if type(href) is not str or not 1<=len(href)<=2048:return None
+ url="https://chatgpt.com"+href if href.startswith("/") and not href.startswith("//") else href
+ try:
+  u=urlsplit(url)
+  parts=u.path.split("/")
+  if (u.scheme=="https" and u.netloc=="chatgpt.com" and
+      not u.query and not u.fragment and len(parts)==5 and
+      parts[1]=="g" and parts[3]=="c" and uuid.fullmatch(parts[4]) and
+      (parts[2]==project or parts[2].startswith(project+"-"))):
+   return "https://chatgpt.com"+u.path
+ except ValueError:pass
+ return None
+def draft(e):return e.evaluate("n => !!(n.textContent||'').trim()") is True
+def shape(e):return e.evaluate("n => [(n.textContent||'').length,n.childElementCount]")
+def ack_observation(page):
+ return page.evaluate("""() => {
+  const main=document.querySelector('main');
+  const token='WEB18_OK_7f4e97d3c218';
+  const prompt='This is an authorized one-message connection check';
+  let promptCount=0,replyCount=0,assistantRole=false,userRole=false;
+  if(main){
+   const walker=document.createTreeWalker(main,NodeFilter.SHOW_TEXT);
+   let node,count=0;
+   while((node=walker.nextNode()) && count++<4000){
+    const value=node.nodeValue||'';
+    if(value.includes(token) && value.includes(prompt)){
+     promptCount++;
+     if(node.parentElement?.closest('[data-message-author-role="user"]'))
+      userRole=true;
+    }
+    if(value.trim()===token && !node.parentElement?.closest('[contenteditable="true"]')){
+     replyCount++;
+     if(node.parentElement?.closest('[data-message-author-role="assistant"]'))
+      assistantRole=true;
+    }
+   }
+  }
+  const shown=e=>!!e && e.getClientRects().length>0 &&
+   getComputedStyle(e).visibility!=='hidden';
+  return {main_visible:shown(main),known_prompt_visible:promptCount>0,
+   user_role_visible:userRole,
+   separate_ack_visible:replyCount>0,assistant_role_visible:assistantRole,
+   prompt_text_nodes:Math.min(99,promptCount),
+   standalone_ack_nodes:Math.min(99,replyCount)};
+ }""")
+with sync_playwright() as p:
+ browser=p.chromium.connect_over_cdp("http://127.0.0.1:9222",timeout=15000)
+ out["one_context"]=len(browser.contexts)==1
+ if out["one_context"]:
+  context=browser.contexts[0];originals=list(context.pages)
+  urls=[page.url for page in originals]
+  out["before_pages"]=min(99,len(originals))
+  homes=[page for page in originals if classify(page.url)=="home"]
+  projects=[page for page in originals if classify(page.url)=="project"]
+  out["originals_exact"]=(len(originals)==2 and len(homes)==1 and
+   len(projects)==1 and homes[0] is not projects[0])
+  if out["originals_exact"]:
+   editors=[page.locator('[contenteditable="true"][role="textbox"]') for page in (homes[0],projects[0])]
+   valid=all(e.count()==1 and e.is_visible() for e in editors)
+   before=[shape(e) for e in editors] if valid else None
+   out["drafts_before"]=valid and all(draft(e) for e in editors)
+   if out["drafts_before"]:
+    anchors=projects[0].locator('a[href]')
+    if anchors.count()<=256:
+     entries=anchors.evaluate_all("""els=>els.map(e=>({
+      href:e.getAttribute('href')||'',
+      hint:[e.getAttribute('title')||'',e.getAttribute('aria-label')||'',
+       e.innerText||''].some(s=>s.trim()==='Exact Token Reply')
+     }))""")
+     candidates=set();hinted_scoped=set()
+     if type(entries) is list and len(entries)==anchors.count():
+      for entry in entries:
+       if (type(entry) is not dict or set(entry)!={"href","hint"} or
+           type(entry["hint"]) is not bool):break
+       url=scoped_url(entry["href"])
+       if url and entry["hint"]:
+        hinted_scoped.add(url)
+        if hashlib.sha256(url.encode("ascii")).hexdigest()==pin:
+         candidates.add(url)
+      else:
+       out["pinned_candidates"]=min(99,len(candidates))
+       out["unique_pinned_title"]=(len(hinted_scoped)==1 and
+        len(candidates)==1)
+       if out["unique_pinned_title"]:
+        target=next(iter(candidates));temp=None
+        try:
+         # New page only; never navigate either original or read other chats.
+         temp=context.new_page();out["temporary_created"]=True
+         temp.goto(target,wait_until="domcontentloaded",timeout=25000)
+         out["temporary_navigated"]=True
+         temp.locator('main').wait_for(state="visible",timeout=12000)
+         temp.wait_for_timeout(1000)
+         out["url_stayed_pinned"]=temp.url==target
+         if out["url_stayed_pinned"]:
+          response=ack_observation(temp)
+          if (type(response) is dict and set(response)=={
+              "main_visible","known_prompt_visible","user_role_visible","separate_ack_visible",
+              "assistant_role_visible","prompt_text_nodes","standalone_ack_nodes"} and
+              all(type(response[k]) is bool for k in (
+               "main_visible","known_prompt_visible","user_role_visible","separate_ack_visible",
+               "assistant_role_visible")) and
+              all(type(response[k]) is int and 0<=response[k]<=99 for k in (
+               "prompt_text_nodes","standalone_ack_nodes"))):
+           out.update(response)
+        except Exception:
+         # No retry, no unknown-effect resend; cleanup still runs.
+         pass
+        finally:
+         if temp is not None:
+          try:
+           temp.close(run_before_unload=False)
+           out["temporary_closed"]=temp not in context.pages
+          except Exception:pass
+   out["drafts_after"]=valid and all(draft(e) for e in editors)
+   out["shapes_preserved"]=before is not None and before==[shape(e) for e in editors]
+  current=list(context.pages)
+  out["after_pages"]=min(99,len(current))
+  out["originals_preserved"]=(len(current)==2 and
+   all(any(p is old for p in current) for old in originals))
+  out["urls_preserved"]=(out["originals_preserved"] and
+   all(p.url==old for p,old in zip(originals,urls)))
+print("WEB18_PINNED_ACK_CHILD "+json.dumps(out,sort_keys=True,separators=(",",":")))
+'''
+
+
+def module(name: str):
+    spec = importlib.util.spec_from_file_location(name, HERE / (name + ".py"))
+    if spec is None or spec.loader is None:
+        raise RuntimeError("missing approved browser component")
+    value = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(value)
+    return value
+
+
+def parse_child(value: str) -> dict:
+    marker = "WEB18_PINNED_ACK_CHILD "
+    if (type(value) is not str or not value.startswith(marker)
+            or len(value) > 690 or value.count("\n") > 1):
+        raise RuntimeError("untrusted pinned ACK metadata; HOLD")
+    try:
+        doc = json.loads(value.removeprefix(marker))
+    except (TypeError, ValueError):
+        raise RuntimeError("invalid pinned ACK metadata; HOLD") from None
+    if (type(doc) is not dict or set(doc) != CHILD_BOOLS | CHILD_COUNTS
+            or any(type(doc[key]) is not bool for key in CHILD_BOOLS)
+            or any(type(doc[key]) is not int or not 0 <= doc[key] <= 99
+                   for key in CHILD_COUNTS)):
+        raise RuntimeError("unsafe pinned ACK metadata shape; HOLD")
+    return doc
+
+
+def main() -> None:
+    browser = module("web18_persistent_chromium")
+    installer = module("web18_install_reboot_autostart")
+    browser.baseline()
+    if (os.geteuid() != 0 or os.environ.get("AE_EXPECTED_CURRENT") != EXPECTED
+            or not re.fullmatch(r"[0-9a-f]{32}", os.environ.get("AE_REQUEST_ID", ""))):
+        raise RuntimeError("authenticated owner pinned ACK read-only gate required")
+    if not installer.current_browser_healthy():
+        raise RuntimeError("existing browser unhealthy; HOLD")
+    runtime = ROOT / "web18-web-runtimes" / RUNTIME_SOURCE
+    manifest = runtime / "web18-runtime-manifest.json"
+    if (runtime.is_symlink() or not runtime.is_dir() or manifest.is_symlink()
+            or not manifest.is_file()):
+        raise RuntimeError("isolated Playwright runtime missing; HOLD")
+    entry = json.loads(manifest.read_text(encoding="utf-8"))
+    if (entry.get("source_commit") != RUNTIME_SOURCE
+            or entry.get("playwright") != "1.65.2"):
+        raise RuntimeError("isolated runtime identity changed; HOLD")
+    python = runtime / "venv/bin/python"
+    if not python.is_file():
+        raise RuntimeError("isolated Python not present; HOLD")
+    child = subprocess.run(["/usr/sbin/runuser", "-u", "ae-runtime", "--",
+                            str(python), "-I", "-c", CHILD_PROBE],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, check=False,
+                           timeout=65)
+    if child.returncode:
+        raise RuntimeError("unprivileged pinned ACK probe failed; HOLD")
+    record = parse_child(child.stdout)
+    browser.baseline()
+    if not installer.current_browser_healthy():
+        raise RuntimeError("browser changed during pinned ACK probe; HOLD")
+    intact = (record["one_context"] and record["originals_exact"]
+              and record["drafts_before"] and record["drafts_after"]
+              and record["shapes_preserved"] and record["originals_preserved"]
+              and record["urls_preserved"] and record["after_pages"] == 2)
+    observed = (intact and record["unique_pinned_title"]
+                and record["temporary_created"] and record["temporary_navigated"]
+                and record["temporary_closed"] and record["url_stayed_pinned"]
+                and record["main_visible"] and record["known_prompt_visible"]
+                and record["user_role_visible"]
+                and record["separate_ack_visible"] and record["assistant_role_visible"]
+                and record["prompt_text_nodes"] >= 1
+                and record["standalone_ack_nodes"] >= 1)
+    print("WEB18_PINNED_ACK " + json.dumps({
+        "status": "PINNED_TEST_CHAT_OBSERVED" if observed else "PINNED_ACK_HOLD",
+        **record, "conversation_pin_verified": observed,
+        "model_effort_live_verified": False,
+        "task_inbox_delivery_verified": False,
+        "browser_send": False, "originals_not_navigated": True,
+        "raw_text_urls_credentials_not_exported": True,
+        "production_unchanged": True,
+    }, sort_keys=True, separators=(",", ":")), flush=True)
+
+
+if __name__ == "__main__":
+    main()

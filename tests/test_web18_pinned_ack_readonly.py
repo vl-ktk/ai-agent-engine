@@ -1,0 +1,234 @@
+"""WEB-18: pinned chat marker evidence, cleanup, and one-tab boundaries."""
+
+from contextlib import redirect_stdout
+import hashlib
+import importlib.util
+import io
+from pathlib import Path
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+
+SOURCE = (Path(__file__).resolve().parents[1] /
+          "ops/admin-scripts/web18_pinned_ack_readonly.py")
+spec = importlib.util.spec_from_file_location("web18_pinned_ack_readonly", SOURCE)
+assert spec and spec.loader
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+PROJECT = mod.PROJECT_ID
+CHAT = ("https://chatgpt.com/g/" + PROJECT +
+        "-ai-agent-engine/c/12345678-1234-1234-1234-123456789abc")
+OTHER = ("https://chatgpt.com/g/" + PROJECT +
+         "-ai-agent-engine/c/12345678-1234-1234-1234-123456789abd")
+
+
+class Editor:
+    def count(self):
+        return 1
+
+    def is_visible(self):
+        return True
+
+    def evaluate(self, expression):
+        if "childElementCount" in expression:
+            return [5, 1]
+        if "trim()" in expression:
+            return True
+        raise AssertionError("unexpected editor access")
+
+
+class Anchors:
+    def __init__(self, entries):
+        self.entries = entries
+
+    def count(self):
+        return len(self.entries)
+
+    def evaluate_all(self, expression):
+        if "Exact Token Reply" not in expression or "getAttribute('href')" not in expression:
+            raise AssertionError("unreviewed DOM enumeration")
+        return [{"href": href, "hint": label == "Exact Token Reply"}
+                for href, label in self.entries]
+
+
+class OriginalPage:
+    def __init__(self, url, entries=()):
+        self.url = url
+        self.editor = Editor()
+        self.anchors = Anchors(entries)
+
+    def locator(self, selector):
+        if selector == '[contenteditable="true"][role="textbox"]':
+            return self.editor
+        if selector == 'a[href]':
+            return self.anchors
+        raise AssertionError("unexpected selector")
+
+
+class MainLocator:
+    def wait_for(self, **kwargs):
+        if kwargs != {"state": "visible", "timeout": 12000}:
+            raise AssertionError("unexpected read-only wait")
+
+
+class TempPage:
+    def __init__(self, context):
+        self.context = context
+        self.url = "about:blank"
+
+    def goto(self, url, **kwargs):
+        if kwargs != {"wait_until": "domcontentloaded", "timeout": 25000}:
+            raise AssertionError("unreviewed navigation")
+        self.url = OTHER if self.context.redirect else url
+        if self.context.navigation_error:
+            raise TimeoutError("forced disposable navigation error")
+
+    def locator(self, selector):
+        assert selector == "main"
+        return MainLocator()
+
+    def wait_for_timeout(self, delay):
+        assert delay == 1000
+
+    def evaluate(self, expression):
+        assert "WEB18_OK_7f4e97d3c218" in expression
+        return {"main_visible": True, "known_prompt_visible": True,
+                "user_role_visible": self.context.user_role_present,
+                "separate_ack_visible": self.context.reply_present,
+                "assistant_role_visible": self.context.assistant_role_present,
+                "prompt_text_nodes": 1,
+                "standalone_ack_nodes": 1 if self.context.reply_present else 0}
+
+    def close(self, **kwargs):
+        assert kwargs == {"run_before_unload": False}
+        if self.context.close_error:
+            raise RuntimeError("simulated Playwright close failure")
+        self.context.pages.remove(self)
+
+
+class Context:
+    def __init__(self, entries, *, reply_present=True, user_role_present=True,
+                 assistant_role_present=True, redirect=False,
+                 navigation_error=False, close_error=False):
+        self.reply_present = reply_present
+        self.user_role_present = user_role_present
+        self.assistant_role_present = assistant_role_present
+        self.redirect = redirect
+        self.navigation_error = navigation_error
+        self.close_error = close_error
+        self.pages = [OriginalPage("https://chatgpt.com/"),
+                      OriginalPage("https://chatgpt.com/g/" + PROJECT +
+                                   "-ai-agent-engine", entries)]
+        self.new_page_count = 0
+
+    def new_page(self):
+        self.new_page_count += 1
+        page = TempPage(self)
+        self.pages.append(page)
+        return page
+
+
+def probe(entries, **kwargs):
+    context = Context(entries, **kwargs)
+    browser = types.SimpleNamespace(contexts=[context])
+
+    class Playwright:
+        def __enter__(self):
+            self.chromium = types.SimpleNamespace(connect_over_cdp=lambda *a, **k: browser)
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    package = types.ModuleType("playwright")
+    sync = types.ModuleType("playwright.sync_api")
+    sync.sync_playwright = Playwright
+    script = mod.CHILD_PROBE.replace(mod.PIN_SHA256,
+                                     hashlib.sha256(CHAT.encode("ascii")).hexdigest())
+    assert script != mod.CHILD_PROBE
+    output = io.StringIO()
+    with patch.dict(sys.modules, {"playwright": package,
+                                  "playwright.sync_api": sync}):
+        with redirect_stdout(output):
+            exec(script, {"__name__": "__approved_read_only__"})
+    return mod.parse_child(output.getvalue()), context
+
+
+class PinnedAckTests(unittest.TestCase):
+    def test_only_exact_hashed_target_opens_and_closes(self):
+        record, context = probe([(CHAT, "Exact Token Reply"),
+                                 (OTHER, "Other project chat")])
+        self.assertTrue(record["unique_pinned_title"])
+        self.assertTrue(record["temporary_created"])
+        self.assertTrue(record["temporary_closed"])
+        self.assertTrue(record["url_stayed_pinned"])
+        self.assertTrue(record["known_prompt_visible"])
+        self.assertTrue(record["user_role_visible"])
+        self.assertTrue(record["separate_ack_visible"])
+        self.assertTrue(record["assistant_role_visible"])
+        self.assertTrue(record["originals_preserved"])
+        self.assertTrue(record["drafts_after"])
+        self.assertEqual((record["before_pages"], record["after_pages"]), (2, 2))
+        self.assertEqual(context.new_page_count, 1)
+
+    def test_wrong_hash_or_multiple_title_matches_cannot_navigate(self):
+        for entries in (
+            [(OTHER, "Exact Token Reply")],
+            [(CHAT, "Exact Token Reply"), (OTHER, "Exact Token Reply")],
+        ):
+            with self.subTest(entries=entries):
+                record, context = probe(entries)
+                self.assertFalse(record["unique_pinned_title"])
+                self.assertFalse(record["temporary_created"])
+                self.assertEqual(context.new_page_count, 0)
+
+    def test_missing_reply_is_not_confirmed_even_when_tab_closes(self):
+        record, _ = probe([(CHAT, "Exact Token Reply")], reply_present=False)
+        self.assertFalse(record["separate_ack_visible"])
+        self.assertEqual(record["standalone_ack_nodes"], 0)
+        self.assertTrue(record["temporary_closed"])
+
+    def test_reply_and_request_must_have_proven_chatgpt_roles(self):
+        for absent in ("user_role_present", "assistant_role_present"):
+            record, context = probe([(CHAT, "Exact Token Reply")], **{absent: False})
+            self.assertFalse(record["user_role_visible"] if absent == "user_role_present"
+                             else record["assistant_role_visible"])
+            self.assertTrue(record["temporary_closed"])
+            self.assertEqual(len(context.pages), 2)
+
+    def test_navigation_error_still_closes_temporary_tab(self):
+        record, context = probe([(CHAT, "Exact Token Reply")], navigation_error=True)
+        self.assertTrue(record["temporary_created"])
+        self.assertFalse(record["temporary_navigated"])
+        self.assertTrue(record["temporary_closed"])
+        self.assertEqual(len(context.pages), 2)
+
+    def test_redirect_is_hold_and_closed(self):
+        record, context = probe([(CHAT, "Exact Token Reply")], redirect=True)
+        self.assertFalse(record["url_stayed_pinned"])
+        self.assertTrue(record["temporary_closed"])
+        self.assertEqual(len(context.pages), 2)
+
+    def test_uncertain_close_keeps_explicit_hold_metadata(self):
+        record, context = probe([(CHAT, "Exact Token Reply")], close_error=True)
+        self.assertFalse(record["temporary_closed"])
+        self.assertFalse(record["originals_preserved"])
+        self.assertEqual(record["after_pages"], 3)
+        self.assertEqual(len(context.pages), 3)
+
+    def test_parser_rejects_untrusted_private_url_fields(self):
+        record, _ = probe([(CHAT, "Exact Token Reply")])
+        bad = {**record, "private_url": CHAT}
+        import json
+        with self.assertRaises(RuntimeError):
+            mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps(bad))
+        bad = {**record, "temporary_closed": 1}
+        with self.assertRaises(RuntimeError):
+            mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps(bad))
+
+
+if __name__ == "__main__":
+    unittest.main()
