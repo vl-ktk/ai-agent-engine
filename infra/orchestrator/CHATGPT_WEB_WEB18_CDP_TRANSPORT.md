@@ -152,3 +152,15 @@ fragment или содержимое переписки. Доступ к DOM т�
 содержит **тот же chat UUID** и допустимый project/global route; другие
 разговоры/проекты — HOLD без чтения. Даже тот же chat под global URL не даёт
 автоматически `conversation_pin_verified` для project-scoped адаптера.
+
+Live [#45018815838](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45018815838)
+уточнил: конечный URL — `same_project_variant` **того же chat UUID**, а
+проект не изменился. В `main` уже видны исходный whitelisted prompt и отдельный
+точный ACK (по 1 text-node, 2 marker occurrences), но **никаких**
+`[data-message-author-role]` (`user=0`, `assistant=0`). Это не даёт
+безопасно различить реального автора текста; прежний strict role matcher
+поэтому возвращает HOLD. Сохранены исходные вкладки/черновики, временная
+закрыта, Send не выполнялся. Дальше допустима только узкая read-only
+проверка санитизированных предков двух известных text-node и их порядка,
+потом staged аттестация новой разметки и canonical project URL; raw content,
+URL/UUID/credentials не выводить, чужие чаты и production не трогать.
