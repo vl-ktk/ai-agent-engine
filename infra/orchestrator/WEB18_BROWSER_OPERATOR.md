@@ -1,5 +1,42 @@
 # WEB-18: универсальный браузерный оператор (source-only, 22.11.2026)
 
+## Продолжение 22.11.2026: настоящий цикл Agent → Browser (source-only)
+
+`ai_agent_engine/task_browser_tools.py` подключает 15 семантических/текстовых
+операций реального `BrowserOperator` к уже существующему `Agent`/`ToolRegistry`
+и **конкретной RUNNING задаче** в `TaskInbox`. Для одного Chrome профиля
+требует общий между процессами **0700 каталог-lease** и Linux `flock`;
+второй worker получает `BROWSER_BUSY` ещё до подключения к Chrome.
+Профиль/credentials не создаёт и не читает. Переподключение после завершения
+task или смены assignment — HOLD.
+
+Схема: доверенный `TaskInbox` назначает worker и выдаёт только нужные гранты
+`EXECUTE_TOOL` (для **любого** вызова) и `EXTERNAL_REQUEST` (вторая durable
+проверка **вокруг внешнего эффекта**). `scoped_task_browser_tools` берёт
+эксклюзивную lease, подключает `TaskBrowserTools.registry()` к существующему
+Agent; `Agent` сам ограничивает до 20 шагов и отдаёт `AgentResult`, **но не
+делает TaskInbox ACK**, пока не утверждена отдельная процедура проверки.
+
+В дополнение к exact host появился `BrowserPolicy.allowed_url_prefixes`:
+можно ограничить browser worker одним каталогом проекта внутри того же
+GitHub/другого домена. URL редирект за пределы prefix — `OUT_OF_SCOPE`,
+скрытой смены проекта нет. Для scoped task **prefix обязателен**.
+
+Текстовый Agent не умеет интерпретировать PNG как изображение через
+существующий `Tool.execute -> str`. Поэтому `browser_screenshot` и
+`browser_visual_click` остаются в 17-tool низкоуровневом API для будущего
+image-capable драйвера, но не выдаются 15 текстовым инструментам Agent.
+Нельзя называть данный тест рабочим visual AI-agent.
+
+`tests/test_task_browser_tools.py` проверяет synthetic model → два
+browser tools → реальные grant/audit в SQLite, двойное право на внешние
+действия, post-task отказ, project URL boundary, отсутствие визуальных
+инструментов в текстовом интерфейсе и exclusive browser lease. Это
+**реальный programmatic integration тест существующего ядра**, но fake
+Chrome и fake модель, не Netcup/ChatGPT E2E. **9 новых тестов,
+весь репозиторий 1728 OK (4 skipped), wheel 0.3.44a0 собран**.
+Deployment не выполнялся. WEB-18 `[ ] PARTIAL`.
+
 **Владелец поручил выбрать максимально полный готовый подход**, а не
 продолжать узкий DOM-поиск в одном ChatGPT-диалоге. В рамках текущего 7.11
 технологический базис — существующие Python Playwright/CDP и owner Chromium,

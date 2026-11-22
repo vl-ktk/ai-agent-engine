@@ -1,5 +1,17 @@
 # AI Agent Engine — единый план реализации
 
+**WEB-18, 22.11.2026 — этап source-only `Agent → Browser` внутри 7.11.**
+К уже опубликованным 17 Playwright browser tools добавлены точные
+per-project URL prefixes и scoped `TaskBrowserTools` → существующий
+`ToolRegistry/Agent` для 15 текстовых операций. Каждая требует
+`EXECUTE_TOOL`, запись внешнего эффекта — дополнительно `EXTERNAL_REQUEST`;
+один browser Chrome profile защищён `flock` lease на 0700 каталоге,
+TaskInbox assignment/RUNNING проверяются перед вызовом. Тестовая AI-модель
+проводит полный fake-browser цикл; это **не реальный ChatGPT Send/ACK**,
+не Netcup live и не production. Документация обновлена в
+[WEB18_BROWSER_OPERATOR.md](./infra/orchestrator/WEB18_BROWSER_OPERATOR.md).
+7.11/WEB-18 `[ ] PARTIAL`, следующие пункты и 169 галочек не изменены.
+
 **WEB-18 browser controller pivot (решение владельца 22.11.2026),
 пункт 7.11 остаётся открытым.** Изучены готовые Playwright MCP,
 Browser Harness, Chrome DevTools MCP, Browser Use, agent-browser,

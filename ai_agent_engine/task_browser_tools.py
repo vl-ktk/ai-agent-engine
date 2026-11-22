@@ -1,0 +1,167 @@
+"""WEB-18: scoped browser tools for the existing text Agent/TaskInbox.
+
+Source-only integration. A real browser may only be attached by trusted
+server code for one RUNNING, assigned task, while holding a private profile
+lock. This never submits a ChatGPT message or acknowledges task completion.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import re
+from typing import Callable, Iterator, Mapping
+
+from .browser_operator import (
+    BrowserHold, BrowserOperator, BrowserPolicy, browser_tool_definitions,
+    connect_existing_chrome, task_permission_browser_runner,
+)
+from .core import Tool, ToolRegistry
+from .task_api import OwnerScope, TaskInbox
+from .task_assignment import WorkspaceBusy, WorkspaceRoot, validate_worker
+from .task_permissions import ProtectedAction, TaskPermissionGate
+from .task_state import TaskState
+
+
+# The current Agent tool protocol is string/text-only. Screenshots stay in the
+# lower-level image-capable BrowserOperator API; exposing base64 as text to a
+# normal LLM would not give it visual understanding and may leak huge data.
+_TEXT_TOOLS = frozenset(
+    spec["name"] for spec in browser_tool_definitions()
+    if spec["name"] not in ("browser_screenshot", "browser_visual_click")
+)
+_INT_ARGUMENTS = frozenset({"dx", "dy", "milliseconds", "x", "y"})
+_BOOL_ARGUMENTS = frozenset({"checked"})
+_INT_FORMAT = re.compile(r"(?:0|-?[1-9][0-9]{0,5})\Z")
+
+
+class TaskBrowserTools:
+    """A checked view of a browser for exactly one durable task assignment."""
+
+    def __init__(self, browser: BrowserOperator, inbox: TaskInbox,
+                 scope: OwnerScope, *, task_id: str, worker_id: str,
+                 permission_gate: TaskPermissionGate) -> None:
+        if (not isinstance(browser, BrowserOperator)
+                or not isinstance(inbox, TaskInbox) or not inbox.durable
+                or not isinstance(scope, OwnerScope)
+                or not isinstance(permission_gate, TaskPermissionGate)
+                or permission_gate.inbox is not inbox):
+            raise BrowserHold("UNTRUSTED_TASK_SESSION")
+        validate_worker(worker_id)
+        assignment = inbox.get_assignment(task_id, scope)
+        if assignment is None or assignment.worker_id != worker_id:
+            raise BrowserHold("TASK_NOT_ASSIGNED")
+        if inbox.state(task_id, scope) is not TaskState.RUNNING:
+            raise BrowserHold("TASK_NOT_RUNNING")
+        self._browser = browser
+        self._inbox = inbox
+        self._scope = scope
+        self._task_id = task_id
+        self._worker_id = worker_id
+        self._gate = permission_gate
+        self._assignment = assignment
+
+    def _assert_running(self) -> None:
+        if (self._inbox.state(self._task_id, self._scope) is not TaskState.RUNNING
+                or self._inbox.get_assignment(self._task_id, self._scope)
+                != self._assignment):
+            raise BrowserHold("TASK_NOT_RUNNING")
+
+    def _invoke(self, name: str, arguments: Mapping[str, str]) -> str:
+        self._assert_running()
+        if name not in _TEXT_TOOLS:
+            raise BrowserHold("UNSUPPORTED_TEXT_TOOL")
+        converted: dict[str, object] = {}
+        for key, value in arguments.items():
+            if key in _INT_ARGUMENTS:
+                if not _INT_FORMAT.fullmatch(value):
+                    raise BrowserHold("INVALID_TOOL_CALL")
+                converted[key] = int(value)
+            elif key in _BOOL_ARGUMENTS:
+                if value not in ("true", "false"):
+                    raise BrowserHold("INVALID_TOOL_CALL")
+                converted[key] = value == "true"
+            else:
+                converted[key] = value
+
+        def operation():
+            # Every text tool, even an accessibility read, needs an exact
+            # EXECUTE_TOOL grant. Mutations also pass the browser's nested
+            # EXTERNAL_REQUEST gate around the true side effect.
+            return self._browser.tool_call(name, converted)
+
+        result = self._gate.run(self._task_id, self._scope,
+                                actor_id=self._worker_id,
+                                action=ProtectedAction.EXECUTE_TOOL,
+                                operation=operation)
+        payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        # Snapshots contain untrusted page data, never authoritative AI
+        # instructions, provider receipts or TaskInbox completion ACK.
+        if len(payload) > self._browser._policy.max_snapshot_chars + 1500:
+            raise BrowserHold("TOOL_OUTPUT_TOO_LARGE")
+        return payload
+
+    def allowed_tools(self) -> tuple[Tool, ...]:
+        """Register a real, scoped browser in the existing Agent loop."""
+        output: list[Tool] = []
+        for spec in browser_tool_definitions():
+            name = spec["name"]
+            if name not in _TEXT_TOOLS:
+                continue
+            arguments = tuple(spec["parameters"]["required"])
+
+            def call(args: Mapping[str, str], name=name) -> str:
+                return self._invoke(name, args)
+
+            output.append(Tool(
+                name, call, required_args=arguments,
+                max_argument_bytes=20_000,
+                max_output_chars=self._browser._policy.max_snapshot_chars + 1500,
+            ))
+        return tuple(output)
+
+    def registry(self) -> ToolRegistry:
+        return ToolRegistry(self.allowed_tools())
+
+
+@contextmanager
+def scoped_task_browser_tools(
+        inbox: TaskInbox, scope: OwnerScope, *, task_id: str, worker_id: str,
+        gate: TaskPermissionGate, policy: BrowserPolicy,
+        browser_lock_root: WorkspaceRoot, browser_lock_name: str,
+        connect: Callable = connect_existing_chrome,
+        protected_host_gate: Callable[[str], bool] | None = None
+        ) -> Iterator[TaskBrowserTools]:
+    """One browser profile lease shared by all cooperating task workers.
+
+    The owner provisions the same 0700 lease directory for every process
+    targeting this CDP port, preventing concurrent automation of one Chrome.
+    No directories, browser profiles or cookies are created by this gateway.
+    """
+    if (not isinstance(inbox, TaskInbox) or not inbox.durable
+            or not isinstance(scope, OwnerScope)
+            or not isinstance(gate, TaskPermissionGate) or gate.inbox is not inbox
+            or type(policy) is not BrowserPolicy
+            or not policy.allowed_url_prefixes
+            or not isinstance(browser_lock_root, WorkspaceRoot)
+            or not callable(connect)):
+        raise BrowserHold("UNTRUSTED_TASK_SESSION")
+    validate_worker(worker_id)
+    assignment = inbox.get_assignment(task_id, scope)
+    if (assignment is None or assignment.worker_id != worker_id
+            or inbox.state(task_id, scope) is not TaskState.RUNNING):
+        raise BrowserHold("TASK_NOT_RUNNING")
+    try:
+        lease = browser_lock_root.acquire(browser_lock_name)
+    except WorkspaceBusy:
+        raise BrowserHold("BROWSER_BUSY") from None
+    except Exception:
+        raise BrowserHold("BROWSER_LEASE_UNAVAILABLE") from None
+    try:
+        runner = task_permission_browser_runner(gate, scope, task_id, worker_id)
+        with connect(policy, execute_effect=runner,
+                     protected_host_gate=protected_host_gate) as browser:
+            yield TaskBrowserTools(browser, inbox, scope, task_id=task_id,
+                                   worker_id=worker_id, permission_gate=gate)
+    finally:
+        lease.close()

@@ -203,6 +203,26 @@ class BrowserOperatorTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.assert_hold("OUT_OF_SCOPE", lambda: self.driver.open_tab(url))
 
+    def test_exact_project_url_scope_blocks_other_projects_same_host(self):
+        policy = BrowserPolicy(("github.com",), allowed_url_prefixes=(
+            "https://github.com/vl-ktk/ai-agent-engine",))
+        driver = BrowserOperator(FakeContext(), policy, authorize=approved)
+        driver.open_tab("https://github.com/vl-ktk/ai-agent-engine/issues?q=1")
+        self.assert_hold("OUT_OF_SCOPE", lambda: driver.navigate(
+            "https://github.com/vl-ktk/other-project"))
+        self.assert_hold("OUT_OF_SCOPE", lambda: driver.open_tab(
+            "https://github.com/vl-ktk/ai-agent-engine-private"))
+        self.assert_hold("OUT_OF_SCOPE", lambda: driver.open_tab(
+            "https://github.com/vl-ktk/ai-agent-engine/%2e%2e/other"))
+        self.assertEqual(driver._current()[2], "github.com")
+
+    def test_route_scope_must_be_canonical_and_owner_supplied(self):
+        for prefix in ("http://github.com/repo", "https://github.com/repo?x=y",
+                       "https://github.com/repo/../other", "https://github.com/repo/%2e",
+                       "https://other.example.com/repo", "https://github.com//repo"):
+            with self.subTest(prefix=prefix), self.assertRaises(ValueError):
+                BrowserPolicy(("github.com",), allowed_url_prefixes=(prefix,))
+
     def test_default_deny_mutations_even_on_managed_tabs(self):
         safe = BrowserOperator(FakeContext(), self.policy)
         self.assert_hold("ACTION_NOT_APPROVED",

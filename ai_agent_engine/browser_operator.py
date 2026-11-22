@@ -16,7 +16,7 @@ import re
 from secrets import token_hex
 from time import monotonic
 from typing import Callable, Iterator
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 _HOST_RE = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
@@ -104,6 +104,7 @@ class BrowserPolicy:
     """Owner-approved exact site hosts; no wildcard or implicit navigation."""
 
     allowed_hosts: tuple[str, ...]
+    allowed_url_prefixes: tuple[str, ...] = ()
     cdp_endpoint: str = "http://127.0.0.1:9222"
     allow_existing_tab_actions: bool = False
     max_tabs: int = 12
@@ -117,6 +118,23 @@ class BrowserPolicy:
                        for h in self.allowed_hosts)
                 or len(set(self.allowed_hosts)) != len(self.allowed_hosts)):
             raise ValueError("exact approved hosts required")
+        if type(self.allowed_url_prefixes) is not tuple:
+            raise ValueError("trusted URL prefixes required")
+        for prefix in self.allowed_url_prefixes:
+            if type(prefix) is not str:
+                raise ValueError("invalid URL scope")
+            try:
+                _host(prefix, self.allowed_hosts)
+                parts = urlsplit(prefix)
+                path = parts.path
+                if (not path.startswith("/") or parts.query or parts.fragment
+                        or unquote(path) != path or "//" in path
+                        or any(segment in (".", "..") for segment in path.split("/"))):
+                    raise ValueError("invalid URL scope")
+            except BrowserHold:
+                raise ValueError("invalid URL scope") from None
+        if len(set(self.allowed_url_prefixes)) != len(self.allowed_url_prefixes):
+            raise ValueError("duplicate URL scope")
         match = _CDP_RE.fullmatch(self.cdp_endpoint)
         if match is None or not 1024 <= int(match[1]) <= 65535:
             raise ValueError("CDP must be on loopback and an unprivileged port")
@@ -221,6 +239,21 @@ class BrowserOperator:
         except Exception:
             return False
 
+    def _route(self, url: str) -> str:
+        host = _host(url, self._policy.allowed_hosts)
+        if self._policy.allowed_url_prefixes:
+            path = urlsplit(url).path
+            if (unquote(path) != path or "//" in path
+                    or any(segment in (".", "..") for segment in path.split("/"))):
+                raise BrowserHold("OUT_OF_SCOPE")
+            if not any(
+                    urlsplit(prefix).hostname == host and (
+                        path == urlsplit(prefix).path.rstrip("/")
+                        or path.startswith(urlsplit(prefix).path.rstrip("/") + "/"))
+                    for prefix in self._policy.allowed_url_prefixes):
+                raise BrowserHold("OUT_OF_SCOPE")
+        return host
+
     def _allowed_page(self, tab_id: str) -> tuple[object, str]:
         self._sync_tabs()
         if type(tab_id) is not str or not re.fullmatch(r"tab-[1-9][0-9]{0,5}", tab_id):
@@ -228,7 +261,7 @@ class BrowserOperator:
         page = self._tabs.get(tab_id)
         if page is None:
             raise BrowserHold("UNKNOWN_TAB")
-        host = _host(page.url, self._policy.allowed_hosts)
+        host = self._route(page.url)
         if not self._protected_allowed(host):
             raise BrowserHold("POLICY_HOLD")
         return page, host
@@ -273,7 +306,7 @@ class BrowserOperator:
         result: list[dict[str, str | bool]] = []
         for tab_id, page in self._tabs.items():
             try:
-                host = _host(page.url, self._policy.allowed_hosts)
+                host = self._route(page.url)
             except BrowserHold:
                 continue
             # Deliberately omit URL query, fragment, and title (both may
@@ -290,7 +323,7 @@ class BrowserOperator:
         return {"tab_id": tab_id, "status": "SELECTED"}
 
     def open_tab(self, url: str) -> dict[str, str]:
-        host = _host(url, self._policy.allowed_hosts)
+        host = self._route(url)
         if not self._protected_allowed(host):
             raise BrowserHold("POLICY_HOLD")
         self._sync_tabs()
@@ -304,7 +337,7 @@ class BrowserOperator:
                 nonlocal page
                 page = self._context.new_page()
                 page.goto(url, wait_until="domcontentloaded", timeout=15_000)
-                _host(page.url, self._policy.allowed_hosts)
+                self._route(page.url)
 
             self._effect("open_tab", host, None, create_and_navigate, new_tab=True)
             self._sync_tabs()
@@ -341,7 +374,7 @@ class BrowserOperator:
         if page is None:
             raise BrowserHold("UNKNOWN_TAB")
         try:
-            host = _host(page.url, self._policy.allowed_hosts)
+            host = self._route(page.url)
         except BrowserHold:
             host = ""
         try:
@@ -355,14 +388,14 @@ class BrowserOperator:
 
     def navigate(self, url: str) -> dict[str, str]:
         tab_id, page, host = self._current()
-        target = _host(url, self._policy.allowed_hosts)
+        target = self._route(url)
         if not self._protected_allowed(target):
             raise BrowserHold("POLICY_HOLD")
         try:
             self._effect("navigate", target, tab_id,
                          lambda: page.goto(url, wait_until="domcontentloaded",
                                            timeout=15_000))
-            _host(page.url, self._policy.allowed_hosts)
+            self._route(page.url)
         except BrowserHold:
             raise
         except Exception:
@@ -376,7 +409,7 @@ class BrowserOperator:
         try:
             self._effect(direction, host, tab_id, lambda: getattr(
                 page, "go_" + direction)(wait_until="domcontentloaded", timeout=15_000))
-            _host(page.url, self._policy.allowed_hosts)
+            self._route(page.url)
         except BrowserHold:
             raise
         except Exception:
