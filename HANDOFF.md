@@ -1,5 +1,30 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**WEB-18 bounded speaker-heading metadata, 22.11.2026 — SOURCE ONLY.**
+Новая диагностика в `BOUNDARY_PROBE_JS` рассматривает лишь по одному
+единственному дополнительному видимому heading text-node в каждой
+обособленной ветви известного prompt/ACK. Отдаёт только fixed enum
+`prompt/reply_heading_level` (`h1…h6`/`none`/`ambiguous`),
+`prompt/reply_heading_presentation` (`visible`/`sr_only`/`aria_hidden`/
+`none`/`ambiguous`) и `prompt/reply_heading_speaker` (`user`/`assistant`/
+`unrecognized`/`suppressed`/`none`/`ambiguous`). Сам текст заголовка,
+классы, aria-значения, URL, HTML/DOM и secret не экспортируются;
+проверяются только точные ранее известные английские/русские/украинские
+фразы внутри браузера (лимит 160 символов). При extra nodes ≠1,
+unknown/quote/nested/duplicate/hidden, UI drift или redirect →
+санитарный HOLD. Child и parent требуют согласованных enum и состояния.
+Даже точные `user/assistant` heading hints **не** повышают `boundary_proven`,
+`message_pair_verified`, TaskInbox ACK и не разрешают новый Send. Тесты
+включают heading-level, sr-only/aria-hidden, swapped, fake/unknown,
+quote, nested, duplicate, hidden и malicious metadata.
+**5 новых unit tests; полный regression 1646 OK (3 skipped) / 69.884s**,
+Python compileall, Node syntax, public-source, workflow-boundary и
+`git diff --check` PASS. Следующий
+отдельный шаг — source-pinned owner-admin read-only Netcup на том же
+известном project chat, без касания исходных drafts, production `0.3.11a0`,
+SQLite v14; rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`. WEB-18 `[ ] PARTIAL`.
+
 **WEB-18 live extra-visible-text categories, 22.11.2026 — READ-ONLY SUCCESS / HOLD.**
 Один owner-admin
 [#45041942147](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45041942147)

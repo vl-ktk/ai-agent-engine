@@ -50,7 +50,10 @@ CHILD_ROUTE_STRINGS = frozenset({"initial_route_class", "final_route_class",
                                 "prompt_branch_tag", "reply_branch_tag",
                                 "prompt_accessible_label", "reply_accessible_label",
                                 "region_candidate_reason", "prompt_extra_text_kind",
-                                "reply_extra_text_kind"})
+                                "reply_extra_text_kind", "prompt_heading_level",
+                                "reply_heading_level", "prompt_heading_presentation",
+                                "reply_heading_presentation", "prompt_heading_speaker",
+                                "reply_heading_speaker"})
 ROLE_MATCH_REASONS = frozenset({
     "NOT_EVALUATED", "NO_MAIN", "SCAN_LIMIT", "AMBIGUOUS_NODES",
     "QUOTED_ACK", "NO_TURN", "NO_AUTHOR", "ROLE_MISMATCH",
@@ -95,6 +98,12 @@ REGION_CANDIDATE_REASONS = frozenset({
 EXTRA_TEXT_KINDS = frozenset({"none", "button", "link", "heading",
                               "tooltip", "status", "paragraph", "other",
                               "mixed"})
+HEADING_LEVELS = frozenset({"none", "h1", "h2", "h3", "h4", "h5", "h6",
+                            "ambiguous"})
+HEADING_PRESENTATIONS = frozenset({"none", "visible", "sr_only",
+                                   "aria_hidden", "ambiguous"})
+HEADING_SPEAKERS = frozenset({"none", "user", "assistant", "unrecognized",
+                              "suppressed", "ambiguous"})
 
 
 # This attests *roles*, not just visual style. In particular, a user CSS
@@ -235,6 +244,9 @@ BOUNDARY_PROBE_JS = r'''() => {
   region_exclusive_candidate:false,region_candidate_reason:'NOT_EVALUATED',
   prompt_extra_text_kind:'none',reply_extra_text_kind:'none',
   prompt_extra_text_nodes:0,reply_extra_text_nodes:0,
+  prompt_heading_level:'none',reply_heading_level:'none',
+  prompt_heading_presentation:'none',reply_heading_presentation:'none',
+  prompt_heading_speaker:'none',reply_heading_speaker:'none',
   prompt_accessible_label:'none',reply_accessible_label:'none',
   boundary_reason:reason,
   common_tag:'none',prompt_branch_tag:'none',reply_branch_tag:'none',
@@ -303,7 +315,8 @@ BOUNDARY_PROBE_JS = r'''() => {
   };
   const promptLabel=accessibleLabel(aa.element);
   const replyLabel=accessibleLabel(bb.element);
-  const extras=[{kind:'none',count:0},{kind:'none',count:0}];
+  const extras=[{kind:'none',count:0,heading:null},
+   {kind:'none',count:0,heading:null}];
   const extraKind=(leaf,root)=>{
    const inside=sel=>{
     const region=leaf.parentElement?.closest(sel);
@@ -339,6 +352,10 @@ BOUNDARY_PROBE_JS = r'''() => {
      if(leaf!==known&&s.trim()&&visible(leaf)){
       const entry=extras[index],kind=extraKind(leaf,root);
       if(++entry.count>99)return 'SCAN_LIMIT';
+      if(kind==='heading'&&entry.count===1){
+       const heading=leaf.parentElement?.closest('h1,h2,h3,h4,h5,h6');
+       entry.heading=heading&&root.contains(heading)?heading:null;
+      }
       entry.kind=entry.kind==='none'?kind:entry.kind===kind?kind:'mixed';
      }
     }
@@ -348,6 +365,35 @@ BOUNDARY_PROBE_JS = r'''() => {
   };
   const regionCandidateReason=regionReason();
   const extraObserved=regionCandidateReason==='EXTRA_VISIBLE_TEXT';
+  const headingInfo=(entry,root)=>{
+   const emptyHeading={level:'none',presentation:'none',speaker:'none'};
+   if(!extraObserved||entry.kind!=='heading'||entry.count!==1)
+    return emptyHeading;
+   const h=entry.heading;
+   if(!h)return null;
+   const level=(h.tagName||'').toLowerCase();
+   if(!['h1','h2','h3','h4','h5','h6'].includes(level))return null;
+   const parentHeading=h.parentElement?.closest('h1,h2,h3,h4,h5,h6');
+   if(h.querySelectorAll('h1,h2,h3,h4,h5,h6').length||
+      (parentHeading&&root.contains(parentHeading)))
+    return {level:'ambiguous',presentation:'ambiguous',speaker:'ambiguous'};
+   const hidden=h.getAttribute('aria-hidden')==='true';
+   const srOnly=(h.getAttribute('class')||'').split(/\s+/).includes('sr-only');
+   const presentation=hidden?'aria_hidden':srOnly?'sr_only':'visible';
+   if(hidden)return {level,presentation,speaker:'suppressed'};
+   const headingText=h.textContent||'';
+   if(headingText.length>160)return {level,presentation,speaker:'unrecognized'};
+   const normalized=headingText.trim().replace(/\s+/g,' ')
+    .replace(/:$/,'').toLowerCase();
+   const user=['you said','вы сказали','ви сказали'].includes(normalized);
+   const assistant=['chatgpt said','chatgpt ответил',
+    'chatgpt відповів'].includes(normalized);
+   const speaker=user?'user':assistant?'assistant':'unrecognized';
+   return {level,presentation,speaker};
+  };
+  const promptHeading=headingInfo(extras[0],aa.element);
+  const replyHeading=headingInfo(extras[1],bb.element);
+  if(!promptHeading||!replyHeading)return empty('UNEXPECTED_DOM');
   // A disjoint branch is evidence of topology, NOT an independently
   // attested full message boundary or assistant/user authorship.
   return {boundary_safely_observed:true,boundary_proven:false,
@@ -357,6 +403,11 @@ BOUNDARY_PROBE_JS = r'''() => {
    reply_extra_text_kind:extraObserved?extras[1].kind:'none',
    prompt_extra_text_nodes:extraObserved?extras[0].count:0,
    reply_extra_text_nodes:extraObserved?extras[1].count:0,
+   prompt_heading_level:promptHeading.level,reply_heading_level:replyHeading.level,
+   prompt_heading_presentation:promptHeading.presentation,
+   reply_heading_presentation:replyHeading.presentation,
+   prompt_heading_speaker:promptHeading.speaker,
+   reply_heading_speaker:replyHeading.speaker,
    semantic_label_pair:promptLabel==='user'&&replyLabel==='assistant',
    prompt_accessible_label:promptLabel,reply_accessible_label:replyLabel,
    branches_separate:true,boundary_reason:'TOPOLOGY_ONLY',
@@ -400,6 +451,9 @@ out.update(before_pages=0,after_pages=0,pinned_candidates=0,
  boundary_reason="NOT_EVALUATED",region_candidate_reason="NOT_EVALUATED",
  prompt_extra_text_kind="none",reply_extra_text_kind="none",
  prompt_extra_text_nodes=0,reply_extra_text_nodes=0,
+ prompt_heading_level="none",reply_heading_level="none",
+ prompt_heading_presentation="none",reply_heading_presentation="none",
+ prompt_heading_speaker="none",reply_heading_speaker="none",
  common_tag="none",prompt_branch_tag="none",
  reply_branch_tag="none",common_child_count=0,prompt_branch_depth=0,
  reply_branch_depth=0,prompt_accessible_label="none",reply_accessible_label="none",
@@ -730,6 +784,9 @@ with sync_playwright() as p:
                   "region_exclusive_candidate","region_candidate_reason",
                   "prompt_extra_text_kind","reply_extra_text_kind",
                   "prompt_extra_text_nodes","reply_extra_text_nodes",
+                  "prompt_heading_level","reply_heading_level",
+                  "prompt_heading_presentation","reply_heading_presentation",
+                  "prompt_heading_speaker","reply_heading_speaker",
                   "prompt_accessible_label","reply_accessible_label","common_tag",
                   "prompt_branch_tag","reply_branch_tag","common_child_count",
                   "prompt_branch_depth","reply_branch_depth"}
@@ -755,6 +812,28 @@ with sync_playwright() as p:
                   and ((boundary["region_candidate_reason"]=="EXTRA_VISIBLE_TEXT") ==
                    (boundary["prompt_extra_text_nodes"]+
                     boundary["reply_extra_text_nodes"]>0))
+                  and all(type(boundary[k]) is str and
+                   boundary[k] in allowed for allowed,fields in (
+                    (__WEB18_HEADING_LEVELS__,("prompt_heading_level","reply_heading_level")),
+                    (__WEB18_HEADING_PRESENTATIONS__,("prompt_heading_presentation","reply_heading_presentation")),
+                    (__WEB18_HEADING_SPEAKERS__,("prompt_heading_speaker","reply_heading_speaker")))
+                   for k in fields)
+                  and all((boundary[p+"_heading_level"]!="none") == (
+                   boundary["region_candidate_reason"]=="EXTRA_VISIBLE_TEXT" and
+                   boundary[p+"_extra_text_kind"]=="heading" and
+                   boundary[p+"_extra_text_nodes"]==1)
+                   for p in ("prompt","reply"))
+                  and all((boundary[p+"_heading_level"]=="none") ==
+                   (boundary[p+"_heading_presentation"]=="none") ==
+                   (boundary[p+"_heading_speaker"]=="none")
+                   for p in ("prompt","reply"))
+                  and all((boundary[p+"_heading_level"]=="ambiguous") ==
+                   (boundary[p+"_heading_presentation"]=="ambiguous") ==
+                   (boundary[p+"_heading_speaker"]=="ambiguous")
+                   for p in ("prompt","reply"))
+                  and all((boundary[p+"_heading_presentation"]=="aria_hidden") == (
+                   boundary[p+"_heading_speaker"]=="suppressed")
+                   for p in ("prompt","reply"))
                   and boundary["region_exclusive_candidate"] == (
                    boundary["region_candidate_reason"]=="EXCLUSIVE_TEXT_ONLY")
                   and (boundary["boundary_safely_observed"] or
@@ -816,6 +895,9 @@ with sync_playwright() as p:
              region_exclusive_candidate=False,region_candidate_reason="NOT_EVALUATED",
              prompt_extra_text_kind="none",reply_extra_text_kind="none",
              prompt_extra_text_nodes=0,reply_extra_text_nodes=0,
+             prompt_heading_level="none",reply_heading_level="none",
+             prompt_heading_presentation="none",reply_heading_presentation="none",
+             prompt_heading_speaker="none",reply_heading_speaker="none",
              boundary_reason="UNEXPECTED_DOM",common_tag="none",
              prompt_branch_tag="none",reply_branch_tag="none",
              common_child_count=0,prompt_branch_depth=0,reply_branch_depth=0,
@@ -853,6 +935,9 @@ CHILD_PROBE = CHILD_PROBE.replace("__WEB18_BOUNDARY_REASONS__", repr(BOUNDARY_RE
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_ACCESSIBLE_LABEL_KINDS__", repr(ACCESSIBLE_LABEL_KINDS))
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_REGION_CANDIDATE_REASONS__", repr(REGION_CANDIDATE_REASONS))
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_EXTRA_TEXT_KINDS__", repr(EXTRA_TEXT_KINDS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_HEADING_LEVELS__", repr(HEADING_LEVELS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_HEADING_PRESENTATIONS__", repr(HEADING_PRESENTATIONS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_HEADING_SPEAKERS__", repr(HEADING_SPEAKERS))
 
 
 def module(name: str):
@@ -894,6 +979,27 @@ def parse_child(value: str) -> dict:
                                        ("reply_extra_text_kind", "reply_extra_text_nodes")))
             or ((doc["region_candidate_reason"] == "EXTRA_VISIBLE_TEXT") !=
                 (doc["prompt_extra_text_nodes"] + doc["reply_extra_text_nodes"] > 0))
+            or any(type(doc[k]) is not str or doc[k] not in allowed
+                   for allowed, fields in ((HEADING_LEVELS, ("prompt_heading_level", "reply_heading_level")),
+                                           (HEADING_PRESENTATIONS, ("prompt_heading_presentation", "reply_heading_presentation")),
+                                           (HEADING_SPEAKERS, ("prompt_heading_speaker", "reply_heading_speaker")))
+                   for k in fields)
+            or any((doc[p + "_heading_level"] != "none") != (
+                   doc["region_candidate_reason"] == "EXTRA_VISIBLE_TEXT"
+                   and doc[p + "_extra_text_kind"] == "heading"
+                   and doc[p + "_extra_text_nodes"] == 1)
+                   for p in ("prompt", "reply"))
+            or any(not ((doc[p + "_heading_level"] == "none") ==
+                        (doc[p + "_heading_presentation"] == "none") ==
+                        (doc[p + "_heading_speaker"] == "none"))
+                   for p in ("prompt", "reply"))
+            or any(not ((doc[p + "_heading_level"] == "ambiguous") ==
+                        (doc[p + "_heading_presentation"] == "ambiguous") ==
+                        (doc[p + "_heading_speaker"] == "ambiguous"))
+                   for p in ("prompt", "reply"))
+            or any((doc[p + "_heading_presentation"] == "aria_hidden") != (
+                   doc[p + "_heading_speaker"] == "suppressed")
+                   for p in ("prompt", "reply"))
             or doc["region_exclusive_candidate"] != (
                 doc["region_candidate_reason"] == "EXCLUSIVE_TEXT_ONLY")
             or (doc["boundary_safely_observed"] ==

@@ -1,5 +1,17 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — heading speaker-hint source-only:** расширена
+строгая диагностика 1 extra heading в каждой из двух известных ветвей:
+только bounded `h1…h6` tag, `sr_only`/`visible`/`aria_hidden` и enum
+точной speaker phrase `user`/`assistant`/`unrecognized`/`suppressed`/
+`none`/`ambiguous`. Никаких сырых заголовков/HTML/DOM/URL наружу.
+Дубли, вложенные headings, quote, hidden, malformed parent/child,
+дрейф маршрута → HOLD. Даже positive pair не доказывает авторство,
+`boundary_proven=false`, `ACK` не разрешён. **5 новых unit tests, полный
+regression 1646 OK (3 skipped)**, compileall, Node syntax,
+public-source/workflow/diff-check PASS. Пока без нового Netcup run,
+Send/prod/SQLite не менялись, WEB-18 `[ ] PARTIAL`.
+
 **WEB-18, 22.11.2026 — Netcup extra-text categories live:**
 [owner-admin #45041942147](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45041942147)
 SUCCESS, source `8b6354b`, request `3882f5a`, `OWNER_ADMIN_TESTS_PASS`.

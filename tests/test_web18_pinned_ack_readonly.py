@@ -123,6 +123,12 @@ class TempPage:
                     "reply_extra_text_kind": "none",
                     "prompt_extra_text_nodes": 0,
                     "reply_extra_text_nodes": 0,
+                    "prompt_heading_level": "none",
+                    "reply_heading_level": "none",
+                    "prompt_heading_presentation": "none",
+                    "reply_heading_presentation": "none",
+                    "prompt_heading_speaker": "none",
+                    "reply_heading_speaker": "none",
                     "prompt_accessible_label": "none",
                     "reply_accessible_label": "none",
                     "boundary_reason": "TOPOLOGY_ONLY", "common_tag": "main",
@@ -407,6 +413,11 @@ class PinnedAckTests(unittest.TestCase):
             {"region_candidate_reason": "EXTRA_VISIBLE_TEXT"},
             {"reply_extra_text_nodes": 100},
             {"reply_extra_text_nodes": True},
+            {"prompt_heading_level": "h3"},
+            {"prompt_heading_presentation": "sr_only"},
+            {"prompt_heading_speaker": "assistant"},
+            {"prompt_heading_speaker": "private-chat-name"},
+            {"reply_heading_level": "http://private"},
             {"prompt_accessible_label": "https://private.example"},
             {"boundary_safely_observed": True, "boundary_reason": "SAME_BRANCH"},
         ):
@@ -436,6 +447,33 @@ class PinnedAckTests(unittest.TestCase):
         self.assertEqual(parsed["prompt_extra_text_nodes"], 2)
         self.assertFalse(parsed["boundary_proven"])
         self.assertFalse(parsed["message_pair_verified"])
+
+    def test_heading_hint_metadata_cannot_override_role_or_ack(self):
+        record, _ = probe([(CHAT, "Exact Token Reply")])
+        candidate = {**record, "region_candidate_reason": "EXTRA_VISIBLE_TEXT",
+                     "prompt_extra_text_kind": "heading", "prompt_extra_text_nodes": 1,
+                     "reply_extra_text_kind": "heading", "reply_extra_text_nodes": 1,
+                     "prompt_heading_level": "h3", "reply_heading_level": "h3",
+                     "prompt_heading_presentation": "visible",
+                     "reply_heading_presentation": "sr_only",
+                     "prompt_heading_speaker": "user",
+                     "reply_heading_speaker": "assistant"}
+        parsed = mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps(candidate))
+        self.assertEqual(parsed["prompt_heading_speaker"], "user")
+        self.assertEqual(parsed["reply_heading_speaker"], "assistant")
+        self.assertFalse(parsed["boundary_proven"])
+        self.assertFalse(parsed["message_pair_verified"])
+        self.assertEqual(parsed["role_match_reason"], "NO_AUTHOR")
+        for change in (
+            {"prompt_heading_level": "h4", "prompt_heading_speaker": "none"},
+            {"reply_heading_presentation": "aria_hidden"},
+            {"reply_heading_level": "ambiguous"},
+            {"reply_heading_level": "none"},
+        ):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps({
+                    **candidate, **change,
+                }))
 
     def test_parent_parser_rejects_forged_verified_role_flags(self):
         record, _context = probe([(CHAT, "Exact Token Reply")])

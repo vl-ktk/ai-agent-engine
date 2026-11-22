@@ -253,6 +253,9 @@ class StructuralRoleMatcherTests(unittest.TestCase):
             "region_exclusive_candidate", "region_candidate_reason",
             "prompt_extra_text_kind", "reply_extra_text_kind",
             "prompt_extra_text_nodes", "reply_extra_text_nodes",
+            "prompt_heading_level", "reply_heading_level",
+            "prompt_heading_presentation", "reply_heading_presentation",
+            "prompt_heading_speaker", "reply_heading_speaker",
             "boundary_reason", "common_tag", "prompt_branch_tag",
             "reply_branch_tag", "common_child_count",
             "prompt_branch_depth", "reply_branch_depth"})
@@ -351,6 +354,84 @@ class StructuralRoleMatcherTests(unittest.TestCase):
                 self.assertEqual(record["reply_extra_text_nodes"], 0)
                 self.assertFalse(record["boundary_proven"])
                 self.assertNotIn("PRIVATE_", str(record))
+
+    def test_heading_levels_and_exact_speaker_hints_are_diagnostic_only(self):
+        body = ('<div><section><h3>You said:</h3><p>' + PROMPT + '</p></section>'
+                '<section><h2>ChatGPT said:</h2><p>' + TOKEN + '</p></section></div>')
+        record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(record["region_candidate_reason"], "EXTRA_VISIBLE_TEXT")
+        self.assertEqual(record["prompt_heading_level"], "h3")
+        self.assertEqual(record["reply_heading_level"], "h2")
+        self.assertEqual(record["prompt_heading_presentation"], "visible")
+        self.assertEqual(record["reply_heading_presentation"], "visible")
+        self.assertEqual(record["prompt_heading_speaker"], "user")
+        self.assertEqual(record["reply_heading_speaker"], "assistant")
+        self.assertFalse(record["semantic_label_pair"])
+        self.assertFalse(record["boundary_proven"])
+
+    def test_sronly_heading_hints_still_cannot_prove_turn_or_role(self):
+        body = ('<div><section><h5 class="sr-only">You said:</h5><p>' + PROMPT +
+                '</p></section><section><h5 class="sr-only">ChatGPT said:</h5>'
+                '<p>' + TOKEN + '</p></section></div>')
+        record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(record["prompt_heading_presentation"], "sr_only")
+        self.assertEqual(record["reply_heading_presentation"], "sr_only")
+        self.assertTrue(record["semantic_label_pair"])
+        self.assertFalse(record["boundary_proven"])
+
+    def test_heading_drift_spoof_swaps_and_unknown_private_are_not_authority(self):
+        cases = (
+            ('<h3>ChatGPT said:</h3>', '<h3>You said:</h3>', 'assistant', 'user'),
+            ('<h3>PRIVATE_SPEAKER_53</h3>', '<h2>CHATGPT said!</h2>',
+             'unrecognized', 'unrecognized'),
+            ('<h6>Вы сказали:</h6>', '<h4>ChatGPT відповів:</h4>',
+             'user', 'assistant'),
+            ('<h3>' + ('PRIVATE_53' * 25) + '</h3>',
+             '<h4>ChatGPT said:</h4>', 'unrecognized', 'assistant'),
+        )
+        for prompt_h, reply_h, prompt_speaker, reply_speaker in cases:
+            with self.subTest(prompt=prompt_speaker, reply=reply_speaker):
+                body = ('<div><section>' + prompt_h + '<p>' + PROMPT +
+                        '</p></section><section>' + reply_h + '<p>' + TOKEN +
+                        '</p></section></div>')
+                record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+                self.assertEqual(record["prompt_heading_speaker"], prompt_speaker)
+                self.assertEqual(record["reply_heading_speaker"], reply_speaker)
+                self.assertFalse(record["boundary_proven"])
+                self.assertNotIn("PRIVATE_SPEAKER_53", str(record))
+
+    def test_heading_hidden_duplicate_quote_and_nested_fail_closed(self):
+        quote = ('<div><section><p>' + PROMPT + '</p></section>'
+                 '<section><h3>ChatGPT said:</h3><p>' + TOKEN +
+                 '</p><blockquote>PRIVATE_QUOTE_53</blockquote></section></div>')
+        quoted = self.observe(quote, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(quoted["region_candidate_reason"], "NESTED_QUOTE")
+        self.assertEqual(quoted["reply_heading_level"], "none")
+        duplicate = ('<div><section><p>' + PROMPT + '</p></section>'
+                     '<section><h3>ChatGPT said:</h3><h3>ChatGPT said:</h3>'
+                     '<p>' + TOKEN + '</p></section></div>')
+        duplicated = self.observe(duplicate, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(duplicated["reply_extra_text_nodes"], 2)
+        self.assertEqual(duplicated["reply_heading_level"], "none")
+        hidden = ('<div><section><p>' + PROMPT + '</p></section>'
+                  '<section><h3 style="display:none">ChatGPT said:</h3>'
+                  '<p>' + TOKEN + '</p></section></div>')
+        hidden_record = self.observe(hidden, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(hidden_record["reply_extra_text_nodes"], 0)
+        self.assertEqual(hidden_record["reply_heading_speaker"], "none")
+        aria = ('<div><section><p>' + PROMPT + '</p></section>'
+                '<section><h3 aria-hidden="true">ChatGPT said:</h3>'
+                '<p>' + TOKEN + '</p></section></div>')
+        aria_record = self.observe(aria, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(aria_record["reply_heading_presentation"], "aria_hidden")
+        self.assertEqual(aria_record["reply_heading_speaker"], "suppressed")
+        nested = ('<div><section><p>' + PROMPT + '</p></section>'
+                  '<section><h3><h4>ChatGPT said:</h4></h3>'
+                  '<p>' + TOKEN + '</p></section></div>')
+        nested_record = self.observe(nested, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(nested_record["reply_heading_level"], "ambiguous")
+        self.assertEqual(nested_record["reply_heading_speaker"], "ambiguous")
+        self.assertFalse(nested_record["boundary_proven"])
 
     def test_extra_text_multiple_kinds_and_per_branch_counts(self):
         body = ('<div><section><p>' + PROMPT + '</p>'
