@@ -35,6 +35,33 @@ def result(**changes):
 
 
 class ReadOnlyAXAdminTests(unittest.TestCase):
+    def test_real_child_output_schema_matches_parent_parser(self):
+        """Catch schema drift inside the embedded child, not just fake JSON."""
+        tree = ast.parse(gate.CHILD)
+        assignments = [node for node in tree.body
+                       if isinstance(node, ast.Assign)
+                       and any(isinstance(target, ast.Name)
+                               and target.id == "out" for target in node.targets)]
+        self.assertEqual(len(assignments), 1)
+        initial = assignments[0].value
+        self.assertIsInstance(initial, ast.Call)
+        self.assertIsInstance(initial.func, ast.Name)
+        self.assertEqual(initial.func.id, "dict")
+        initial_keys = [keyword.arg for keyword in initial.keywords]
+        self.assertEqual(len(initial_keys), len(set(initial_keys)))
+        self.assertEqual(set(initial_keys), set(gate.parse_child(result())))
+        self.assertIn("same_chat", initial_keys)
+        self.assertNotIn("pinned_url", initial_keys)
+        # Every assigned out[...] field also has to exist in initial output.
+        written_keys = {node.slice.value for node in ast.walk(tree)
+                        if isinstance(node, ast.Subscript)
+                        and isinstance(node.ctx, ast.Store)
+                        and isinstance(node.value, ast.Name)
+                        and node.value.id == "out"
+                        and isinstance(node.slice, ast.Constant)
+                        and type(node.slice.value) is str}
+        self.assertLessEqual(written_keys, set(initial_keys))
+
     def test_installed_venv_python_symlink_is_valid(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime = Path(directory)

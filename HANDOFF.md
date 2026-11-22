@@ -1,5 +1,23 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18, 22.11.2026 — устранена первопричина `unsafe child metadata`, SOURCE ONLY.**
+После live AX owner-admin #45050381280 в исполняемой строке CHILD обнаружено
+расхождение с валидатором parent: инициализировалось лишнее поле
+`pinned_url` вместо обязательного `same_chat`. Child позже писал
+`same_chat`, но `pinned_url` оставался, поэтому строгий parent отвергал
+**любой** такой JSON независимо от AX. Заменён ровно один ключ CHILD,
+валидатор **не ослаблен**; новый regression-test парсит сам встроенный
+CHILD и сверяет весь фактический набор его начальных и присваиваемых полей
+со строгим parent-контрактом. 11/11 профильных тестов PASS; полный локальный
+регресс **1690 OK (4 skipped, 72.518 s)**, `compileall`, source-boundary
+checks PASS. Старый live
+HOLD нельзя считать доказательством, что AX был собран: теперь нужен
+новый ограниченный owner-admin gate с прежними safety условиями.
+Предыдущий [CI #45053723861](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45053723861)
+для CDP source `66a4690758b7601b60c756e278746d2ef6e6fd95`:
+Linux 3.11/3.12/3.13 + wheel PASS; общий Windows FAIL по CI-WIN-001.
+Нового Send, production deploy и операций с рабочей SQLite не было.
+
 **WEB-18, 22.11.2026 — расширенное изучение готовых browser-технологий и native CDP join, SOURCE ONLY.**
 Проверены upstream Microsoft Playwright, Chrome CDP DOMSnapshot/Accessibility,
 browser-use enhanced snapshot, Puppeteer, Steel Browser, AgentQL, Stagehand,

@@ -1,5 +1,19 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — AX parent/child schema fix, SOURCE ONLY:**
+У `ops/admin-scripts/web18_temporal_ax_readonly.py` дочерний CHILD выдавал
+extra `pinned_url`, а строгий parent требовал `same_chat`; родительский
+`unsafe WEB-18 AX child metadata` теперь объясняется локально проверяемым
+контрактным дефектом. В CHILD начальный ключ исправлен на `same_chat`;
+parent-парсер/требования безопасности не изменены. Новый тест проверяет
+не fake-ответ, а **AST исполняемой CHILD-строки**, включая все записываемые
+ключи; 11 профильных тестов PASS, полный локальный регресс
+**1690 OK (4 skipped)**. Это ещё **не** реальный Netcup AX PASS;
+для подтверждения нужен повторный read-only owner gate. Предыдущий
+[CI #45053723861](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45053723861)
+для `66a4690`: три Linux и wheel PASS, Windows по прежней CI-WIN-001 FAIL.
+Production `0.3.11a0`, rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **WEB-18, 22.11.2026 — CDP DOMSnapshot+AX linking (SOURCE ONLY):**
 Встроен `chatgpt_web_temporal_cdp.py`: две нативные read-only CDP операции
 на уже выделенной Playwright Page между hash-only DOM наблюдениями,

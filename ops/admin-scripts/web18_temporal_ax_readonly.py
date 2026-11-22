@@ -107,7 +107,7 @@ UUID=re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
 out=dict(one_context=False,originals_exact=False,drafts_before=False,
  unique_pin=False,temporary_created=False,temporary_closed=False,
  originals_preserved=False,drafts_after=False,shapes_preserved=False,
- urls_preserved=False,pinned_url=False,known_content=False,
+ urls_preserved=False,same_chat=False,known_content=False,
  weak_ax_observed=False,weak_ax_stable=False,reason="NO_CONTEXT",
  before_pages=0,after_pages=0,weak_leaf_count=0,ax_role_counts=[0]*8)
 

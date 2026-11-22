@@ -1,5 +1,16 @@
 # AI Agent Engine — единый план реализации
 
+**WEB-18 AX parser follow-up, 22.11.2026, SOURCE ONLY:**
+Причина live `unsafe child metadata` установлена: embedded CHILD output
+инициализировал лишний `pinned_url`, parent требовал `same_chat`, а позднее
+добавление `same_chat` оставляло лишний ключ. Исправлен CHILD, строгий
+парсер не ослаблен, AST-guard на соответствие начальных и записанных
+ключей CHILD ↔ parent; 11 offline AX gate tests PASS, общий регресс
+**1690 OK (4 skipped)**. Новый live AX gate
+после опубликованного commit и независимых проверок; CDP E2E после этого.
+Старый CI для `66a4690`: Linux/wheel PASS, Windows старый CI-WIN-001 FAIL;
+production и две рабочие вкладки не менялись этим source-only этапом.
+
 **Текущий WEB-18 от 22.11.2026 — CDP structural join, SOURCE ONLY:**
 дополнительно изучены Steel Browser, AgentQL, browser-use CDP snapshot,
 Puppeteer, Playwright MCP, Chrome CDP AX/DOMSnapshot и MutationObserver.
