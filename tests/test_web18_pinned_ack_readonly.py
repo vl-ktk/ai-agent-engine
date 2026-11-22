@@ -90,17 +90,37 @@ class TempPage:
         assert selector == "main"
         return MainLocator()
 
-    def wait_for_timeout(self, delay):
-        assert delay == 1000
+    def wait_for_function(self, expression, **kwargs):
+        assert kwargs == {"timeout": 20000}
+        assert "WEB18_OK_7f4e97d3c218" in expression
+        assert "This is an authorized one-message connection check" in expression
+        self.context.content_wait_count += 1
+        if self.context.redirect_after_wait:
+            self.url = OTHER
+        if self.context.wait_timeout:
+            raise TimeoutError("simulated content wait timeout")
 
     def evaluate(self, expression):
         assert "WEB18_OK_7f4e97d3c218" in expression
-        return {"main_visible": True, "known_prompt_visible": True,
+        return {"main_visible": True,
+                "known_prompt_visible": self.context.text_nodes_present,
                 "user_role_visible": self.context.user_role_present,
-                "separate_ack_visible": self.context.reply_present,
+                "separate_ack_visible": (self.context.reply_present
+                                         and self.context.text_nodes_present),
                 "assistant_role_visible": self.context.assistant_role_present,
-                "prompt_text_nodes": 1,
-                "standalone_ack_nodes": 1 if self.context.reply_present else 0}
+                "prompt_text_nodes": 1 if self.context.text_nodes_present else 0,
+                "standalone_ack_nodes": (1 if self.context.reply_present
+                                         and self.context.text_nodes_present else 0),
+                "document_ready": True,
+                "main_prompt_present": self.context.body_prompt_present,
+                "body_prompt_present": self.context.body_prompt_present,
+                "challenge_title_visible": False,
+                "main_chars": 180 if self.context.body_prompt_present else 20,
+                "body_chars": 430 if self.context.body_prompt_present else 60,
+                "main_marker_occurrences": self.context.body_marker_count,
+                "body_marker_occurrences": self.context.body_marker_count,
+                "user_role_count": 1 if self.context.user_role_present else 0,
+                "assistant_role_count": 1 if self.context.assistant_role_present else 0}
 
     def close(self, **kwargs):
         assert kwargs == {"run_before_unload": False}
@@ -112,13 +132,22 @@ class TempPage:
 class Context:
     def __init__(self, entries, *, reply_present=True, user_role_present=True,
                  assistant_role_present=True, redirect=False,
-                 navigation_error=False, close_error=False):
+                 navigation_error=False, close_error=False,
+                 redirect_after_wait=False, wait_timeout=False,
+                 text_nodes_present=True, body_prompt_present=True,
+                 body_marker_count=2):
         self.reply_present = reply_present
         self.user_role_present = user_role_present
         self.assistant_role_present = assistant_role_present
         self.redirect = redirect
         self.navigation_error = navigation_error
         self.close_error = close_error
+        self.redirect_after_wait = redirect_after_wait
+        self.wait_timeout = wait_timeout
+        self.text_nodes_present = text_nodes_present
+        self.body_prompt_present = body_prompt_present
+        self.body_marker_count = body_marker_count
+        self.content_wait_count = 0
         self.pages = [OriginalPage("https://chatgpt.com/"),
                       OriginalPage("https://chatgpt.com/g/" + PROJECT +
                                    "-ai-agent-engine", entries)]
@@ -169,10 +198,43 @@ class PinnedAckTests(unittest.TestCase):
         self.assertTrue(record["user_role_visible"])
         self.assertTrue(record["separate_ack_visible"])
         self.assertTrue(record["assistant_role_visible"])
+        self.assertTrue(record["content_wait_met"])
+        self.assertTrue(record["body_prompt_present"])
+        self.assertEqual(record["body_marker_occurrences"], 2)
         self.assertTrue(record["originals_preserved"])
         self.assertTrue(record["drafts_after"])
         self.assertEqual((record["before_pages"], record["after_pages"]), (2, 2))
         self.assertEqual(context.new_page_count, 1)
+        self.assertEqual(context.content_wait_count, 1)
+
+    def test_bounded_content_wait_timeout_returns_diagnostics_and_closes(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                wait_timeout=True, body_prompt_present=False,
+                                body_marker_count=0, text_nodes_present=False)
+        self.assertFalse(record["content_wait_met"])
+        self.assertFalse(record["body_prompt_present"])
+        self.assertEqual(record["body_marker_occurrences"], 0)
+        self.assertTrue(record["document_ready"])
+        self.assertTrue(record["temporary_closed"])
+        self.assertEqual(context.content_wait_count, 1)
+
+    def test_bounded_body_counts_disambiguate_split_or_outside_main_text(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                text_nodes_present=False)
+        self.assertFalse(record["known_prompt_visible"])
+        self.assertFalse(record["separate_ack_visible"])
+        self.assertTrue(record["body_prompt_present"])
+        self.assertEqual(record["body_marker_occurrences"], 2)
+        self.assertTrue(record["temporary_closed"])
+        self.assertEqual(len(context.pages), 2)
+
+    def test_redirect_during_wait_fails_closed_without_evaluating_content(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                redirect_after_wait=True)
+        self.assertFalse(record["url_stayed_pinned"])
+        self.assertFalse(record["known_prompt_visible"])
+        self.assertTrue(record["temporary_closed"])
+        self.assertEqual(len(context.pages), 2)
 
     def test_wrong_hash_or_multiple_title_matches_cannot_navigate(self):
         for entries in (

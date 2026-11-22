@@ -27,9 +27,14 @@ CHILD_BOOLS = frozenset({
     "main_visible", "known_prompt_visible", "user_role_visible",
     "separate_ack_visible", "assistant_role_visible", "temporary_closed", "originals_preserved",
     "drafts_after", "shapes_preserved", "urls_preserved",
+    "content_wait_met", "document_ready", "main_prompt_present",
+    "body_prompt_present", "challenge_title_visible",
 })
 CHILD_COUNTS = frozenset({"before_pages", "after_pages", "pinned_candidates",
-                          "prompt_text_nodes", "standalone_ack_nodes"})
+                          "prompt_text_nodes", "standalone_ack_nodes",
+                          "main_chars", "body_chars", "main_marker_occurrences",
+                          "body_marker_occurrences", "user_role_count",
+                          "assistant_role_count"})
 
 
 # The whitelisted marker and known prompt prefix are compared *inside* the
@@ -45,10 +50,14 @@ bools=("one_context","originals_exact","drafts_before","unique_pinned_title",
  "temporary_created","temporary_navigated","url_stayed_pinned",
  "main_visible","known_prompt_visible","user_role_visible","separate_ack_visible",
  "assistant_role_visible","temporary_closed","originals_preserved",
- "drafts_after","shapes_preserved","urls_preserved")
+ "drafts_after","shapes_preserved","urls_preserved",
+ "content_wait_met","document_ready","main_prompt_present",
+ "body_prompt_present","challenge_title_visible")
 out={key:False for key in bools}
 out.update(before_pages=0,after_pages=0,pinned_candidates=0,
- prompt_text_nodes=0,standalone_ack_nodes=0)
+ prompt_text_nodes=0,standalone_ack_nodes=0,main_chars=0,body_chars=0,
+ main_marker_occurrences=0,body_marker_occurrences=0,user_role_count=0,
+ assistant_role_count=0)
 def classify(url):
  try:
   u=urlsplit(url)
@@ -79,8 +88,12 @@ def shape(e):return e.evaluate("n => [(n.textContent||'').length,n.childElementC
 def ack_observation(page):
  return page.evaluate("""() => {
   const main=document.querySelector('main');
+  const body=document.body;
   const token='WEB18_OK_7f4e97d3c218';
   const prompt='This is an authorized one-message connection check';
+  const mainText=main?.innerText||'';
+  const bodyText=body?.innerText||'';
+  const countToken=s=>Math.min(99,s.split(token).length-1);
   let promptCount=0,replyCount=0,assistantRole=false,userRole=false;
   if(main){
    const walker=document.createTreeWalker(main,NodeFilter.SHOW_TEXT);
@@ -105,7 +118,16 @@ def ack_observation(page):
    user_role_visible:userRole,
    separate_ack_visible:replyCount>0,assistant_role_visible:assistantRole,
    prompt_text_nodes:Math.min(99,promptCount),
-   standalone_ack_nodes:Math.min(99,replyCount)};
+   standalone_ack_nodes:Math.min(99,replyCount),
+   document_ready:document.readyState==='complete',
+   main_prompt_present:mainText.includes(prompt),
+   body_prompt_present:bodyText.includes(prompt),
+   challenge_title_visible:/just a moment|attention required|checking your browser/i.test(document.title),
+   main_chars:Math.min(9999,mainText.length),body_chars:Math.min(9999,bodyText.length),
+   main_marker_occurrences:countToken(mainText),
+   body_marker_occurrences:countToken(bodyText),
+   user_role_count:Math.min(99,document.querySelectorAll('[data-message-author-role="user"]').length),
+   assistant_role_count:Math.min(99,document.querySelectorAll('[data-message-author-role="assistant"]').length)};
  }""")
 with sync_playwright() as p:
  browser=p.chromium.connect_over_cdp("http://127.0.0.1:9222",timeout=15000)
@@ -153,19 +175,39 @@ with sync_playwright() as p:
          temp.goto(target,wait_until="domcontentloaded",timeout=25000)
          out["temporary_navigated"]=True
          temp.locator('main').wait_for(state="visible",timeout=12000)
-         temp.wait_for_timeout(1000)
          out["url_stayed_pinned"]=temp.url==target
          if out["url_stayed_pinned"]:
-          response=ack_observation(temp)
-          if (type(response) is dict and set(response)=={
+          # Wait for actual known content, not just a visible page shell.
+          # The predicate returns only a boolean; raw page text stays in Chromium.
+          try:
+           temp.wait_for_function("""() => {
+            const s=document.body?.innerText||'';
+            return s.includes('This is an authorized one-message connection check') &&
+             s.split('WEB18_OK_7f4e97d3c218').length>=3;
+           }""",timeout=20000)
+           out["content_wait_met"]=True
+          except Exception:
+           pass
+          out["url_stayed_pinned"]=temp.url==target
+          if out["url_stayed_pinned"]:
+           response=ack_observation(temp)
+           if (type(response) is dict and set(response)=={
               "main_visible","known_prompt_visible","user_role_visible","separate_ack_visible",
-              "assistant_role_visible","prompt_text_nodes","standalone_ack_nodes"} and
+              "assistant_role_visible","prompt_text_nodes","standalone_ack_nodes",
+              "document_ready","main_prompt_present","body_prompt_present",
+              "challenge_title_visible","main_chars","body_chars",
+              "main_marker_occurrences","body_marker_occurrences",
+              "user_role_count","assistant_role_count"} and
               all(type(response[k]) is bool for k in (
                "main_visible","known_prompt_visible","user_role_visible","separate_ack_visible",
-               "assistant_role_visible")) and
-              all(type(response[k]) is int and 0<=response[k]<=99 for k in (
-               "prompt_text_nodes","standalone_ack_nodes"))):
-           out.update(response)
+               "assistant_role_visible","document_ready","main_prompt_present",
+               "body_prompt_present","challenge_title_visible")) and
+              all(type(response[k]) is int and 0<=response[k]<=
+                  (9999 if k in ("main_chars","body_chars") else 99) for k in (
+               "prompt_text_nodes","standalone_ack_nodes","main_chars","body_chars",
+               "main_marker_occurrences","body_marker_occurrences",
+               "user_role_count","assistant_role_count"))):
+            out.update(response)
         except Exception:
          # No retry, no unknown-effect resend; cleanup still runs.
          pass
@@ -199,7 +241,7 @@ def module(name: str):
 def parse_child(value: str) -> dict:
     marker = "WEB18_PINNED_ACK_CHILD "
     if (type(value) is not str or not value.startswith(marker)
-            or len(value) > 690 or value.count("\n") > 1):
+            or len(value) > 1500 or value.count("\n") > 1):
         raise RuntimeError("untrusted pinned ACK metadata; HOLD")
     try:
         doc = json.loads(value.removeprefix(marker))
@@ -207,7 +249,8 @@ def parse_child(value: str) -> dict:
         raise RuntimeError("invalid pinned ACK metadata; HOLD") from None
     if (type(doc) is not dict or set(doc) != CHILD_BOOLS | CHILD_COUNTS
             or any(type(doc[key]) is not bool for key in CHILD_BOOLS)
-            or any(type(doc[key]) is not int or not 0 <= doc[key] <= 99
+            or any(type(doc[key]) is not int or not 0 <= doc[key] <=
+                   (9999 if key in {"main_chars", "body_chars"} else 99)
                    for key in CHILD_COUNTS)):
         raise RuntimeError("unsafe pinned ACK metadata shape; HOLD")
     return doc
@@ -238,7 +281,7 @@ def main() -> None:
                             str(python), "-I", "-c", CHILD_PROBE],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, text=True, check=False,
-                           timeout=65)
+                           timeout=100)
     if child.returncode:
         raise RuntimeError("unprivileged pinned ACK probe failed; HOLD")
     record = parse_child(child.stdout)
