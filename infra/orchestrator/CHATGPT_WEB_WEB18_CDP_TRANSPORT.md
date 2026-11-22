@@ -119,3 +119,14 @@ TaskInbox v14→v17 с восстановлением и прежним release
 неподтверждённого cleanup запрещено**. Никаких click/type/Send, переключения
 модели, production release/SQLite/controller. Доказанный тестовый ACK ещё
 не равен `TaskInbox → CDP → ACK` и не даёт `TECH_GO`/`POLICY_GO`.
+
+Live owner-admin [#45014216799](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45014216799)
+открыл один проверенный по title+SHA URL; `main` присутствовал, но ограниченный
+DOM matcher не увидел prompt/ACK (0/0 nodes). Временная вкладка успешно
+закрылась, исходные две вкладки/черновики остались неизменны. Это
+`PINNED_ACK_HOLD`, **не отрицание существования ответа**: владелец показал
+скриншот iOS с исходным prompt и отдельным точным GPT ACK внутри проекта.
+URL на снимке не виден, его равенство pinned Netcup URL ещё неизвестно.
+Причины расхождения (загрузка, DOM-структура) пока только гипотезы.
+Для следующей проверки нужен новый ограниченный source/read-only owner-run,
+без Send или просмотра других чатов.
