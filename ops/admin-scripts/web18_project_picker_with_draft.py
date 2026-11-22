@@ -26,6 +26,9 @@ MENU_HINTS = ("Instant", "Medium", "High", "Extra High", "Pro",
               "Fast", "Configure", "Standard", "Extended", "GPT-6",
               "GPT-5.6", "GPT-6 Pro")
 MENU_ROLES = frozenset(("menuitem", "menuitemradio", "option", "unknown"))
+EFFORT_HINTS = ("Instant", "Medium", "High", "Extra High", "Pro",
+                "Pro Standard", "Pro Extended", "Thinking")
+SLIDER_ROLES = frozenset(("slider", "range", "other"))
 BOOL_FIELDS = frozenset(("one_context", "exact_owner_pages",
                          "home_draft_before", "project_draft_before",
                          "project_trigger_unique_closed", "home_trigger_not_instant",
@@ -35,7 +38,7 @@ BOOL_FIELDS = frozenset(("one_context", "exact_owner_pages",
                          "project_editor_shape_stable", "pages_preserved",
                          "urls_preserved"))
 COUNT_FIELDS = frozenset(("before_count", "after_count", "popup_count",
-                          "item_count"))
+                          "item_count", "slider_count"))
 
 
 CHILD_PROBE = r'''import json
@@ -52,7 +55,8 @@ out={"one_context":False,"exact_owner_pages":False,
  "home_draft_after":False,"project_draft_after":False,
  "project_editor_shape_stable":False,"pages_preserved":False,
  "urls_preserved":False,"before_count":0,"after_count":0,
- "popup_count":0,"item_count":0,"modes":[],"item_hints":[]}
+ "popup_count":0,"item_count":0,"slider_count":0,
+ "modes":[],"item_hints":[],"sliders":[]}
 def is_home(address):
  try:
   u=urlsplit(address)
@@ -90,6 +94,8 @@ def inspect_menu(page):
   const hints=['Instant','Medium','High','Extra High','Pro',
     'Pro Standard','Pro Extended','Thinking','Auto','Fast','Configure',
     'Standard','Extended','GPT-6','GPT-5.6','GPT-6 Pro'];
+  const effort=['Instant','Medium','High','Extra High','Pro',
+    'Pro Standard','Pro Extended','Thinking'];
   const matches=(value,term)=>{
     const escaped=term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
     return new RegExp('(^|[^A-Za-z0-9])'+escaped+
@@ -106,10 +112,30 @@ def inspect_menu(page):
       role:['menuitem','menuitemradio','option'].includes(role)?role:'unknown',
       checked:item.getAttribute('aria-checked')==='true'||
         item.getAttribute('data-state')==='checked',
-      submenu:['true','menu','listbox'].includes(item.getAttribute('aria-haspopup'))};
+      submenu:['true','menu','listbox'].includes(item.getAttribute('aria-haspopup')),
+      has_slider:!!item.querySelector('[role="slider"],input[type="range"],'+
+        '[aria-valuenow]'),
+      has_text:!!visible,
+      disabled:item.getAttribute('aria-disabled')==='true'||
+        item.hasAttribute('disabled')};
+  });
+  const slider_nodes=[...new Set(roots.flatMap(root=>
+    [...root.querySelectorAll('[role="slider"],input[type="range"],'+
+    '[aria-valuenow]')]))].filter(shown);
+  const sliders=slider_nodes.slice(0,8).map(el=>{
+    const role=el.getAttribute('role');
+    const label=el.getAttribute('aria-label')||'';
+    const valueText=el.getAttribute('aria-valuetext')||'';
+    const numeric=el.getAttribute('aria-valuenow')||el.getAttribute('value')||'';
+    return {role:role==='slider'?'slider':
+        el.matches('input[type="range"]')?'range':'other',
+      effort_hints:effort.filter(h=>matches(label,h)||matches(valueText,h)),
+      numeric_value_present:/^\d{1,3}(\.\d{1,2})?$/.test(numeric),
+      horizontal:el.getAttribute('aria-orientation')==='horizontal'};
   });
   return {popup_count:Math.min(99,roots.length),
-    item_count:Math.min(99,items.length),modes,item_hints};
+    item_count:Math.min(99,items.length),slider_count:Math.min(99,slider_nodes.length),
+    modes,item_hints,sliders};
 }""")
 def shape(editor):
  # Only counts leave the page and only the equality boolean is reported.
@@ -196,10 +222,10 @@ def module(name: str):
 def parse_child(value: str) -> dict:
     marker = "WEB18_PROJECT_PICKER_CHILD "
     if (type(value) is not str or not value.startswith(marker)
-            or len(value) > 2600 or value.count("\n") > 1):
+            or len(value) > 4000 or value.count("\n") > 1):
         raise RuntimeError("untrusted model picker output; HOLD")
     doc = json.loads(value.removeprefix(marker))
-    if (type(doc) is not dict or set(doc) != BOOL_FIELDS | COUNT_FIELDS | {"modes", "item_hints"}
+    if (type(doc) is not dict or set(doc) != BOOL_FIELDS | COUNT_FIELDS | {"modes", "item_hints", "sliders"}
             or any(type(doc[key]) is not bool for key in BOOL_FIELDS)
             or any(type(doc[key]) is not int or not 0 <= doc[key] <= 99
                    for key in COUNT_FIELDS)
@@ -209,14 +235,32 @@ def parse_child(value: str) -> dict:
             or len(doc["item_hints"]) != doc["item_count"]
             or len(doc["item_hints"]) > 12
             or any(type(item) is not dict
-                   or set(item) != {"hints", "role", "checked", "submenu"}
+                   or set(item) != {"hints", "role", "checked", "submenu",
+                                    "has_slider", "has_text", "disabled"}
                    or type(item["hints"]) is not list
                    or item["hints"] != [h for h in MENU_HINTS if h in item["hints"]]
                    or type(item["role"]) is not str
                    or item["role"] not in MENU_ROLES
                    or type(item["checked"]) is not bool
                    or type(item["submenu"]) is not bool
-                   for item in doc["item_hints"])):
+                   or type(item["has_slider"]) is not bool
+                   or type(item["has_text"]) is not bool
+                   or type(item["disabled"]) is not bool
+                   for item in doc["item_hints"])
+            or type(doc["sliders"]) is not list
+            or len(doc["sliders"]) != doc["slider_count"]
+            or len(doc["sliders"]) > 8
+            or any(type(item) is not dict
+                   or set(item) != {"role", "effort_hints",
+                                    "numeric_value_present", "horizontal"}
+                   or type(item["role"]) is not str
+                   or item["role"] not in SLIDER_ROLES
+                   or type(item["effort_hints"]) is not list
+                   or item["effort_hints"] != [h for h in EFFORT_HINTS
+                                                if h in item["effort_hints"]]
+                   or type(item["numeric_value_present"]) is not bool
+                   or type(item["horizontal"]) is not bool
+                   for item in doc["sliders"])):
         raise RuntimeError("unsafe model picker output; HOLD")
     return doc
 
@@ -256,10 +300,11 @@ def main() -> None:
     ready = (all(result[key] for key in BOOL_FIELDS)
              and result["before_count"] == 2 and result["after_count"] == 2
              and result["item_count"] == len(result["item_hints"])
+             and result["slider_count"] == len(result["sliders"])
              and result["popup_count"] == 1
              and result["item_count"] >= 1)
     print("WEB18_PROJECT_PICKER_READONLY " + json.dumps({
-        "status": "PROJECT_PICKER_STRUCTURE_INSPECTED" if ready
+        "status": "PROJECT_PICKER_EFFORT_STRUCTURE_INSPECTED" if ready
                   else "PROJECT_PICKER_HOLD", **result,
         "model_or_effort_selected": False, "browser_send": False,
         "raw_draft_exported": False, "production_unchanged": True,

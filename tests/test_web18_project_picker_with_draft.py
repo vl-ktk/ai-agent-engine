@@ -50,15 +50,24 @@ def pages(*, home_draft=True, project_draft=True, home_instant=False,
 
     def menu_evaluate(expression):
         if "item_hints" in expression:
-            return {"popup_count": 1, "item_count": 3,
+            return {"popup_count": 1, "item_count": 3, "slider_count": 1,
                     "modes": ["Instant", "Medium", "High"],
                     "item_hints": [
                         {"hints": ["Instant"], "role": "menuitemradio",
-                         "checked": True, "submenu": False},
+                         "checked": True, "submenu": False,
+                         "has_slider": False, "has_text": True,
+                         "disabled": False},
                         {"hints": ["Medium"], "role": "menuitemradio",
-                         "checked": False, "submenu": False},
+                         "checked": False, "submenu": False,
+                         "has_slider": True, "has_text": True,
+                         "disabled": False},
                         {"hints": ["High"], "role": "menuitemradio",
-                         "checked": False, "submenu": False}]}
+                         "checked": False, "submenu": False,
+                         "has_slider": False, "has_text": True,
+                         "disabled": False}],
+                    "sliders": [{"role": "slider", "effort_hints": ["Medium"],
+                                 "numeric_value_present": True,
+                                 "horizontal": True}]}
         return original_evaluate(expression)
 
     project.evaluate = menu_evaluate
@@ -100,6 +109,9 @@ class ProjectPickerWithDraftTests(unittest.TestCase):
         self.assertEqual(result["modes"], ["Instant", "Medium", "High"])
         self.assertEqual([item["hints"] for item in result["item_hints"]],
                          [["Instant"], ["Medium"], ["High"]])
+        self.assertEqual(result["slider_count"], 1)
+        self.assertEqual(result["sliders"][0]["effort_hints"], ["Medium"])
+        self.assertTrue(result["item_hints"][1]["has_slider"])
         self.assertEqual((result["before_count"], result["after_count"]), (2, 2))
 
     def test_project_is_found_regardless_of_tab_order(self):
@@ -161,21 +173,32 @@ class ProjectPickerWithDraftTests(unittest.TestCase):
         valid.update({key: 0 for key in mod.COUNT_FIELDS})
         valid["modes"] = []
         valid["item_hints"] = []
+        valid["sliders"] = []
+        item = {"hints": ["Instant"], "role": "menuitem", "checked": False,
+                "submenu": False, "has_slider": False,
+                "has_text": True, "disabled": False}
         for bad in ({**valid, "modes": ["private"]},
                     {**valid, "modes": ["High", "Instant"]},
                     {**valid, "project_draft_before": "private"},
                     {**valid, "popup_count": 100},
                     {**valid, "draft_content": "private"},
                     {**valid, "item_count": 1,
-                     "item_hints": [{"hints": ["SECRET"], "role": "menuitem",
-                                     "checked": False, "submenu": False}]},
+                     "item_hints": [{**item, "hints": ["SECRET"]}]},
                     {**valid, "item_count": 1,
-                     "item_hints": [{"hints": ["Medium", "Instant"],
-                                     "role": "menuitem", "checked": False,
-                                     "submenu": False}]},
+                     "item_hints": [{**item, "hints": ["Medium", "Instant"]}]},
                     {**valid, "item_count": 1,
-                     "item_hints": [{"hints": ["Instant"], "role": "arbitrary",
-                                     "checked": False, "submenu": False}]}):
+                     "item_hints": [{**item, "role": "arbitrary"}]},
+                    {**valid, "item_count": 1,
+                     "item_hints": [{**item, "has_slider": "true"}]},
+                    {**valid, "slider_count": 1,
+                     "sliders": [{"role": "slider", "effort_hints": ["PRIVATE"],
+                                  "numeric_value_present": True,
+                                  "horizontal": True}]},
+                    {**valid, "slider_count": 1,
+                     "sliders": [{"role": "private", "effort_hints": [],
+                                  "numeric_value_present": True,
+                                  "horizontal": True}]},
+                    {**valid, "slider_count": 1, "sliders": []}):
             with self.assertRaises(RuntimeError):
                 mod.parse_child("WEB18_PROJECT_PICKER_CHILD " + json.dumps(bad))
         fake = Mock()
