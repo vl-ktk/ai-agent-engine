@@ -1,8 +1,8 @@
-"""WEB-18: bounded read-only inventory of owner-project conversation links.
+"""WEB-18: bounded read-only owner-project link and exact-title inventory.
 
 Never navigate, click, create/close tabs, type, Send or read message contents.
-Only sanitized counts and an opaque digest of a unique same-project candidate
-may leave the unprivileged Playwright process. A candidate is NOT a proven pin.
+Only sanitized counts and opaque digests of same-project candidates may leave
+the unprivileged Playwright process. Title matching is a hint, NOT a pin.
 """
 
 from __future__ import annotations
@@ -22,12 +22,14 @@ ROOT = Path("/opt/ai-agent-engine")
 EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 RUNTIME_SOURCE = "cd5d47a3428f0d4da3c0ed2b45b7a95d95ecd40d"
 PROJECT_ID = "g-p-6afb16c6a7e4819188b93bda33bccf59"
+TITLE_HINT = "Exact Token Reply"  # ChatGPT project history; Netcup title unverified.
 UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
 CHILD_KEYS = frozenset({
     "one_context", "exact_original_tabs", "drafts_before", "drafts_after",
     "editor_shapes_preserved", "tabs_preserved", "urls_preserved",
     "links_inspected", "anchor_count", "scoped_candidates",
-    "unscoped_links", "unique_candidate_sha256",
+    "unscoped_links", "unique_candidate_sha256", "title_hint_matches",
+    "title_hint_candidate_sha256",
 })
 
 
@@ -63,6 +65,23 @@ def candidate_summary(hrefs: list[str]) -> tuple[int, int, str]:
     return min(99, len(scoped)), min(99, len(unscoped)), fingerprint
 
 
+def title_hint_summary(entries: list[dict]) -> tuple[int, str]:
+    """Accept only a UI-produced boolean, never an untrusted raw title value."""
+    if type(entries) is not list or len(entries) > 256:
+        raise ValueError("unbounded title hint inventory")
+    fingerprints: set[str] = set()
+    for entry in entries:
+        if (type(entry) is not dict or set(entry) != {"href", "hint"}
+                or type(entry["hint"]) is not bool):
+            raise ValueError("raw title or unexpected metadata rejected")
+        if entry["hint"]:
+            scoped, _, fingerprint = candidate_summary([entry["href"]])
+            if scoped == 1:
+                fingerprints.add(fingerprint)
+    return min(99, len(fingerprints)), (next(iter(fingerprints))
+                                       if len(fingerprints) == 1 else "")
+
+
 CHILD_PROBE = r'''import hashlib,json,re
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
@@ -73,7 +92,7 @@ keys=("one_context","exact_original_tabs","drafts_before","drafts_after",
  "links_inspected")
 out={key:False for key in keys}
 out.update(anchor_count=0,scoped_candidates=0,unscoped_links=0,
- unique_candidate_sha256="")
+ unique_candidate_sha256="",title_hint_matches=0,title_hint_candidate_sha256="")
 def classify(address):
  try:
   u=urlsplit(address)
@@ -86,9 +105,12 @@ def classify(address):
       "/c/" not in u.path):return "project"
  except ValueError:pass
  return "other"
-def summarize(hrefs):
- scoped=set();unscoped=set()
- for href in hrefs:
+def summarize(entries):
+ scoped=set();unscoped=set();hinted=set()
+ for entry in entries:
+  if (type(entry) is not dict or set(entry)!={"href","hint"} or
+      type(entry["hint"]) is not bool):raise ValueError("untrusted DOM hint")
+  href=entry["href"]
   if not isinstance(href,str) or not 1<=len(href)<=2048:continue
   address="https://chatgpt.com"+href if href.startswith("/") and not href.startswith("//") else href
   try:
@@ -101,10 +123,14 @@ def summarize(hrefs):
    elif (len(parts)==5 and parts[1]=="g" and parts[3]=="c" and
          uuid.fullmatch(parts[4]) and
          (parts[2]==project or parts[2].startswith(project+"-"))):
-    scoped.add("https://chatgpt.com"+u.path)
+    canonical="https://chatgpt.com"+u.path
+    scoped.add(canonical)
+    if entry["hint"]:hinted.add(canonical)
   except ValueError:continue
  return (min(99,len(scoped)),min(99,len(unscoped)),
-  hashlib.sha256(next(iter(scoped)).encode("ascii")).hexdigest() if len(scoped)==1 else "")
+  hashlib.sha256(next(iter(scoped)).encode("ascii")).hexdigest() if len(scoped)==1 else "",
+  min(99,len(hinted)),
+  hashlib.sha256(next(iter(hinted)).encode("ascii")).hexdigest() if len(hinted)==1 else "")
 def shape(editor):
  return editor.evaluate("e => [(e.textContent||'').length,e.childElementCount]")
 def draft(editor):
@@ -132,11 +158,16 @@ with sync_playwright() as p:
      total=anchors.count()
      out["anchor_count"]=min(99,total)
      if total<=256:
-      hrefs=anchors.evaluate_all("els => els.map(e => e.getAttribute('href') || '')")
-      if type(hrefs) is list and len(hrefs)==total:
-       a,b,digest=summarize(hrefs)
+      entries=anchors.evaluate_all("""els => els.map(e => ({
+       href:e.getAttribute('href') || '',
+       hint:[e.getAttribute('title') || '',e.getAttribute('aria-label') || '',
+        e.innerText || ''].some(s => s.trim()==='Exact Token Reply')
+      }))""")
+      if type(entries) is list and len(entries)==total:
+       a,b,digest,hint_count,hint_digest=summarize(entries)
        out.update(links_inspected=True,scoped_candidates=a,
-        unscoped_links=b,unique_candidate_sha256=digest)
+        unscoped_links=b,unique_candidate_sha256=digest,
+        title_hint_matches=hint_count,title_hint_candidate_sha256=hint_digest)
     out["drafts_after"]=draft(home_editor) and draft(project_editor)
     out["editor_shapes_preserved"]=(before==[shape(home_editor),shape(project_editor)])
   current=list(context.pages)
@@ -169,8 +200,10 @@ def parse_child(value: str) -> dict:
     bools = {"one_context", "exact_original_tabs", "drafts_before",
              "drafts_after", "editor_shapes_preserved", "tabs_preserved",
              "urls_preserved", "links_inspected"}
-    counts = CHILD_KEYS - bools - {"unique_candidate_sha256"}
+    counts = CHILD_KEYS - bools - {"unique_candidate_sha256",
+                                   "title_hint_candidate_sha256"}
     fingerprint = record.get("unique_candidate_sha256") if type(record) is dict else None
+    hint_fingerprint = record.get("title_hint_candidate_sha256") if type(record) is dict else None
     if (type(record) is not dict or set(record) != CHILD_KEYS
             or any(type(record[key]) is not bool for key in bools)
             or any(type(record[key]) is not int or not 0 <= record[key] <= 99
@@ -178,7 +211,12 @@ def parse_child(value: str) -> dict:
             or type(fingerprint) is not str
             or (fingerprint != "" and not re.fullmatch(r"[0-9a-f]{64}", fingerprint))
             or bool(fingerprint) != (record["scoped_candidates"] == 1
-                                    and record["links_inspected"])):
+                                    and record["links_inspected"])
+            or type(hint_fingerprint) is not str
+            or (hint_fingerprint != "" and not re.fullmatch(r"[0-9a-f]{64}", hint_fingerprint))
+            or bool(hint_fingerprint) != (record["title_hint_matches"] == 1
+                                         and record["links_inspected"])
+            or record["title_hint_matches"] > record["scoped_candidates"]):
         raise RuntimeError("unsafe sidebar metadata shape; HOLD")
     return record
 
@@ -221,8 +259,9 @@ def main() -> None:
             and record["tabs_preserved"] and record["urls_preserved"]
             and record["links_inspected"])
     output = {
-        "status": ("SIDEBAR_PIN_CANDIDATE" if safe and
-                   record["scoped_candidates"] == 1 else "SIDEBAR_PIN_HOLD"),
+        "status": ("SIDEBAR_TITLE_HINT_CANDIDATE" if safe and
+                   record["title_hint_matches"] == 1
+                   else "SIDEBAR_TITLE_HINT_HOLD"),
         **record,
         "conversation_pin_verified": False,
         "browser_send": False,

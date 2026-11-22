@@ -44,9 +44,13 @@ class Locator:
         raise AssertionError("unexpected DOM evaluation")
 
     def evaluate_all(self, code):
-        if "getAttribute('href')" not in code:
+        if "getAttribute('href')" not in code or "Exact Token Reply" not in code:
             raise AssertionError("unexpected DOM read")
-        return self.anchors
+        results = []
+        for entry in self.anchors:
+            href, label = entry if isinstance(entry, tuple) else (entry, "")
+            results.append({"href": href, "hint": label == "Exact Token Reply"})
+        return results
 
 
 class Page:
@@ -111,6 +115,24 @@ class SidebarCandidateTests(unittest.TestCase):
         scoped, unscoped, fingerprint = mod.candidate_summary([CHAT1, CHAT2])
         self.assertEqual((scoped, unscoped, fingerprint), (2, 0, ""))
 
+    def test_title_hint_requires_exact_whitelist_and_scoped_route(self):
+        matches, fingerprint = mod.title_hint_summary([
+            {"href": CHAT1, "hint": True},
+            {"href": CHAT1, "hint": True},
+            {"href": CHAT2, "hint": False},
+            {"href": "https://chatgpt.com/c/" + UUID2, "hint": True},
+        ])
+        self.assertEqual(matches, 1)
+        self.assertRegex(fingerprint, r"^[0-9a-f]{64}$")
+        self.assertEqual(mod.title_hint_summary([
+            {"href": CHAT1, "hint": True},
+            {"href": CHAT2, "hint": True},
+        ]), (2, ""))
+        for wrong in ({"href": CHAT1, "hint": "Exact Token Reply"},
+                      {"href": CHAT1, "hint": True, "title": "private"}):
+            with self.assertRaises(ValueError):
+                mod.title_hint_summary([wrong])
+
     def test_unbounded_candidates_rejected(self):
         with self.assertRaises(ValueError):
             mod.candidate_summary([CHAT1] * 257)
@@ -138,6 +160,19 @@ class SidebarCandidateTests(unittest.TestCase):
         self.assertEqual(draftless["scoped_candidates"], 0)
         self.assertEqual(draftless["unique_candidate_sha256"], "")
 
+    def test_child_exact_title_only_marks_unverified_candidate(self):
+        record, _, _ = run_fake([
+            (CHAT1, "Some other chat"),
+            (CHAT2, "Exact Token Reply"),
+        ])
+        self.assertEqual(record["scoped_candidates"], 2)
+        self.assertEqual(record["title_hint_matches"], 1)
+        self.assertEqual(record["unique_candidate_sha256"], "")
+        self.assertRegex(record["title_hint_candidate_sha256"], r"^[0-9a-f]{64}$")
+        no_title, _, _ = run_fake([(CHAT1, "Close but not Exact Token Reply")])
+        self.assertEqual(no_title["title_hint_matches"], 0)
+        self.assertEqual(no_title["title_hint_candidate_sha256"], "")
+
     def test_parser_rejects_raw_private_url_and_forged_fields(self):
         record, _, _ = run_fake([CHAT1])
         for altered in (
@@ -145,6 +180,8 @@ class SidebarCandidateTests(unittest.TestCase):
             {**record, "unique_candidate_sha256": CHAT1},
             {**record, "scoped_candidates": 2},
             {**record, "tabs_preserved": 1},
+            {**record, "title_hint_matches": 1},
+            {**record, "title_hint_candidate_sha256": CHAT1},
         ):
             with self.subTest(altered=altered):
                 with self.assertRaises(RuntimeError):
