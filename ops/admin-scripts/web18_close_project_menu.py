@@ -21,7 +21,8 @@ EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 RUNTIME_SOURCE = "cd5d47a3428f0d4da3c0ed2b45b7a95d95ecd40d"
 BOOL_FIELDS = frozenset(("one_context", "exact_owner_tabs",
                          "home_draft_before", "project_draft_before",
-                         "instant_button_unique", "menu_already_closed",
+                         "instant_button_unique", "popup_has_instant_option",
+                         "menu_already_closed",
                          "escape_sent", "project_popup_closed_after",
                          "home_draft_after", "project_draft_after",
                          "instant_label_stable", "tabs_preserved",
@@ -36,7 +37,8 @@ from playwright.sync_api import sync_playwright
 project="g-p-6afb16c6a7e4819188b93bda33bccf59"
 out={"one_context":False,"exact_owner_tabs":False,
  "home_draft_before":False,"project_draft_before":False,
- "instant_button_unique":False,"menu_already_closed":False,
+ "instant_button_unique":False,"popup_has_instant_option":False,
+ "menu_already_closed":False,
  "escape_sent":False,"project_popup_closed_after":False,
  "home_draft_after":False,"project_draft_after":False,
  "instant_label_stable":False,"tabs_preserved":False,
@@ -65,6 +67,16 @@ def popup_count(page):
   '[role="menu"],[role="listbox"]')].filter(e=>
   e.getClientRects().length>0 &&
   getComputedStyle(e).visibility!=='hidden').length""")
+def popup_has_instant(page):
+ return page.evaluate("""() => {
+  const shown=e=>!!e && e.getClientRects().length>0 &&
+    getComputedStyle(e).visibility!=='hidden';
+  const roots=[...document.querySelectorAll('[role="menu"],[role="listbox"]')]
+    .filter(shown);
+  return roots.length===1 && [...roots[0].querySelectorAll('*')].some(el=>
+    shown(el) && el.children.length===0 &&
+    (el.textContent||'').trim()==='Instant');
+}""")
 with sync_playwright() as p:
  browser=p.chromium.connect_over_cdp("http://127.0.0.1:9222",timeout=15000)
  out["one_context"]=len(browser.contexts)==1
@@ -95,10 +107,13 @@ with sync_playwright() as p:
     count=popup_count(page)
     out["project_popup_before"]=min(99,count)
     out["menu_already_closed"]=count==0
+    out["popup_has_instant_option"]=(count==1 and
+     popup_has_instant(page) is True)
     if (out["home_draft_before"] and out["project_draft_before"]
-        and out["instant_button_unique"] and count==1):
+        and out["popup_has_instant_option"] and count==1):
      page.keyboard.press("Escape")
      out["escape_sent"]=True
+     page.wait_for_timeout(300)
     after=popup_count(page)
     out["project_popup_after"]=min(99,after)
     out["project_popup_closed_after"]=after==0
@@ -177,7 +192,7 @@ def main() -> None:
         raise RuntimeError("Chromium changed during cleanup; HOLD")
     fixed = (result["exact_owner_tabs"] and result["one_context"]
              and result["home_draft_before"] and result["project_draft_before"]
-             and result["instant_button_unique"]
+             and result["popup_has_instant_option"]
              and result["project_popup_before"] == 1
              and result["escape_sent"] and result["project_popup_after"] == 0
              and result["project_popup_closed_after"]
@@ -188,6 +203,7 @@ def main() -> None:
                and result["home_draft_before"] and result["project_draft_before"]
                and result["instant_button_unique"]
                and result["menu_already_closed"] and not result["escape_sent"]
+               and not result["popup_has_instant_option"]
                and result["project_popup_before"] == 0
                and result["project_popup_closed_after"]
                and result["project_popup_after"] == 0

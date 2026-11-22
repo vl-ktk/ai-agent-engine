@@ -23,13 +23,18 @@ mod = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(mod)
 
 
-def pages(*, popup_open=True, project_draft=True):
+def pages(*, popup_open=True, project_draft=True, popup_instant=True):
     home = FakePicker(empty=False)
     home.url = "https://chatgpt.com/"
     home.editor.evaluate = lambda _: True
     project = FakePicker(empty=False)
     project.editor.evaluate = lambda _: project_draft
-    project.evaluate = lambda _: 1 if popup_open and not project.escapes else 0
+    def evaluate(expression):
+        if "roots.length===1" in expression:
+            return popup_open and popup_instant and not project.escapes
+        return 1 if popup_open and not project.escapes else 0
+
+    project.evaluate = evaluate
 
     def press(key):
         if key != "Escape":
@@ -70,6 +75,7 @@ class MenuCleanupTests(unittest.TestCase):
         home, project = pages()
         result = run_child([home, project])
         self.assertTrue(result["escape_sent"])
+        self.assertTrue(result["popup_has_instant_option"])
         self.assertTrue(result["project_popup_closed_after"])
         self.assertEqual((project.escapes, project.clicks), (1, 0))
         self.assertTrue(result["project_draft_after"])
@@ -84,11 +90,10 @@ class MenuCleanupTests(unittest.TestCase):
         self.assertFalse(result["escape_sent"])
         self.assertEqual(project.escapes, 0)
 
-    def test_missing_draft_wrong_button_or_extra_page_holds(self):
+    def test_missing_draft_other_popup_or_extra_page_holds(self):
         home, project = pages(project_draft=False)
         self.assertFalse(run_child([home, project])["escape_sent"])
-        home, project = pages()
-        project.trigger.inner_text = lambda **kw: "Unexpected"
+        home, project = pages(popup_instant=False)
         self.assertFalse(run_child([home, project])["escape_sent"])
         home, project = pages()
         self.assertFalse(run_child([home, project, FakePicker()])["escape_sent"])
