@@ -1,5 +1,19 @@
 # AI Agent Engine — единый план реализации
 
+**WEB-18 browser controller pivot (решение владельца 22.11.2026),
+пункт 7.11 остаётся открытым.** Изучены готовые Playwright MCP,
+Browser Harness, Chrome DevTools MCP, Browser Use, agent-browser,
+Stagehand, Crawl4AI, Computer Use; выбран reuse уже установленного
+Python Playwright/CDP с 17 безопасными generic tool calls, SQLite
+`TaskPermissionGate.run` для внешних действий и отдельными разрешениями
+для ChatGPT. Реализация и матрица в
+[WEB18_BROWSER_OPERATOR.md](./infra/orchestrator/WEB18_BROWSER_OPERATOR.md).
+Это source-only подготовка ко всему браузеру/вкладкам, **не** E2E,
+`TECH_GO`, `POLICY_GO`, ChatGPT ACK или production deploy; никаких новых
+галочек и подпунктов. Дальше — disposable live-browser integration и
+подключение к task worker после проверки scope/leases. Источник и rollback
+в [HANDOFF](./HANDOFF.md).
+
 **WEB-18 DOM selector fix, 22.11.2026:**
 Live [Netcup #45056348977](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45056348977)
 измерил `NO_COMPOSER` в strict leaf collector при сохранении исходных
