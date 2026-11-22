@@ -54,7 +54,10 @@ class BrowserVisualAgent:
         for _ in range(self._max_turns):
             frame = self._tools.visual_observe()
             try:
-                decision = self._planner(frame)
+                decision = self._tools.authorized_visual_plan(frame, self._planner)
+            except BrowserHold:
+                self._tools.discard_visual_observation(frame)
+                raise
             except Exception:
                 self._tools.discard_visual_observation(frame)
                 raise BrowserHold("VISUAL_PLANNER_FAILED") from None

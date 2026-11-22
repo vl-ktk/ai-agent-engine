@@ -1,5 +1,20 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — local multimodal model protocol, SOURCE ONLY:**
+изолированный реальный Chromium E2E на предыдущем source `529d087`
+[GitHub CI #45064129507](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45064129507)
+**PASS**, Ubuntu 3.11/3.12/3.13 + wheel PASS, Windows FAIL.
+`browser_local_vision.py` добавляет 127.0.0.1-only OpenAI-compatible
+image input → strict JSON decision, pre-model `EXTERNAL_REQUEST` grant,
+без внешних API/cookies/send/retry. Обновлённый Chromium test проверит
+транспорт на fake model; **до нового CI его успех не заявлен**.
+Source version 0.3.46a0, локальный полный regression 1745 OK
+(5 skipped) / 71.629s на повторном прогоне; первый прогон имел один
+неустойчивый прежний WEB-11 FIFO test FAIL. Live 0.3.11a0, rollback
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`;
+WEB-18 `[ ] PARTIAL`/ChatGPT Web `POLICY_HOLD`.
+
+
 **WEB-18, 22.11.2026 — image-capable tool bridge / disposable browser smoke:**
 source-only visual cycle умеет передавать PNG bytes доверенному
 планировщику и исполнять ровно одно scoped действие с SQLite grants;

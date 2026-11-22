@@ -442,6 +442,24 @@ full-message identity + durable journal→TaskInbox proof; no blind resend.
 
 **WEB-18 live h4/sr-only unrecognized evidence [#45042997056](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997056), 22.11.2026:** owner-admin read-only SUCCESS по pinned source `62d1055` / request `bb6dbe7`, `OWNER_ADMIN_TESTS_PASS`. У каждой из двух известных `div`-ветвей по одному extra visible heading **`h4` с `sr_only`**, но exact en/ru/uk speaker classifier возвращает `unrecognized/unrecognized`. Тексты и HTML наружу не выдавались. Не найден прежний `h4/h5/h6.sr-only` exact label, `NO_TURN`, `TOPOLOGY_ONLY`, `region_exclusive_candidate=false`, `boundary_proven=false`, `message_pair_verified=false`, `PINNED_ACK_HOLD`; это не опровергает наличие старого GPT ACK. Same-chat/URL stable, disposable tab закрыта, исходные вкладки/URL/черновики сохранены, Send=false, production `0.3.11a0` и task SQLite v14 не менялись. [CI #45042997095](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997095): Linux 3.11/3.12/3.13 + wheel PASS, Windows общий CI-WIN-001 FAIL; source 1646 regression OK (3 skipped). WEB-18 `[ ] PARTIAL`; следующий source-only шаг — bounded heading pattern classes (no raw labels, more mock negative tests) **или** независимое proof целого сообщения; не ослаблять auth/ACK gate и не делать auto-resend.
 
+**WEB-18 image-capable local inference binding, 22.11.2026,
+SOURCE ONLY / `[ ] PARTIAL`:** поверх уже проверенного [GitHub
+real-Chromium E2E #45064129507](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45064129507)
+добавлен OpenAI-compatible multimodal client **только через 127.0.0.1**
+с жёсткой валидацией model pin/JSON/tool schemas и дополнительным
+durable `EXTERNAL_REQUEST` перед передачей приватного PNG на локальную
+модель. Нет API затрат, переноса cookies, реальных GPT запросов,
+ChatGPT Web Send или TaskInbox ACK. В следующем CI Chrome E2E теперь
+включает fake ответ локальной vision-модели на фактические PNG bytes;
+до реального CI PASS не заявлять. Локальный второй full regression
+**1745 OK (5 skipped)**, первый дал единичную гонку прежнего WEB-11
+FIFO-теста, отдельно перепроверенную PASS; wheel 0.3.46a0 PASS.
+Исходник `0.3.46a0`, live release
+последний подтверждённый `0.3.11a0`, rollback
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+WEB-18 открыт: необходимо фактическое наличие/интеграция локального
+vision-capable backend, отдельно разрешённый owner CDP и provider gates.
+
 **WEB-18 browser visual cycle, 22.11.2026, SOURCE ONLY / `[ ] PARTIAL`:**
 из существующего `TaskBrowserTools` доступен in-memory PNG → внешний
 vision-capable planner callback → 16 browser tools в лимите до 20 шагов,

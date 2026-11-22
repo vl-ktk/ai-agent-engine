@@ -235,6 +235,26 @@ class TaskBrowserTools:
         if frame is self._last_visual_observation:
             self._last_visual_observation = None
 
+    def authorized_visual_plan(self, frame: VisualObservation, planner: Callable):
+        """Durably grant sending an image to an injected inference backend.
+
+        A vision callback may perform an HTTP request or expose private page
+        pixels to an inference process. It must therefore pass the *external*
+        gate, even when the browser observation itself is read-only.
+        """
+        self._assert_running()
+        if frame is not self._last_visual_observation or not callable(planner):
+            raise BrowserHold("STALE_VISUAL_FRAME")
+
+        def call():
+            self._assert_running()
+            return planner(frame)
+
+        return self._gate.run(self._task_id, self._scope,
+                              actor_id=self._worker_id,
+                              action=ProtectedAction.EXTERNAL_REQUEST,
+                              operation=call)
+
 
 @contextmanager
 def scoped_task_browser_tools(
