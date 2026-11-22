@@ -21,6 +21,11 @@ EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 RUNTIME_SOURCE = "cd5d47a3428f0d4da3c0ed2b45b7a95d95ecd40d"
 MODES = ("Instant", "Medium", "High", "Extra High", "Pro",
          "Pro Standard", "Pro Extended")
+MENU_HINTS = ("Instant", "Medium", "High", "Extra High", "Pro",
+              "Pro Standard", "Pro Extended", "Thinking", "Auto",
+              "Fast", "Configure", "Standard", "Extended", "GPT-6",
+              "GPT-5.6", "GPT-6 Pro")
+MENU_ROLES = frozenset(("menuitem", "menuitemradio", "option", "unknown"))
 BOOL_FIELDS = frozenset(("one_context", "exact_owner_pages",
                          "home_draft_before", "project_draft_before",
                          "project_trigger_unique_closed", "home_trigger_not_instant",
@@ -47,7 +52,7 @@ out={"one_context":False,"exact_owner_pages":False,
  "home_draft_after":False,"project_draft_after":False,
  "project_editor_shape_stable":False,"pages_preserved":False,
  "urls_preserved":False,"before_count":0,"after_count":0,
- "popup_count":0,"item_count":0,"modes":[]}
+ "popup_count":0,"item_count":0,"modes":[],"item_hints":[]}
 def is_home(address):
  try:
   u=urlsplit(address)
@@ -72,21 +77,39 @@ def menu_count(page):
   e.getClientRects().length>0 &&
   getComputedStyle(e).visibility!=='hidden').length""")
 def inspect_menu(page):
- return page.evaluate("""() => {
+ return page.evaluate(r"""() => {
   const shown=e=>!!e && e.getClientRects().length>0 &&
     getComputedStyle(e).visibility!=='hidden';
   const roots=[...document.querySelectorAll('[role="menu"],[role="listbox"]')]
     .filter(shown);
-  const items=[...document.querySelectorAll(
+  const items=[...new Set(roots.flatMap(root=>[...root.querySelectorAll(
     '[role="menuitem"],[role="menuitemradio"],[role="option"],'+
-    '[data-radix-collection-item]')].filter(shown);
+    '[data-radix-collection-item]')]))].filter(shown);
   const allowed=['Instant','Medium','High','Extra High','Pro',
     'Pro Standard','Pro Extended'];
+  const hints=['Instant','Medium','High','Extra High','Pro',
+    'Pro Standard','Pro Extended','Thinking','Auto','Fast','Configure',
+    'Standard','Extended','GPT-6','GPT-5.6','GPT-6 Pro'];
+  const matches=(value,term)=>{
+    const escaped=term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    return new RegExp('(^|[^A-Za-z0-9])'+escaped+
+      '($|[^A-Za-z0-9])','i').test(value||'');
+  };
   const modes=allowed.filter(mode=>roots.some(root=>
     [...root.querySelectorAll('*')].some(el=>shown(el) &&
       el.children.length===0 && (el.textContent||'').trim()===mode)));
+  const item_hints=items.slice(0,12).map(item=>{
+    const visible=(item.innerText||item.textContent||'').replace(/\s+/g,' ').trim();
+    const accessible=item.getAttribute('aria-label')||'';
+    const role=item.getAttribute('role')||'unknown';
+    return {hints:hints.filter(h=>matches(visible,h)||matches(accessible,h)),
+      role:['menuitem','menuitemradio','option'].includes(role)?role:'unknown',
+      checked:item.getAttribute('aria-checked')==='true'||
+        item.getAttribute('data-state')==='checked',
+      submenu:['true','menu','listbox'].includes(item.getAttribute('aria-haspopup'))};
+  });
   return {popup_count:Math.min(99,roots.length),
-    item_count:Math.min(99,items.length),modes};
+    item_count:Math.min(99,items.length),modes,item_hints};
 }""")
 def shape(editor):
  # Only counts leave the page and only the equality boolean is reported.
@@ -173,15 +196,27 @@ def module(name: str):
 def parse_child(value: str) -> dict:
     marker = "WEB18_PROJECT_PICKER_CHILD "
     if (type(value) is not str or not value.startswith(marker)
-            or len(value) > 1150 or value.count("\n") > 1):
+            or len(value) > 2600 or value.count("\n") > 1):
         raise RuntimeError("untrusted model picker output; HOLD")
     doc = json.loads(value.removeprefix(marker))
-    if (type(doc) is not dict or set(doc) != BOOL_FIELDS | COUNT_FIELDS | {"modes"}
+    if (type(doc) is not dict or set(doc) != BOOL_FIELDS | COUNT_FIELDS | {"modes", "item_hints"}
             or any(type(doc[key]) is not bool for key in BOOL_FIELDS)
             or any(type(doc[key]) is not int or not 0 <= doc[key] <= 99
                    for key in COUNT_FIELDS)
             or type(doc["modes"]) is not list
-            or doc["modes"] != [mode for mode in MODES if mode in doc["modes"]]):
+            or doc["modes"] != [mode for mode in MODES if mode in doc["modes"]]
+            or type(doc["item_hints"]) is not list
+            or len(doc["item_hints"]) != doc["item_count"]
+            or len(doc["item_hints"]) > 12
+            or any(type(item) is not dict
+                   or set(item) != {"hints", "role", "checked", "submenu"}
+                   or type(item["hints"]) is not list
+                   or item["hints"] != [h for h in MENU_HINTS if h in item["hints"]]
+                   or type(item["role"]) is not str
+                   or item["role"] not in MENU_ROLES
+                   or type(item["checked"]) is not bool
+                   or type(item["submenu"]) is not bool
+                   for item in doc["item_hints"])):
         raise RuntimeError("unsafe model picker output; HOLD")
     return doc
 
@@ -220,9 +255,11 @@ def main() -> None:
         raise RuntimeError("Chromium changed during picker check; HOLD")
     ready = (all(result[key] for key in BOOL_FIELDS)
              and result["before_count"] == 2 and result["after_count"] == 2
-             and "Instant" in result["modes"] and len(result["modes"]) >= 2)
+             and result["item_count"] == len(result["item_hints"])
+             and result["popup_count"] == 1
+             and result["item_count"] >= 1)
     print("WEB18_PROJECT_PICKER_READONLY " + json.dumps({
-        "status": "PROJECT_PICKER_OPENED_CLOSED_NO_SELECTION" if ready
+        "status": "PROJECT_PICKER_STRUCTURE_INSPECTED" if ready
                   else "PROJECT_PICKER_HOLD", **result,
         "model_or_effort_selected": False, "browser_send": False,
         "raw_draft_exported": False, "production_unchanged": True,

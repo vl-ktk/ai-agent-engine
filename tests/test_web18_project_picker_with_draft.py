@@ -7,6 +7,8 @@ from contextlib import redirect_stdout
 import importlib.util
 from io import StringIO
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
@@ -44,6 +46,22 @@ def pages(*, home_draft=True, project_draft=True, home_instant=False,
 
     home.editor.evaluate = home_editor
     project.editor.evaluate = project_editor
+    original_evaluate = project.evaluate
+
+    def menu_evaluate(expression):
+        if "item_hints" in expression:
+            return {"popup_count": 1, "item_count": 3,
+                    "modes": ["Instant", "Medium", "High"],
+                    "item_hints": [
+                        {"hints": ["Instant"], "role": "menuitemradio",
+                         "checked": True, "submenu": False},
+                        {"hints": ["Medium"], "role": "menuitemradio",
+                         "checked": False, "submenu": False},
+                        {"hints": ["High"], "role": "menuitemradio",
+                         "checked": False, "submenu": False}]}
+        return original_evaluate(expression)
+
+    project.evaluate = menu_evaluate
     return home, project
 
 
@@ -80,6 +98,8 @@ class ProjectPickerWithDraftTests(unittest.TestCase):
         self.assertEqual((project.clicks, project.escapes), (1, 1))
         self.assertEqual((home.clicks, home.escapes), (0, 0))
         self.assertEqual(result["modes"], ["Instant", "Medium", "High"])
+        self.assertEqual([item["hints"] for item in result["item_hints"]],
+                         [["Instant"], ["Medium"], ["High"]])
         self.assertEqual((result["before_count"], result["after_count"]), (2, 2))
 
     def test_project_is_found_regardless_of_tab_order(self):
@@ -121,16 +141,41 @@ class ProjectPickerWithDraftTests(unittest.TestCase):
                           "browser.close(", "context.close(", "page.close("):
             self.assertNotIn(forbidden, mod.CHILD_PROBE)
 
+    def test_menu_javascript_syntax_when_node_available(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node is unavailable")
+        child = ast.parse(mod.CHILD_PROBE)
+        fn = next(stmt for stmt in child.body
+                  if isinstance(stmt, ast.FunctionDef)
+                  and stmt.name == "inspect_menu")
+        js = fn.body[0].value.args[0].value
+        result = subprocess.run([node, "--check"], input="(" + js + ");\n",
+                                text=True, capture_output=True, check=False,
+                                timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_reject_untrusted_result_or_bad_release(self):
         import json
         valid = {key: False for key in mod.BOOL_FIELDS}
         valid.update({key: 0 for key in mod.COUNT_FIELDS})
         valid["modes"] = []
+        valid["item_hints"] = []
         for bad in ({**valid, "modes": ["private"]},
                     {**valid, "modes": ["High", "Instant"]},
                     {**valid, "project_draft_before": "private"},
                     {**valid, "popup_count": 100},
-                    {**valid, "draft_content": "private"}):
+                    {**valid, "draft_content": "private"},
+                    {**valid, "item_count": 1,
+                     "item_hints": [{"hints": ["SECRET"], "role": "menuitem",
+                                     "checked": False, "submenu": False}]},
+                    {**valid, "item_count": 1,
+                     "item_hints": [{"hints": ["Medium", "Instant"],
+                                     "role": "menuitem", "checked": False,
+                                     "submenu": False}]},
+                    {**valid, "item_count": 1,
+                     "item_hints": [{"hints": ["Instant"], "role": "arbitrary",
+                                     "checked": False, "submenu": False}]}):
             with self.assertRaises(RuntimeError):
                 mod.parse_child("WEB18_PROJECT_PICKER_CHILD " + json.dumps(bad))
         fake = Mock()
