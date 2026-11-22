@@ -442,6 +442,24 @@ full-message identity + durable journal→TaskInbox proof; no blind resend.
 
 **WEB-18 live h4/sr-only unrecognized evidence [#45042997056](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997056), 22.11.2026:** owner-admin read-only SUCCESS по pinned source `62d1055` / request `bb6dbe7`, `OWNER_ADMIN_TESTS_PASS`. У каждой из двух известных `div`-ветвей по одному extra visible heading **`h4` с `sr_only`**, но exact en/ru/uk speaker classifier возвращает `unrecognized/unrecognized`. Тексты и HTML наружу не выдавались. Не найден прежний `h4/h5/h6.sr-only` exact label, `NO_TURN`, `TOPOLOGY_ONLY`, `region_exclusive_candidate=false`, `boundary_proven=false`, `message_pair_verified=false`, `PINNED_ACK_HOLD`; это не опровергает наличие старого GPT ACK. Same-chat/URL stable, disposable tab закрыта, исходные вкладки/URL/черновики сохранены, Send=false, production `0.3.11a0` и task SQLite v14 не менялись. [CI #45042997095](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997095): Linux 3.11/3.12/3.13 + wheel PASS, Windows общий CI-WIN-001 FAIL; source 1646 regression OK (3 skipped). WEB-18 `[ ] PARTIAL`; следующий source-only шаг — bounded heading pattern classes (no raw labels, more mock negative tests) **или** независимое proof целого сообщения; не ослаблять auth/ACK gate и не делать auto-resend.
 
+**WEB-18 browser visual cycle, 22.11.2026, SOURCE ONLY / `[ ] PARTIAL`:**
+из существующего `TaskBrowserTools` доступен in-memory PNG → внешний
+vision-capable planner callback → 16 browser tools в лимите до 20 шагов,
+с единственным fresh screenshot token и проверкой SHA-256 картинки
+непосредственно перед координатным кликом. Двойной SQLite grant
+(`EXECUTE_TOOL`, затем `EXTERNAL_REQUEST` для эффекта), exact URL scope,
+exclusive Linux Chrome profile lease, отказ при смене assignment,
+project/вкладки/кадра; нет TaskInbox ACK по одному заявлению модели.
+`tests/test_browser_operator_chromium.py` включён как opt-in настоящий
+headless Chrome E2E в существующем GitHub CI: **isolated browser,
+synthetic `route.fulfill`/abort, ни Netcup, ни ChatGPT account**.
+До успешного run GitHub Actions живой Chromium PASS не заявлен;
+локальные regression 1737 OK (5 skipped), wheel PASS; commit указан
+в HANDOFF после публикации. Исходник 0.3.45a0, production последний подтверждённый
+0.3.11a0, rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+Это не реальный vision-model adapter, не owner CDP E2E и не TECH/POLICY_GO.
+WEB-18 остаётся открытым, 7.12 не начат.
+
 - [ ] **7.12.** Проверить планирование при недоступной модели. **Критерий:** Очередь ожидания, bounded retries.
 - [ ] **7.13.** Проверить маршрут главный → проектный → исполнитель → результат. **Критерий:** Интеграционный сценарий и артефакты.
 - [ ] **7.14.** Проверить передачу управления назад и окончательную приёмку. **Критерий:** Журнал решений, отказов и владельца.

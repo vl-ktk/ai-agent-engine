@@ -8,6 +8,9 @@ lock. This never submits a ChatGPT message or acknowledges task completion.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from base64 import b64decode
+from dataclasses import dataclass
+from hashlib import sha256
 import json
 import re
 from typing import Callable, Iterator, Mapping
@@ -35,6 +38,24 @@ _BOOL_ARGUMENTS = frozenset({"checked"})
 _INT_FORMAT = re.compile(r"(?:0|-?[1-9][0-9]{0,5})\Z")
 
 
+@dataclass(frozen=True, slots=True)
+class VisualObservation:
+    """One private, in-memory vision input; never stored in task audit/logs."""
+
+    tabs: tuple[dict, ...]
+    tab_id: str | None
+    png: bytes | None
+    screenshot_id: str | None
+    sha256: str | None
+    untrusted_accessibility: str | None
+    accessibility_truncated: bool = False
+
+
+_VISUAL_SPECS = {spec["name"]: spec["parameters"]["properties"]
+                 for spec in browser_tool_definitions()
+                 if spec["name"] != "browser_screenshot"}
+
+
 class TaskBrowserTools:
     """A checked view of a browser for exactly one durable task assignment."""
 
@@ -60,6 +81,7 @@ class TaskBrowserTools:
         self._worker_id = worker_id
         self._gate = permission_gate
         self._assignment = assignment
+        self._last_visual_observation: VisualObservation | None = None
 
     def _assert_running(self) -> None:
         if (self._inbox.state(self._task_id, self._scope) is not TaskState.RUNNING
@@ -122,6 +144,96 @@ class TaskBrowserTools:
 
     def registry(self) -> ToolRegistry:
         return ToolRegistry(self.allowed_tools())
+
+    def visual_observe(self) -> VisualObservation:
+        """Safely deliver actual PNG bytes to an injected image-capable planner.
+
+        The current text-only Agent cannot consume this. All captured owner
+        content remains in memory and is passed only to the trusted caller's
+        planner; no implicit network/model request occurs here.
+        """
+        self._assert_running()
+        self._last_visual_observation = None
+
+        def capture():
+            tabs = self._browser.tabs()
+            selected = [item for item in tabs if item["selected"]]
+            if not selected:
+                return VisualObservation(tabs, None, None, None, None, None)
+            if len(selected) != 1:
+                raise BrowserHold("AMBIGUOUS_SELECTED_TAB")
+            snapshot = self._browser.snapshot()
+            shot = self._browser.screenshot()
+            try:
+                png = b64decode(shot["png_base64"], validate=True)
+                if (len(png) > self._browser._policy.max_image_bytes
+                        or sha256(png).hexdigest() != shot["sha256"]
+                        or not png.startswith(b"\x89PNG\r\n\x1a\n")
+                        or snapshot["tab_id"] != shot["tab_id"]
+                        or selected[0]["tab_id"] != shot["tab_id"]):
+                    raise BrowserHold("BAD_VISUAL_FRAME")
+            except (KeyError, TypeError, ValueError):
+                raise BrowserHold("BAD_VISUAL_FRAME") from None
+            return VisualObservation(
+                tabs, shot["tab_id"], png, shot["screenshot_id"],
+                shot["sha256"], snapshot["untrusted_accessibility"],
+                snapshot["truncated"])
+
+        frame = self._gate.run(self._task_id, self._scope,
+                               actor_id=self._worker_id,
+                               action=ProtectedAction.EXECUTE_TOOL,
+                               operation=capture)
+        self._assert_running()
+        self._last_visual_observation = frame
+        return frame
+
+    def visual_action(self, frame: VisualObservation, tool: str,
+                      arguments: dict[str, object]) -> dict | tuple:
+        """Exactly one model-selected action against the *latest* observation.
+
+        The model never supplies screenshot_id; it is injected from the fresh
+        frame. Both task grants are evaluated independently as in text tools.
+        """
+        self._assert_running()
+        if frame is not self._last_visual_observation:
+            raise BrowserHold("STALE_VISUAL_FRAME")
+        self._last_visual_observation = None  # one action/observation, even on HOLD
+        schema = _VISUAL_SPECS.get(tool) if type(tool) is str else None
+        if type(arguments) is not dict or schema is None:
+            raise BrowserHold("INVALID_VISUAL_ACTION")
+        expected = set(schema)
+        if tool == "browser_visual_click":
+            expected.remove("screenshot_id")
+            if frame.screenshot_id is None:
+                raise BrowserHold("STALE_VISUAL_FRAME")
+        if set(arguments) != expected:
+            raise BrowserHold("INVALID_VISUAL_ACTION")
+        for key, value in arguments.items():
+            kind = schema[key]["type"]
+            expected_type = {"integer": int, "boolean": bool,
+                             "string": str}[kind]
+            if type(value) is not expected_type:
+                raise BrowserHold("INVALID_VISUAL_ACTION")
+        if sum(len(key) + len(value) if type(value) is str else len(key) + 8
+               for key, value in arguments.items()) > 20_000:
+            raise BrowserHold("INVALID_VISUAL_ACTION")
+        params = dict(arguments)
+        if tool == "browser_visual_click":
+            params["screenshot_id"] = frame.screenshot_id
+
+        def operation():
+            self._assert_running()
+            return self._browser.tool_call(tool, params)
+
+        return self._gate.run(self._task_id, self._scope,
+                              actor_id=self._worker_id,
+                              action=ProtectedAction.EXECUTE_TOOL,
+                              operation=operation)
+
+    def discard_visual_observation(self, frame: VisualObservation) -> None:
+        """Invalidate the final/planner-failed frame without any page action."""
+        if frame is self._last_visual_observation:
+            self._last_visual_observation = None
 
 
 @contextmanager

@@ -164,6 +164,15 @@ class BrowserOperatorTests(unittest.TestCase):
         self.assertNotIn("draft", str(inventory))
         self.assertNotIn("private", str(inventory))
 
+    def test_protected_host_gate_filters_readonly_tab_inventory(self):
+        context = FakeContext(FakePage("https://chatgpt.com/"))
+        browser = BrowserOperator(context, BrowserPolicy(("chatgpt.com",)),
+                                  authorize=approved)
+        self.assertEqual(browser.tabs(), ())
+        with self.assertRaises(BrowserHold) as cm:
+            browser.select_tab("tab-1")
+        self.assertEqual(cm.exception.code, "POLICY_HOLD")
+
     def test_original_can_be_observed_not_mutated(self):
         self.driver.select_tab("tab-1")
         self.assertIn("Open", self.driver.snapshot()["untrusted_accessibility"])

@@ -1,5 +1,17 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — image-capable tool bridge / disposable browser smoke:**
+source-only visual cycle умеет передавать PNG bytes доверенному
+планировщику и исполнять ровно одно scoped действие с SQLite grants;
+снимок на click пересверяется по SHA-256, любое изменение → HOLD.
+Опциональный реальный Chromium E2E добавлен в GitHub CI на изолированном
+синтетическом сайте, **результат CI пока не подтверждён**. Локально
+1737 tests OK (5 skipped), wheel 0.3.45a0 PASS. Это не
+автоматический GPT-провайдер, не Netcup acceptance и не ChatGPT Send;
+`WEB-18 [ ] PARTIAL`, live `0.3.11a0`, rollback
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
+
 **WEB-18, 22.11.2026 — реальная причина HOLD = NO_COMPOSER:**
 [Netcup #45056348977](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45056348977)
 SUCCESS (1694 runner tests, 1 skip), `dom_hold_code=NO_COMPOSER`, а
