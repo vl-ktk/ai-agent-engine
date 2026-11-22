@@ -174,3 +174,14 @@ family/class family и ограниченные счётчики дочерни�
 не экспортируются; родитель Python строго проверяет whitelist enum.
 Это диагностические признаки, **не автоматическое доказательство assistant
 role**, и не разрешение на новый Send или promoted adapter.
+
+Live owner-admin [#45019908752](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45019908752)
+подтвердил разные ветви DOM: известный prompt имеет несколько предков с
+category-hint `user`, самостоятельный ACK — с `markdown` и `prose`;
+`prompt_before_ack=true`, `same_turn_container=false`. Обе цепочки без
+атрибутов `role` и `data-message-author-role`, поэтому старый строгий matcher
+всё ещё HOLD. Данные выводились только в виде whitelisted enum, оба исходных
+черновика сохранены, временная вкладка закрыта, Send не было. До принятия
+нового matcher требуются независимые структурные гарантии message-boundary,
+негативные тесты на цитаты/дубли и staged read-only проверка на canonical
+project chat. Эти результаты **не разрешают** самостоятельную отправку.
