@@ -1,5 +1,37 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18, 22.11.2026 — локальный vision-model wire adapter, SOURCE ONLY.**
+Source baseline `529d087f6095fd19d4959146bc7099e4da5f7504`,
+GitHub [Actions #45064129507](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45064129507):
+**реальный disposable Chrome E2E PASS**, build-wheel PASS, Linux 3.11/3.12/3.13
+PASS, Windows FAIL (POSIX-only compatibility остаётся отдельной проблемой).
+Новый `browser_local_vision.py`: владелец может указать **локальный
+image-capable OpenAI-compatible model** по точному model ID и порту
+`127.0.0.1`; bytes PNG → multimodal Chat Completions → строго валидированный
+один `VisualDecision`. Никаких платных API/сетевых облачных вызовов,
+API ключей, cookies, credentials или ChatGPT Send; реальная локальная
+модель **не** запускалась/не проверялась. Вокруг каждого model-call
+дополнительно durable `EXTERNAL_REQUEST` (перед передачей image),
+как и double gate для browser action. Zero retries, bounded HTTP,
+fail-closed model pin, JSON schema, prompt injection не создаёт grant;
+screenshot TTL 90 s с повторным SHA-256 кадра непосредственно перед
+координатным кликом. Real-Chromium CI test теперь проверяет путь
+**настоящий PNG → fake локальный model transport → mouse.click**.
+Версия source `0.3.46a0`: **1745 tests OK (5 skipped) / 71.629s**
+после полного повторного прогона; профильные offline vision tests PASS,
+compileall/public-source/workflow boundaries/diff PASS, wheel PASS.
+Первый общий прогон дал **1 flaky FAIL в старом WEB-11 FIFO race-test**
+(`pending=1`, ожидалось 2); отдельный тест PASS и повторный полный
+регресс PASS. Непредсказуемую гонку не скрывать; отдельную часть WEB-11
+не изменяли. Новый GitHub CI и реальный Chromium smoke с fake model
+**пока PENDING** до публикации source.
+Live release последний подтверждённый `0.3.11a0`, rollback
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`; Netcup controller,
+task SQLite, исходные вкладки и черновики не менялись. WEB-18 `[ ] PARTIAL`:
+не подключены локальная модель и реальная owner-CDP worker-сессия;
+для consumer ChatGPT Web по-прежнему независимый `POLICY_HOLD`.
+
+
 **WEB-18, 22.11.2026 — source-only vision planner + disposable Chromium E2E.**
 Продолжение с GitHub `main` `7a49a4dfafed641d76283c902b8f8783371cd22f`:
 `browser_visual_agent.py` и расширение `TaskBrowserTools` дают существующему

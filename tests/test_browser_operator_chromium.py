@@ -5,6 +5,7 @@ It neither attaches to the owner's Chrome nor reaches any real site/API.
 """
 
 from contextlib import contextmanager
+from base64 import b64decode
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,8 @@ import tempfile
 import unittest
 
 from ai_agent_engine.browser_operator import BrowserHold, BrowserOperator, BrowserPolicy
-from ai_agent_engine.browser_visual_agent import BrowserVisualAgent, VisualDecision
+from ai_agent_engine.browser_visual_agent import BrowserVisualAgent
+from ai_agent_engine.browser_local_vision import LoopbackVisionConfig, LoopbackVisionPlanner
 from ai_agent_engine.task_api import OwnerScope, TaskInbox, parse_submission
 from ai_agent_engine.task_assignment import WorkspaceRoot
 from ai_agent_engine.task_browser_tools import scoped_task_browser_tools
@@ -111,26 +113,39 @@ class RealChromiumBrowserTests(unittest.TestCase):
                                 browser_lock_root=WorkspaceRoot(profiles),
                                 browser_lock_name="ephemeral",
                                 connect=connect_disposable) as tools:
-                            seen = []
+                            seen_model_calls = []
 
-                            def planner(frame):
-                                seen.append(frame)
-                                if len(seen) == 1:
-                                    self.assertIsNone(frame.png)
-                                    return VisualDecision("browser_open_tab", {
-                                        "url": "https://example.com/project-a/new"})
-                                if len(seen) == 2:
-                                    self.assertGreater(len(frame.png), 100)
-                                    self.assertIn("Click me",
-                                                  frame.untrusted_accessibility)
-                                    return VisualDecision("browser_visual_click", {
-                                        "x": 60, "y": 45})
-                                return VisualDecision(final_text="Synthetic action reported")
+                            def fake_local_model(payload):
+                                query = json.loads(payload)
+                                seen_model_calls.append(query)
+                                content = query["messages"][1]["content"]
+                                if len(seen_model_calls) == 1:
+                                    self.assertEqual(len(content), 1)
+                                    decision = {"tool": "browser_open_tab", "arguments": {
+                                        "url": "https://example.com/project-a/new"}}
+                                elif len(seen_model_calls) == 2:
+                                    self.assertIn("Click me", content[0]["text"])
+                                    self.assertGreater(len(b64decode(
+                                        content[1]["image_url"]["url"].split(",", 1)[1])),
+                                        100)
+                                    decision = {"tool": "browser_visual_click",
+                                                "arguments": {"x": 60, "y": 45}}
+                                else:
+                                    decision = {"final_text": "Synthetic action reported"}
+                                return 200, json.dumps({"model": "vision-smoke", "choices": [{
+                                    "finish_reason": "stop", "message": {
+                                        "role": "assistant", "content": json.dumps(decision)}}
+                                ]}).encode()
 
+                            planner = LoopbackVisionPlanner(
+                                LoopbackVisionConfig("vision-smoke"),
+                                goal="Click the button on synthetic project-a",
+                                transport=fake_local_model)
                             result = BrowserVisualAgent(tools, planner, max_turns=4).run()
                             self.assertEqual(result.status,
                                              "REPORTED_NOT_ACKNOWLEDGED")
                             self.assertEqual(result.actions, 2)
+                            self.assertEqual(len(seen_model_calls), 3)
                             page = context.pages[-1]
                             self.assertEqual(page.locator("#result").inner_text(),
                                              "Clicked once")

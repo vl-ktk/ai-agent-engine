@@ -110,6 +110,7 @@ class BrowserPolicy:
     max_tabs: int = 12
     max_snapshot_chars: int = 24_000
     max_image_bytes: int = 2_000_000
+    visual_token_ttl_seconds: int = 90
 
     def __post_init__(self) -> None:
         if (type(self.allowed_hosts) is not tuple or not self.allowed_hosts
@@ -143,7 +144,9 @@ class BrowserPolicy:
                 or type(self.max_snapshot_chars) is not int
                 or not 1024 <= self.max_snapshot_chars <= 100_000
                 or type(self.max_image_bytes) is not int
-                or not 100_000 <= self.max_image_bytes <= 8_000_000):
+                or not 100_000 <= self.max_image_bytes <= 8_000_000
+                or type(self.visual_token_ttl_seconds) is not int
+                or not 5 <= self.visual_token_ttl_seconds <= 180):
             raise ValueError("invalid browser limits")
 
 
@@ -455,7 +458,8 @@ class BrowserOperator:
                 raise BrowserHold("BAD_SCREENSHOT")
             nonce = token_hex(16)
             digest = sha256(png).hexdigest()
-            self._visual = (nonce, tab_id, page.url, monotonic() + 10,
+            self._visual = (nonce, tab_id, page.url,
+                            monotonic() + self._policy.visual_token_ttl_seconds,
                             view["width"], view["height"], digest)
             return {"tab_id": tab_id, "screenshot_id": nonce,
                     "png_base64": b64encode(png).decode("ascii"),
