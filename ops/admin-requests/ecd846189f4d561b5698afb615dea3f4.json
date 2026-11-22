@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "ecd846189f4d561b5698afb615dea3f4",
+  "source_sha": "55ce787a1881667597996e0ddbe889f96db90d91",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_slider_mapping_reversible.py",
+  "script_sha256": "b40fd3e91d130e120588b38d7db5d6621552de3357dd56afac917406817c5cab"
+}
