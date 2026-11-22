@@ -4,6 +4,7 @@ from contextlib import redirect_stdout
 import hashlib
 import importlib.util
 import io
+import json
 from pathlib import Path
 import sys
 import types
@@ -107,6 +108,16 @@ class TempPage:
     def evaluate(self, expression):
         assert "WEB18_OK_7f4e97d3c218" in expression
         self.context.evaluate_count += 1
+        if "role_match_reason" in expression:
+            if self.context.matcher_redirect:
+                self.url = OTHER
+            if self.context.matcher_malformed:
+                return {"raw_url": "https://not-a-permitted-output.example/"}
+            return {"role_match_safely_evaluated": True,
+                    "prompt_role_proven": False,
+                    "ack_role_proven": False,
+                    "message_pair_verified": False,
+                    "role_match_reason": "NO_AUTHOR"}
         if "structure_safely_observed" in expression:
             if self.context.structure_redirect:
                 self.url = OTHER
@@ -158,7 +169,8 @@ class Context:
                  redirect_after_wait=False, wait_timeout=False,
                  text_nodes_present=True, body_prompt_present=True,
                  body_marker_count=2, redirect_after_wait_url=None,
-                 structure_malformed=False, structure_redirect=False):
+                 structure_malformed=False, structure_redirect=False,
+                 matcher_malformed=False, matcher_redirect=False):
         self.reply_present = reply_present
         self.user_role_present = user_role_present
         self.assistant_role_present = assistant_role_present
@@ -173,6 +185,8 @@ class Context:
         self.body_marker_count = body_marker_count
         self.structure_malformed = structure_malformed
         self.structure_redirect = structure_redirect
+        self.matcher_malformed = matcher_malformed
+        self.matcher_redirect = matcher_redirect
         self.content_wait_count = 0
         self.evaluate_count = 0
         self.pages = [OriginalPage("https://chatgpt.com/"),
@@ -243,7 +257,9 @@ class PinnedAckTests(unittest.TestCase):
         self.assertEqual((record["before_pages"], record["after_pages"]), (2, 2))
         self.assertEqual(context.new_page_count, 1)
         self.assertEqual(context.content_wait_count, 1)
-        self.assertEqual(context.evaluate_count, 2)
+        self.assertEqual(context.evaluate_count, 3)
+        self.assertEqual(record["role_match_reason"], "NO_AUTHOR")
+        self.assertFalse(record["message_pair_verified"])
 
     def test_structure_rejects_raw_testid_without_export(self):
         record, context = probe([(CHAT, "Exact Token Reply")],
@@ -262,6 +278,37 @@ class PinnedAckTests(unittest.TestCase):
         self.assertFalse(record["structure_safely_observed"])
         self.assertTrue(record["temporary_closed"])
         self.assertEqual(len(context.pages), 2)
+
+    def test_redirect_during_role_matcher_revokes_prior_dom_evidence(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                matcher_redirect=True)
+        self.assertFalse(record["url_stable_for_read"])
+        self.assertFalse(record["message_pair_verified"])
+        self.assertFalse(record["structure_safely_observed"])
+        self.assertEqual(record["role_match_reason"], "UNEXPECTED_DOM")
+        self.assertTrue(record["temporary_closed"])
+        self.assertEqual(len(context.pages), 2)
+
+    def test_malformed_role_match_metadata_cannot_escape_child(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                matcher_malformed=True)
+        self.assertFalse(record["message_pair_verified"])
+        self.assertEqual(record["role_match_reason"], "NOT_EVALUATED")
+        self.assertEqual(context.evaluate_count, 3)
+        self.assertTrue(record["temporary_closed"])
+
+    def test_parent_parser_rejects_forged_verified_role_flags(self):
+        record, _context = probe([(CHAT, "Exact Token Reply")])
+        for edits in (
+            {"role_match_reason": "VERIFIED"},
+            {"message_pair_verified": True},
+            {"role_match_reason": "VERIFIED", "message_pair_verified": True},
+            {"role_match_reason": "raw private metadata"},
+        ):
+            with self.subTest(edits=edits), self.assertRaises(RuntimeError):
+                mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps({
+                    **record, **edits,
+                }))
 
     def test_bounded_content_wait_timeout_returns_diagnostics_and_closes(self):
         record, context = probe([(CHAT, "Exact Token Reply")],
@@ -310,7 +357,7 @@ class PinnedAckTests(unittest.TestCase):
                 self.assertEqual(record["final_url_sha256"],
                                  hashlib.sha256(url.encode()).hexdigest())
                 self.assertTrue(record["known_prompt_visible"])
-                self.assertEqual(context.evaluate_count, 2)
+                self.assertEqual(context.evaluate_count, 3)
                 self.assertTrue(record["temporary_closed"])
                 self.assertEqual(len(context.pages), 2)
 

@@ -185,3 +185,16 @@ category-hint `user`, самостоятельный ACK — с `markdown` и `p
 нового matcher требуются независимые структурные гарантии message-boundary,
 негативные тесты на цитаты/дубли и staged read-only проверка на canonical
 project chat. Эти результаты **не разрешают** самостоятельную отправку.
+
+Следующая source-only версия добавляет `ROLE_MATCHER_JS` внутрь прежнего
+одноразового read-only pinned ACK probe. Он утверждает роль только при одном
+`main`, одном prompt-node и одном ACK-node, двух отдельных видимых
+`data-testid=conversation-turn...` и единственном явном
+`data-message-author-role` для каждого: `user` у запроса и `assistant` у
+ACK. Код, цитата, editor, duplicate, nested/unknown author, URL change в
+ходе probe → фиксированный `HOLD`, без retry и Send. Выход — только
+`message_pair_verified`, три вспомогательных булевых флага и whitelist
+`role_match_reason`; никаких DOM/URL/UUID/сообщений. Старый CDP sender
+**не** переключён на этот matcher; проверка его на Netcup **ещё впереди**.
+Результаты живой структуры с `user_role_count=assistant_role_count=0`
+сами по себе не могут пройти новое требование. Нет `TECH_GO/POLICY_GO`.

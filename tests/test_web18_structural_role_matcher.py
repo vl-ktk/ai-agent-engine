@@ -1,0 +1,194 @@
+"""WEB-18: explicit DOM identity, not CSS hints, proves message roles.
+
+Use isolated local Chromium when available, otherwise a dependency-free Node
+DOM test double. Neither opens an account, Netcup profile, or ChatGPT tab.
+"""
+
+from html import escape
+from html.parser import HTMLParser
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import unittest
+
+
+SOURCE = (Path(__file__).resolve().parents[1] /
+          "ops/admin-scripts/web18_pinned_ack_readonly.py")
+spec = importlib.util.spec_from_file_location("web18_pinned_ack_readonly_matcher", SOURCE)
+assert spec and spec.loader
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+TOKEN = "WEB18_OK_7f4e97d3c218"
+PROMPT = "This is an authorized one-message connection check " + TOKEN
+HARNESS = Path(__file__).resolve().parent / "fixtures/web18_role_dom_harness.js"
+
+
+class FixtureParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.root = None
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        element = {"tag": tag, "attributes": dict(attrs), "children": []}
+        if self.stack:
+            self.stack[-1]["children"].append(element)
+        else:
+            assert self.root is None
+            self.root = element
+        self.stack.append(element)
+
+    def handle_endtag(self, tag):
+        assert self.stack and self.stack[-1]["tag"] == tag
+        self.stack.pop()
+
+    def handle_data(self, data):
+        if self.stack:
+            self.stack[-1]["children"].append({"tag": "#text", "text": data})
+
+
+def turn(index, role, text, *, tag="p", testid=None, extra="", classes=""):
+    attr = (f' data-message-author-role="{escape(role)}"' if role else "")
+    identity = testid if testid is not None else f"conversation-turn-{index}"
+    return (f'<section data-testid="{escape(identity)}">'
+            f'<div class="{escape(classes)}"{attr}>'
+            f'<{tag} {extra}>{escape(text)}</{tag}></div></section>')
+
+
+class StructuralRoleMatcherTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.browser = None
+        cls.node_executable = shutil.which("node")
+        executable = shutil.which("chromium") or shutil.which("chromium-browser")
+        if executable:
+            try:
+                from playwright.sync_api import sync_playwright
+                cls.runtime = sync_playwright().start()
+                cls.browser = cls.runtime.chromium.launch(
+                    headless=True, executable_path=executable,
+                    args=["--no-sandbox", "--disable-gpu"])
+            except Exception:
+                if hasattr(cls, "runtime"):
+                    cls.runtime.stop()
+        if cls.browser is None and cls.node_executable is None:
+            raise unittest.SkipTest("no local JavaScript DOM execution runtime")
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.browser is not None:
+            cls.browser.close()
+            cls.runtime.stop()
+
+    def observe(self, body):
+        if self.browser is not None:
+            page = self.browser.new_page()
+            try:
+                page.set_content(f"<html><body><main>{body}</main></body></html>")
+                return page.evaluate(mod.ROLE_MATCHER_JS)
+            finally:
+                page.close()
+        parser = FixtureParser()
+        parser.feed(f"<main>{body}</main>")
+        assert parser.root and not parser.stack
+        process = subprocess.run(
+            [self.node_executable, str(HARNESS)],
+            input=json.dumps({"tree": parser.root, "probe": mod.ROLE_MATCHER_JS}),
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            check=True, timeout=5)
+        return json.loads(process.stdout)
+
+    def assert_hold(self, body, reason):
+        result = self.observe(body)
+        self.assertEqual(result["role_match_reason"], reason)
+        self.assertFalse(result["message_pair_verified"])
+        self.assertFalse(result["prompt_role_proven"])
+        self.assertFalse(result["ack_role_proven"])
+        self.assertEqual(set(result), {
+            "role_match_safely_evaluated", "prompt_role_proven",
+            "ack_role_proven", "message_pair_verified", "role_match_reason"})
+
+    def test_two_independent_turns_with_explicit_author_regions(self):
+        document = turn(1, "user", PROMPT) + turn(2, "assistant", TOKEN)
+        result = self.observe(document)
+        self.assertEqual(result["role_match_reason"], "VERIFIED")
+        self.assertTrue(result["role_match_safely_evaluated"])
+        self.assertTrue(result["prompt_role_proven"])
+        self.assertTrue(result["ack_role_proven"])
+        self.assertTrue(result["message_pair_verified"])
+
+    def test_style_only_with_user_and_markdown_prose_cannot_prove_role(self):
+        document = (turn(1, "", PROMPT, classes="user") +
+                    turn(2, "", TOKEN, classes="markdown prose assistant"))
+        self.assert_hold(document, "NO_AUTHOR")
+
+    def test_missing_turn_identity_holds_even_with_author_labels(self):
+        document = (turn(1, "user", PROMPT, testid="message-1") +
+                    turn(2, "assistant", TOKEN))
+        self.assert_hold(document, "NO_TURN")
+
+    def test_quoted_ack_is_not_an_assistant_reply(self):
+        document = (turn(1, "user", PROMPT) +
+                    turn(2, "assistant", TOKEN, tag="blockquote"))
+        self.assert_hold(document, "QUOTED_ACK")
+
+    def test_code_block_ack_is_not_an_assistant_reply(self):
+        document = (turn(1, "user", PROMPT) +
+                    turn(2, "assistant", TOKEN, tag="code"))
+        self.assert_hold(document, "QUOTED_ACK")
+
+    def test_duplicate_ack_even_if_one_is_real_holds(self):
+        document = (turn(1, "user", PROMPT) +
+                    turn(2, "assistant", TOKEN) +
+                    turn(3, "user", TOKEN))
+        self.assert_hold(document, "AMBIGUOUS_NODES")
+
+    def test_user_only_ack_never_becomes_assistant(self):
+        document = turn(1, "user", PROMPT) + turn(2, "user", TOKEN)
+        self.assert_hold(document, "ROLE_MISMATCH")
+
+    def test_swapped_roles_are_rejected(self):
+        document = turn(1, "assistant", PROMPT) + turn(2, "user", TOKEN)
+        self.assert_hold(document, "ROLE_MISMATCH")
+
+    def test_wrong_order_rejected_even_with_explicit_roles(self):
+        document = turn(2, "assistant", TOKEN) + turn(1, "user", PROMPT)
+        self.assert_hold(document, "WRONG_ORDER")
+
+    def test_unknown_author_value_rejected(self):
+        document = turn(1, "user", PROMPT) + turn(2, "bot", TOKEN)
+        self.assert_hold(document, "ROLE_MISMATCH")
+
+    def test_ambiguous_author_regions_rejected(self):
+        document = (turn(1, "user", PROMPT) +
+                    '<section data-testid="conversation-turn-2">'
+                    '<div data-message-author-role="assistant">'
+                    f'<p>{TOKEN}</p></div>'
+                    '<div data-message-author-role="user"></div></section>')
+        self.assert_hold(document, "AMBIGUOUS_AUTHOR")
+
+    def test_invisible_ack_cannot_pass(self):
+        document = (turn(1, "user", PROMPT) +
+                    turn(2, "assistant", TOKEN, extra='style="display:none"'))
+        self.assert_hold(document, "HIDDEN_NODE")
+
+    def test_ack_outside_main_is_not_seen(self):
+        self.assert_hold(turn(1, "user", PROMPT), "AMBIGUOUS_NODES")
+
+    def test_prompt_and_reply_in_same_turn_rejected(self):
+        document = ('<section data-testid="conversation-turn-1">'
+                    '<div data-message-author-role="user">'
+                    f'<p>{PROMPT}</p><p>{TOKEN}</p></div></section>')
+        self.assert_hold(document, "SAME_TURN")
+
+    def test_unexpected_turn_id_drift_rejected(self):
+        document = (turn(1, "user", PROMPT) +
+                    turn(2, "assistant", TOKEN, testid="conversation-turn-2-untrusted.ext"))
+        self.assert_hold(document, "NO_TURN")
+
+
+if __name__ == "__main__":
+    unittest.main()

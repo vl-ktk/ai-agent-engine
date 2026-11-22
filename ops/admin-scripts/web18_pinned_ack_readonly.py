@@ -31,6 +31,8 @@ CHILD_BOOLS = frozenset({
     "body_prompt_present", "challenge_title_visible",
     "same_chat_final", "url_stable_for_read",
     "structure_safely_observed", "prompt_before_ack", "same_turn_container",
+    "role_match_safely_evaluated", "prompt_role_proven", "ack_role_proven",
+    "message_pair_verified",
 })
 CHILD_COUNTS = frozenset({"before_pages", "after_pages", "pinned_candidates",
                           "prompt_text_nodes", "standalone_ack_nodes",
@@ -38,7 +40,13 @@ CHILD_COUNTS = frozenset({"before_pages", "after_pages", "pinned_candidates",
                           "body_marker_occurrences", "user_role_count",
                           "assistant_role_count"})
 CHILD_ROUTE_STRINGS = frozenset({"initial_route_class", "final_route_class",
-                                "final_url_sha256"})
+                                "final_url_sha256", "role_match_reason"})
+ROLE_MATCH_REASONS = frozenset({
+    "NOT_EVALUATED", "NO_MAIN", "SCAN_LIMIT", "AMBIGUOUS_NODES",
+    "QUOTED_ACK", "NO_TURN", "NO_AUTHOR", "ROLE_MISMATCH",
+    "AMBIGUOUS_AUTHOR", "SAME_TURN", "WRONG_ORDER", "HIDDEN_NODE",
+    "VERIFIED", "UNEXPECTED_DOM",
+})
 ROUTE_CLASSES = frozenset({"uninspected", "pinned", "same_project_variant",
                            "same_global_conversation", "same_other_project",
                            "different_conversation", "project_landing", "home",
@@ -58,6 +66,66 @@ CHAIN_FIELDS = frozenset({"tag", "role", "testid_hint", "class_hints",
                           "child_elements"})
 
 
+# This attests *roles*, not just visual style. In particular, a user CSS
+# class, Markdown/prose wrapper, or message order alone must never certify an
+# assistant response. All text remains in Chromium; only fixed enums/booleans
+# are returned. The current owner chat lacks explicit author attributes, so
+# it is expected to HOLD until independent message identity is evidenced.
+ROLE_MATCHER_JS = r'''() => {
+ const fail=(reason,scanned=true)=>({role_match_safely_evaluated:scanned,
+  prompt_role_proven:false,ack_role_proven:false,
+  message_pair_verified:false,role_match_reason:reason});
+ const mains=document.querySelectorAll('main');
+ if(mains.length!==1)return fail('NO_MAIN',false);
+ const main=mains[0];
+ const token='WEB18_OK_7f4e97d3c218';
+ const prompt='This is an authorized one-message connection check';
+ const walker=document.createTreeWalker(main,NodeFilter.SHOW_TEXT);
+ let node,scanned=0,requests=[],replies=[];
+ while((node=walker.nextNode())){
+  if(++scanned>4000)return fail('SCAN_LIMIT',false);
+  const s=node.nodeValue||'';
+  if(s.includes(prompt)&&s.includes(token))requests.push(node);
+  if(s.trim()===token)replies.push(node);
+ }
+ if(requests.length!==1||replies.length!==1)
+  return fail('AMBIGUOUS_NODES');
+ const request=requests[0],reply=replies[0];
+ const forbidden='blockquote,q,pre,code,[data-quoted="true"],'
+  +'[data-testid*="quote"],[contenteditable="true"]';
+ if(reply.parentElement?.closest(forbidden))return fail('QUOTED_ACK');
+ const visible=n=>!!n.parentElement&&n.parentElement.getClientRects().length>0
+  &&getComputedStyle(n.parentElement).visibility!=='hidden';
+ if(!visible(request)||!visible(reply))return fail('HIDDEN_NODE');
+ const idPattern=/^conversation-turn(?:-[A-Za-z0-9_-]{1,64})?$/;
+ const identity=n=>{
+  const element=n.parentElement;
+  const turn=element?.closest('[data-testid^="conversation-turn"]');
+  if(!turn||!main.contains(turn)||!idPattern.test(turn.getAttribute('data-testid')||''))
+   return {issue:'NO_TURN'};
+  const authors=[...turn.querySelectorAll('[data-message-author-role]')];
+  if(turn.hasAttribute('data-message-author-role'))authors.unshift(turn);
+  if(authors.length===0)return {issue:'NO_AUTHOR'};
+  if(authors.length!==1||!authors[0].contains(element))
+   return {issue:'AMBIGUOUS_AUTHOR'};
+  const role=authors[0].getAttribute('data-message-author-role');
+  if(role!=='user'&&role!=='assistant')return {issue:'ROLE_MISMATCH'};
+  return {turn,role};
+ };
+ const a=identity(request),b=identity(reply);
+ if(a.issue)return fail(a.issue);
+ if(b.issue)return fail(b.issue);
+ if(a.turn===b.turn)return fail('SAME_TURN');
+ if(a.role!=='user'||b.role!=='assistant')return fail('ROLE_MISMATCH');
+ if(!(request.compareDocumentPosition(reply)&Node.DOCUMENT_POSITION_FOLLOWING))
+  return fail('WRONG_ORDER');
+ // Reject nested turns or author regions that could be quoted messages.
+ if(a.turn.contains(b.turn)||b.turn.contains(a.turn))return fail('SAME_TURN');
+ return {role_match_safely_evaluated:true,prompt_role_proven:true,
+  ack_role_proven:true,message_pair_verified:true,role_match_reason:'VERIFIED'};
+}'''
+
+
 # The whitelisted marker and known prompt prefix are compared *inside* the
 # browser process. Only booleans and bounded counts leave that process.
 CHILD_PROBE = r'''import hashlib,json,re
@@ -75,13 +143,15 @@ bools=("one_context","originals_exact","drafts_before","unique_pinned_title",
  "content_wait_met","document_ready","main_prompt_present",
  "body_prompt_present","challenge_title_visible",
  "same_chat_final","url_stable_for_read")
-bools+=("structure_safely_observed","prompt_before_ack","same_turn_container")
+bools+=("structure_safely_observed","prompt_before_ack","same_turn_container",
+ "role_match_safely_evaluated","prompt_role_proven","ack_role_proven",
+ "message_pair_verified")
 out={key:False for key in bools}
 out.update(before_pages=0,after_pages=0,pinned_candidates=0,
  prompt_text_nodes=0,standalone_ack_nodes=0,main_chars=0,body_chars=0,
  main_marker_occurrences=0,body_marker_occurrences=0,user_role_count=0,
  assistant_role_count=0,initial_route_class="uninspected",
- final_route_class="uninspected",final_url_sha256="",
+ final_route_class="uninspected",final_url_sha256="",role_match_reason="NOT_EVALUATED",
  prompt_chain=[],reply_chain=[])
 def classify(url):
  try:
@@ -229,6 +299,8 @@ def structure_observation(page):
    same_turn_container:!!a && a===b,
    prompt_chain:chain(requests[0]),reply_chain:chain(replies[0])};
  }""")
+def role_match_observation(page):
+ return page.evaluate(__WEB18_ROLE_MATCHER_JS__)
 with sync_playwright() as p:
  browser=p.chromium.connect_over_cdp("http://127.0.0.1:9222",timeout=15000)
  out["one_context"]=len(browser.contexts)==1
@@ -348,6 +420,24 @@ with sync_playwright() as p:
                  for k in ("prompt_chain","reply_chain") for item in structure[k]))
               if safe_types and temp.url==inspected_url:
                out.update(structure)
+               if structure["structure_safely_observed"]:
+                match=role_match_observation(temp)
+                if (type(match) is dict and set(match)=={
+                     "role_match_safely_evaluated","prompt_role_proven",
+                     "ack_role_proven","message_pair_verified","role_match_reason"}
+                    and all(type(match[k]) is bool for k in (
+                     "role_match_safely_evaluated","prompt_role_proven",
+                     "ack_role_proven","message_pair_verified"))
+                    and type(match["role_match_reason"]) is str
+                    and match["role_match_reason"] in __WEB18_ROLE_REASONS__
+                    and (match["message_pair_verified"] == (
+                     match["role_match_reason"]=="VERIFIED"))
+                    and (match["message_pair_verified"] == (
+                     match["prompt_role_proven"] and match["ack_role_proven"]))
+                    and (not match["message_pair_verified"] or
+                     match["role_match_safely_evaluated"])
+                    and temp.url==inspected_url):
+                 out.update(match)
               elif temp.url!=inspected_url:
                out["url_stable_for_read"]=False
                out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
@@ -357,6 +447,17 @@ with sync_playwright() as p:
              out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
              out["same_chat_final"]=out["final_route_class"] in allowed
              out["url_stayed_pinned"]=temp.url==target
+           # A redirect during the last DOM evaluation must revoke ALL
+           # earlier evidence, even if it remains within the same chat ID.
+           if temp.url!=inspected_url:
+            out["url_stable_for_read"]=False
+            out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
+            out["same_chat_final"]=out["final_route_class"] in allowed
+            out["url_stayed_pinned"]=temp.url==target
+            out.update(message_pair_verified=False,prompt_role_proven=False,
+             ack_role_proven=False,role_match_safely_evaluated=False,
+             role_match_reason="UNEXPECTED_DOM",structure_safely_observed=False,
+             prompt_chain=[],reply_chain=[])
          else:
           out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
         except Exception:
@@ -378,6 +479,8 @@ with sync_playwright() as p:
    all(p.url==old for p,old in zip(originals,urls)))
 print("WEB18_PINNED_ACK_CHILD "+json.dumps(out,sort_keys=True,separators=(",",":")))
 '''
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_ROLE_MATCHER_JS__", repr(ROLE_MATCHER_JS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_ROLE_REASONS__", repr(ROLE_MATCH_REASONS))
 
 
 def module(name: str):
@@ -406,6 +509,12 @@ def parse_child(value: str) -> dict:
             or any(type(doc[key]) is not str or doc[key] not in ROUTE_CLASSES
                    for key in ("initial_route_class", "final_route_class"))
             or type(doc["final_url_sha256"]) is not str
+            or type(doc["role_match_reason"]) is not str
+            or doc["role_match_reason"] not in ROLE_MATCH_REASONS
+            or doc["message_pair_verified"] != (doc["role_match_reason"] == "VERIFIED")
+            or doc["message_pair_verified"] != (
+                doc["prompt_role_proven"] and doc["ack_role_proven"])
+            or (doc["message_pair_verified"] and not doc["role_match_safely_evaluated"])
             or (re.fullmatch(r"[0-9a-f]{64}", doc["final_url_sha256"]) is None
                 if doc["final_route_class"] in {"pinned", "same_project_variant",
                                                  "same_global_conversation"}
@@ -473,6 +582,10 @@ def main() -> None:
                 and record["separate_ack_visible"] and record["assistant_role_visible"]
                 and record["prompt_text_nodes"] >= 1
                 and record["standalone_ack_nodes"] >= 1)
+    # A canonical project URL and a structural role proof are both necessary
+    # for any future role-based acceptance. The existing pin contract remains
+    # conservative: this diagnostic never promotes a canonical redirect.
+    observed = observed and record["message_pair_verified"]
     print("WEB18_PINNED_ACK " + json.dumps({
         "status": "PINNED_TEST_CHAT_OBSERVED" if observed else "PINNED_ACK_HOLD",
         **record, "conversation_pin_verified": observed,
@@ -485,7 +598,8 @@ def main() -> None:
             and record["user_role_visible"] and record["separate_ack_visible"]
             and record["assistant_role_visible"]
             and record["prompt_text_nodes"] >= 1
-            and record["standalone_ack_nodes"] >= 1),
+            and record["standalone_ack_nodes"] >= 1
+            and record["message_pair_verified"]),
         "model_effort_live_verified": False,
         "task_inbox_delivery_verified": False,
         "browser_send": False, "originals_not_navigated": True,
