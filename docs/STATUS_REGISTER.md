@@ -1,5 +1,20 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — Netcup accessibility hints live:**
+[owner-admin #45039470491](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45039470491)
+SUCCESS, source `ee916cd`, request `63b8008`, `OWNER_ADMIN_TESTS_PASS`.
+Два раздельных `div` под одним `div`, depth=9/9, но в обеих ветвях
+`accessible_label=none`, `semantic_label_pair=false`; только
+`TOPOLOGY_ONLY`/`NO_TURN`, `boundary_proven=false`,
+`message_pair_verified=false`, `PINNED_ACK_HOLD`. Это не опровергает наличие
+GPT-ответа; авторство и полный message container не доказаны. Два
+исходных черновика/вкладки/URL сохранены, временная закрыта, Send=false,
+production `0.3.11a0` и task SQLite v14 неизменны. CI
+[#45039470493](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45039470493):
+Linux 3.11/3.12/3.13 + wheel PASS, Windows CI-WIN-001 FAIL. Полный
+регресс исходника 1632 OK (3 skipped). WEB-18 `[ ] PARTIAL`; следующий
+шаг — source-only строгие границы message container с negative tests.
+
 **WEB-18, 22.11.2026 — accessibility-label source-only:** в bounded
 DOM topology probe добавлены точные `sr-only` heading hints для `user` и
 `assistant` (en/ru/uk). Вывод только fixed enum/boolean, не текст; visible,

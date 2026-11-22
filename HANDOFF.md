@@ -1,5 +1,29 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**WEB-18 live semantic-label probe, 22.11.2026 — READ-ONLY SUCCESS / HOLD.**
+Однократный owner-admin [#45039470491](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45039470491)
+по source `ee916cd89cd3a595c5dc17a6a5a2036231b42fb2` и request
+`63b800808db18d1723ae66473c71f284c357dace` завершился SUCCESS;
+`OWNER_ADMIN_TESTS_PASS`. Реальный pinned ChatGPT UI: два разных
+`div`-ответвления одного `div` (`common_child_count=2`, depth=9/9),
+но `prompt_accessible_label=none`, `reply_accessible_label=none`,
+`semantic_label_pair=false`. `boundary_reason=TOPOLOGY_ONLY`,
+`boundary_proven=false`, `role_match_reason=NO_TURN`,
+`message_pair_verified=false`, `PINNED_ACK_HOLD`. Это не отсутствие ответа:
+точные ранее известные текстовые узлы и топология наблюдаемы, но полноценный
+контейнер сообщения и авторство независимо не доказаны.
+Тот же chat и URL стабильны, временная вкладка закрыта, обе исходные
+вкладки, URL и черновики сохранены, `browser_send=false`, Netcup production
+`0.3.11a0` и task SQLite v14 не менялись. CI request
+[#45039470493](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45039470493):
+Ubuntu 3.11/3.12/3.13 и wheel PASS, общий Windows FAIL (`CI-WIN-001`).
+Локальный full regression этого исходника: **1632 OK (3 skipped)**.
+**Следующий WEB-18:** только source-only, fail-closed исследование
+полного message container с негативными случаями quote/nested/toolbar;
+не повышать `boundary_proven`, `ACK`, `TECH_GO` и не делать новый Send.
+Rollback действующего release:
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`. WEB-18 `[ ] PARTIAL`.
+
 **WEB-18 accessibility semantic-label hypothesis, SOURCE ONLY, 22.11.2026.**
 В том же strict topology `BOUNDARY_PROBE_JS` добавлена внутренняя проверка
 ограниченного числа `h4/h5/h6.sr-only` с точными известными accessibility
