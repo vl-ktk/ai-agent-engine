@@ -26,11 +26,12 @@ SPEC.loader.exec_module(mod)
 
 class FakePage:
     def __init__(self, *, home=False, value=0, family=True,
-                 fail_after_arrow=False):
+                 fail_after_arrow=False, weird_middle=False):
         self.home = home
         self.value = value
         self.family = family
         self.fail_after_arrow = fail_after_arrow
+        self.weird_middle = weird_middle
         self.open = False
         self.clicks = 0
         self.keys = []
@@ -53,6 +54,8 @@ class FakePage:
     def label(self, **_):
         if self.home:
             return "GPT-6"
+        if self.weird_middle and self.value == 1:
+            return "Unrecognized label"
         return {0: "Instant", 1: "Medium", 2: "High"}.get(self.value, "other")
 
     def trigger_attribute(self, name):
@@ -148,8 +151,19 @@ class SliderMappingReversibleTests(unittest.TestCase):
                          ("Medium", "High"))
         self.assertEqual(project.keys, ["ArrowRight", "ArrowRight", "Home"])
         self.assertEqual(project.value, 0)
-        self.assertEqual((project.clicks, project.escapes), (1, 1))
+        self.assertEqual((project.clicks, project.escapes), (3, 3))
         self.assertEqual(home.clicks, 0)
+
+    def test_unknown_middle_label_aborts_second_arrow_and_restores(self):
+        project = FakePage(weird_middle=True)
+        result = run_child([FakePage(home=True), project])
+        self.assertEqual((result["position_one"], result["mode_one"]),
+                         (1, "unknown"))
+        self.assertFalse(result["second_arrow_sent"])
+        self.assertEqual(project.keys, ["ArrowRight", "Home"])
+        self.assertEqual(project.value, 0)
+        self.assertTrue(result["slider_restored"])
+        self.assertTrue(result["trigger_restored"])
 
     def test_wrong_initial_position_does_not_change_slider(self):
         project = FakePage(value=1)
@@ -183,7 +197,7 @@ class SliderMappingReversibleTests(unittest.TestCase):
         ast.parse(mod.CHILD_PROBE)
         self.assertEqual(mod.CHILD_PROBE.count('press("ArrowRight"'), 2)
         self.assertEqual(mod.CHILD_PROBE.count('press("Home"'), 1)
-        self.assertEqual(mod.CHILD_PROBE.count('page.keyboard.press("Escape"'), 1)
+        self.assertEqual(mod.CHILD_PROBE.count('page.keyboard.press("Escape"'), 3)
         for forbidden in (".fill(", ".goto(", ".new_page(", ".select_option(",
                           "send.click(", "page.content(", "screenshot(",
                           "document.cookie", "localStorage", "sessionStorage",

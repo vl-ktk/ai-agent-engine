@@ -1,8 +1,9 @@
-"""Temporarily test the owner's thinking slider and restore Instant.
+"""Temporarily inspect the thinking labels after closing the picker.
 
 Only the existing GPT-6 project slider may receive two ArrowRight keys and
-one Home restore. Never sends, types, navigates, selects a model family or
-touches production; ambiguous state is reported without another attempt.
+one Home restore. The menu is closed after each step to read the selected
+effort label. Never sends, types, navigates, selects a model family or touches
+production; ambiguous state is reported without another attempt.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ MODE_LABELS = ("unknown", "Instant", "Medium", "High")
 BOOLS = ("one_context", "exact_owner_pages", "drafts_before",
          "trigger_verified", "menu_opened", "gpt6_initially_selected",
          "slider_initially_zero", "first_arrow_sent", "second_arrow_sent",
+         "first_menu_closed", "second_menu_opened", "gpt6_before_second",
+         "second_menu_closed",
          "home_restore_sent", "slider_restored", "gpt6_after_restore",
          "menu_closed", "trigger_restored", "drafts_after",
          "editor_shape_preserved", "pages_preserved", "urls_preserved",
@@ -36,6 +39,8 @@ project="g-p-6afb16c6a7e4819188b93bda33bccf59"
 keys=("one_context","exact_owner_pages","drafts_before",
  "trigger_verified","menu_opened","gpt6_initially_selected",
  "slider_initially_zero","first_arrow_sent","second_arrow_sent",
+ "first_menu_closed","second_menu_opened","gpt6_before_second",
+ "second_menu_closed",
  "home_restore_sent","slider_restored","gpt6_after_restore",
  "menu_closed","trigger_restored","drafts_after",
  "editor_shape_preserved","pages_preserved","urls_preserved",
@@ -88,12 +93,6 @@ def slider_valid(s,position):
 def mode(trigger):
  value=trigger.inner_text(timeout=1500).strip()
  return value if value in ("Instant","Medium","High") else "unknown"
-def movement_label(trigger,s):
- shown=mode(trigger)
- if shown in ("Medium","High"):
-  return shown
- accessible=s.get_attribute("aria-valuetext") or ""
- return accessible if accessible in ("Medium","High") else "unknown"
 def draft(editor):
  return (editor.count()==1 and
   editor.evaluate("e => !!(e.textContent||'').trim()") is True)
@@ -141,13 +140,28 @@ with sync_playwright() as p:
       page.wait_for_timeout(250)
       if popup_count(page)==1 and slider_valid(slider(page),1):
        out["position_one"]=1
-       out["mode_one"]=movement_label(trigger,slider(page))
-       out["second_arrow_sent"]=True
-       slider(page).press("ArrowRight",timeout=3500)
-       page.wait_for_timeout(250)
-       if popup_count(page)==1 and slider_valid(slider(page),2):
-        out["position_two"]=2
-        out["mode_two"]=movement_label(trigger,slider(page))
+       page.keyboard.press("Escape")
+       page.wait_for_timeout(200)
+       out["first_menu_closed"]=popup_count(page)==0
+       if out["first_menu_closed"]:
+        out["mode_one"]=mode(trigger)
+        if out["mode_one"]=="Medium":
+         trigger.click(timeout=3500)
+         out["second_menu_opened"]=True
+         page.wait_for_timeout(200)
+         out["gpt6_before_second"]=gpt6_checked(page)
+         if (out["gpt6_before_second"] and popup_count(page)==1 and
+             slider_valid(slider(page),1)):
+          out["second_arrow_sent"]=True
+          slider(page).press("ArrowRight",timeout=3500)
+          page.wait_for_timeout(250)
+          if popup_count(page)==1 and slider_valid(slider(page),2):
+           out["position_two"]=2
+           page.keyboard.press("Escape")
+           page.wait_for_timeout(200)
+           out["second_menu_closed"]=popup_count(page)==0
+           if out["second_menu_closed"]:
+            out["mode_two"]=mode(trigger)
    except Exception:
     # Never send or retry arrows after an unexpected UI event.
     pass
