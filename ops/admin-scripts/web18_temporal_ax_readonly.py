@@ -45,6 +45,12 @@ CDP_HOLD_CODES = frozenset({
     "CDP_BAD_AX", "CDP_BAD_DOM", "CDP_NO_MAIN", "CDP_NO_LINK",
     "CDP_DOM_DRIFT", "CDP_DETACH_FAILED", "CDP_UNEXPECTED",
 })
+DOM_HOLD_CODES = frozenset({
+    "NOT_RUN", "NONE", "BAD_SCOPE", "NO_CRYPTO", "NO_MAIN",
+    "NO_COMPOSER", "BAD_COMPOSER", "NO_LEAF", "SIZE_LIMIT",
+    "HIDDEN_LEAF", "NESTED_OR_QUOTED_LEAF", "STOP_DRIFT",
+    "DOCUMENT_DRIFT", "UNEXPECTED_DOM",
+})
 
 
 def _module(name: str):
@@ -85,17 +91,21 @@ def parse_child(raw: str) -> dict:
     if (type(item) is not dict or set(item) != set(flags) | {
             "reason", "before_pages", "after_pages", "weak_leaf_count",
             "ax_role_counts", "ax_hold_code", "cdp_hold_code",
-            "cdp_linked_leaf_count", "cdp_linked_ax_nodes"}
+            "cdp_linked_leaf_count", "cdp_linked_ax_nodes",
+            "dom_hold_code", "dom_leaf_count"}
             or type(item["reason"]) is not str
             or item["reason"] not in REASONS
             or type(item["ax_hold_code"]) is not str
             or item["ax_hold_code"] not in AX_HOLD_CODES
             or type(item["cdp_hold_code"]) is not str
             or item["cdp_hold_code"] not in CDP_HOLD_CODES
+            or type(item["dom_hold_code"]) is not str
+            or item["dom_hold_code"] not in DOM_HOLD_CODES
             or any(type(item[k]) is not bool for k in flags)
             or any(type(item[k]) is not int or not 0 <= item[k] <= 254
                    for k in ("before_pages", "after_pages", "weak_leaf_count",
-                             "cdp_linked_leaf_count", "cdp_linked_ax_nodes"))
+                             "cdp_linked_leaf_count", "cdp_linked_ax_nodes",
+                             "dom_leaf_count"))
             or type(item["ax_role_counts"]) is not list
             or len(item["ax_role_counts"]) != 8
             or any(type(v) is not int or not 0 <= v <= 2_000
@@ -121,7 +131,10 @@ def parse_child(raw: str) -> dict:
                 item["cdp_linked_leaf_count"] or item["cdp_linked_ax_nodes"])
             or item["weak_cdp_observed"] and (
                 item["cdp_linked_ax_nodes"] < item["cdp_linked_leaf_count"])
-            or item["cdp_hold_code"] != "NOT_RUN" and not item["known_content"]):
+            or item["cdp_hold_code"] != "NOT_RUN" and not item["known_content"]
+            or item["dom_hold_code"] == "NOT_RUN" and item["known_content"]
+            or item["dom_hold_code"] != "NOT_RUN" and not item["known_content"]
+            or (item["dom_hold_code"] == "NONE") != (item["dom_leaf_count"] > 0)):
         raise RuntimeError("unsafe WEB-18 AX child metadata")
     return item
 
@@ -132,7 +145,8 @@ CHILD = r'''import hashlib,json,os,re,sys
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 sys.path.insert(0,os.environ["AE_READONLY_SOURCE_DIR"])
-from ai_agent_engine.chatgpt_web_temporal_dom import TemporalDOMScope
+from ai_agent_engine.chatgpt_web_temporal_dom import TemporalDOMScope,TemporalCaptureHold
+from ai_agent_engine.chatgpt_web_temporal_delta import capture_unattributed_delta
 from ai_agent_engine.chatgpt_web_temporal_ax import (
  capture_temporal_ax_bracket,TemporalAXHold)
 from ai_agent_engine.chatgpt_web_temporal_cdp import (
@@ -149,7 +163,8 @@ out=dict(one_context=False,originals_exact=False,drafts_before=False,
  weak_ax_observed=False,weak_ax_stable=False,reason="NO_CONTEXT",
  before_pages=0,after_pages=0,weak_leaf_count=0,ax_role_counts=[0]*8,
  ax_hold_code="NOT_RUN",weak_cdp_observed=False,cdp_hold_code="NOT_RUN",
- cdp_linked_leaf_count=0,cdp_linked_ax_nodes=0)
+ cdp_linked_leaf_count=0,cdp_linked_ax_nodes=0,
+ dom_hold_code="NOT_RUN",dom_leaf_count=0)
 
 def classify(url):
  try:
@@ -269,6 +284,18 @@ with sync_playwright() as p:
           conversation_sha256=hashlib.sha256(target.encode()).hexdigest(),
           task_sha256=hashlib.sha256(b'web18-readonly-observation').hexdigest(),
           pins_verified=True,exclusive_lease=True)
+          # Report the *actual* strict leaf collector HOLD. AX/CDP wrappers
+          # intentionally collapse this into generic DOM_DRIFT and cannot
+          # distinguish a rejected leaf from real before/after changes.
+          try:
+           dom_frame=capture_unattributed_delta(temp,scope=scope,
+             revision=6,monotonic_ms=3000)
+           out["dom_leaf_count"]=len(dom_frame.nodes)
+           out["dom_hold_code"]="NONE"
+          except TemporalCaptureHold as error:
+           out["dom_hold_code"]=error.reason
+          except Exception:
+           out["dom_hold_code"]="UNEXPECTED_DOM"
           # An independent, read-only structural diagnostic. It cannot
           # prove message authorship or provider ACK, even if both trees join.
           try:
@@ -405,6 +432,8 @@ def main() -> None:
         "weak_cdp_observed": result["weak_cdp_observed"],
         "cdp_linked_leaf_count": result["cdp_linked_leaf_count"],
         "cdp_linked_ax_nodes": result["cdp_linked_ax_nodes"],
+        "dom_hold_code": result["dom_hold_code"],
+        "dom_leaf_count": result["dom_leaf_count"],
         "pinned_source": True, "browser_send": False,
         "task_inbox_ack": False, "message_role_proven": False,
         "browser_originals_preserved": True,

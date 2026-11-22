@@ -1,5 +1,25 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18, 22.11.2026 — CDP+AX live source-only probe выполнен, root-cause diagnostic.**
+[Owner-admin #45055692648](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055692648)
+по immutable `213a804e6c4553ad33356834606e79675ba77001`
+(source `de68407f77178e26fb717753ff4edeb5d2afaadd`):
+1693 runner tests PASS (1 skipped), wheel, server gate SUCCESS,
+`browser_originals_preserved=true`, `browser_send=false`,
+`production_unchanged=true`. Однако weak AX и native CDP **оба HOLD**:
+`ax_hold_code=AX_DOM_DRIFT`, `cdp_hold_code=CDP_DOM_DRIFT`,
+0 листьев/linked AX, ACK=false, role proof=false.
+**Важная коррекция:** оба `*_DOM_DRIFT` являются обобщающими метками:
+wrapper подставляет их и при *любом* `TemporalCaptureHold` из общего
+`capture_unattributed_delta` — не доказано, что сама страница менялась.
+Для выяснения настоящей причины в CHILD добавлен независимый одноразовый
+read-only strict DOM preflight с whitelist `dom_hold_code`,
+`dom_leaf_count` в parent; никакого raw content/URL. 31 AX+CDP unit
+тест PASS; полный локальный regression **1694 tests OK, 4 skipped,
+72.706 s**, wheel/compileall/source-boundary PASS, без изменений
+production, Send/TaskInbox. Следующая проверка —
+отдельный pinned Netcup probe именно нового closed DOM reason.
+
 **WEB-18, 22.11.2026 — Netcup AX retry SUCCESS как безопасная процедура,
 но диагностический AX_HOLD; следующий CDP probe SOURCE ONLY.**
 [Owner-admin #45055034931](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055034931)

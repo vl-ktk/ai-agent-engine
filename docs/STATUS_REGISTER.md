@@ -1,5 +1,19 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — AX+native CDP server gate и причина обобщённого HOLD:**
+[Owner-admin #45055692648](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055692648)
+SUCCESS (1693 runner tests PASS, 1 skipped, wheel и server), исходник
+`de68407`, pinned request `213a804`. Оригинальные 2 вкладки,
+редакторы по SHA/длине/DOM-форме, URL сохранены, `Send=false`,
+production `0.3.11a0`. Результат **AX_DOM_DRIFT + CDP_DOM_DRIFT**,
+обе структуры пока HOLD; provider ACK/role proof нет. Эти названия
+**не являются доказанным изменением DOM**: исходный leaf collector
+сворачивает любой `TemporalCaptureHold` в одноимённые обобщённые HOLD.
+Новый независимый одноразовый diagnostic `dom_hold_code` +
+`dom_leaf_count` с закрытыми причинами в том же read-only child и
+строгим parent; 31 unit AX+CDP PASS, полный локальный regression
+**1694 OK (4 skipped)**, wheel PASS. Нужен отдельный staged live запуск.
+
 **WEB-18, 22.11.2026 — verified Netcup AX gate, CDP follow-up source-only:**
 [owner-admin #45055034931](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055034931)
 SUCCESS на закреплённом исходнике `1586e3d` (request `d66d20a`):

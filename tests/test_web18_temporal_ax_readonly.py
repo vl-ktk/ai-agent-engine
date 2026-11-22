@@ -31,7 +31,7 @@ def result(**changes):
         ax_role_counts=[1, 2, 0, 3, 0, 4, 0, 0],
         ax_hold_code="NONE", weak_cdp_observed=True,
         cdp_hold_code="NONE", cdp_linked_leaf_count=2,
-        cdp_linked_ax_nodes=4,
+        cdp_linked_ax_nodes=4, dom_hold_code="NONE", dom_leaf_count=2,
     )
     data.update(changes)
     return gate.CHILD_PREFIX + json.dumps(data, sort_keys=True, separators=(",", ":"))
@@ -99,6 +99,17 @@ class ReadOnlyAXAdminTests(unittest.TestCase):
         self.assertFalse(separate["weak_cdp_observed"])
         self.assertEqual(separate["cdp_hold_code"], "CDP_NO_MAIN")
 
+    def test_strict_dom_collector_reason_independently_reported(self):
+        record = gate.parse_child(result(
+            dom_hold_code="NESTED_OR_QUOTED_LEAF", dom_leaf_count=0,
+            reason="AX_HOLD", weak_ax_observed=False, weak_ax_stable=False,
+            weak_leaf_count=0, ax_role_counts=[0] * 8,
+            ax_hold_code="AX_DOM_DRIFT", weak_cdp_observed=False,
+            cdp_hold_code="CDP_DOM_DRIFT", cdp_linked_leaf_count=0,
+            cdp_linked_ax_nodes=0))
+        self.assertEqual(record["dom_hold_code"], "NESTED_OR_QUOTED_LEAF")
+        self.assertFalse(record["weak_cdp_observed"])
+
     def test_rejects_forged_or_inconsistent_ax_cdp_status(self):
         cases = (
             dict(ax_hold_code="SECRET PRIVATE RESPONSE"),
@@ -119,6 +130,11 @@ class ReadOnlyAXAdminTests(unittest.TestCase):
             dict(reason="AX_NOT_STABLE", ax_hold_code="NONE",
                  weak_ax_stable=False),
             dict(known_content=False),
+            dict(dom_hold_code="USER_PRIVATE_TEXT"),
+            dict(dom_hold_code="NO_LEAF"),
+            dict(dom_leaf_count=0),
+            dict(dom_leaf_count=True),
+            dict(dom_leaf_count=255),
         )
         for changes in cases:
             with self.subTest(changes=changes):
@@ -132,7 +148,8 @@ class ReadOnlyAXAdminTests(unittest.TestCase):
             weak_leaf_count=0, ax_role_counts=[0] * 8,
             ax_hold_code="NOT_RUN", weak_cdp_observed=False,
             cdp_hold_code="NOT_RUN", cdp_linked_leaf_count=0,
-            cdp_linked_ax_nodes=0))
+            cdp_linked_ax_nodes=0, dom_hold_code="NOT_RUN",
+            dom_leaf_count=0))
         self.assertEqual(record["ax_hold_code"], "NOT_RUN")
         self.assertFalse(record["weak_cdp_observed"])
 
@@ -209,6 +226,7 @@ class ReadOnlyAXAdminTests(unittest.TestCase):
         self.assertIn('capture_temporal_cdp_linkage(temp,scope=scope,revision=4,',
                       gate.CHILD)
         self.assertIn('out["cdp_hold_code"]=error.reason', gate.CHILD)
+        self.assertIn('out["dom_hold_code"]=error.reason', gate.CHILD)
 
     def test_same_chat_redirect_is_pinned_to_uuid_and_project(self):
         tree = ast.parse(gate.CHILD)

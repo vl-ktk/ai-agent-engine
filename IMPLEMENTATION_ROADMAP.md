@@ -1,5 +1,16 @@
 # AI Agent Engine — единый план реализации
 
+**WEB-18 staged native CDP result, 22.11.2026:**
+[Netcup #45055692648](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055692648)
+SUCCESS с сохранностью исходных табов/черновиков и без Send,
+но AX и native CDP обе дали обобщённый `*_DOM_DRIFT`, 0 weak links.
+Не утверждать изменение DOM: обработчик переводит *любую* ошибку
+строгого leaf collector в generic drift. Следующая source-only проверка
+добавляет read-only `dom_hold_code`/count без передачи контента,
+чтобы отличить `NO_LEAF`, `HIDDEN_LEAF`, цитату/code от настоящей гонки;
+31 unit offline PASS, полный regression **1694 OK (4 skipped)**, wheel
+PASS, затем независимый pinned Netcup gate.
+
 **WEB-18 Netcup AX verification → native CDP staged diagnostics, 22.11.2026:**
 На live read-only [owner-admin #45055034931](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055034931)
 строгий parent/child контракт после fix пройден, но измерение дало
