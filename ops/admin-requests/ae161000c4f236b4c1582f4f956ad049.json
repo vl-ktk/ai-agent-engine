@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "ae161000c4f236b4c1582f4f956ad049",
+  "source_sha": "692c79201800dd69182d60739e6480254eae8080",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_close_project_menu.py",
+  "script_sha256": "a14087fdf281766199e93b92a2f134e4e5fd34414ac0ebfbe2c539518d68af5f"
+}
