@@ -218,6 +218,75 @@ class TemporalJournalTests(unittest.TestCase):
             with self.assertRaises(TemporalJournalHold):
                 recovered.snapshot(scope())
 
+    def test_inherited_fd_after_fork_cannot_modify_parent_journal(self):
+        with SQLiteTemporalSendJournal(self.db) as journal:
+            self.arm(journal)
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    journal.begin_send_attempt(scope(), attempt_sha256=ATTEMPT)
+                except TemporalJournalHold:
+                    os._exit(0)
+                os._exit(17)
+            _, status = os.waitpid(pid, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+            self.assertEqual(journal.snapshot(scope()).state, "ARMED")
+
+    def test_second_process_cannot_acquire_existing_journal_lock(self):
+        with SQLiteTemporalSendJournal(self.db) as journal:
+            self.arm(journal)
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    SQLiteTemporalSendJournal(self.db)
+                except TemporalJournalHold:
+                    os._exit(0)
+                os._exit(19)
+            _, status = os.waitpid(pid, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+            self.assertEqual(journal.snapshot(scope()).state, "ARMED")
+
+    def test_schema_revision_changed_after_open_stops_attempt(self):
+        with SQLiteTemporalSendJournal(self.db) as journal:
+            self.arm(journal)
+            with sqlite3.connect(self.db) as other:
+                other.execute("PRAGMA user_version=2")
+            with self.assertRaises(TemporalJournalHold):
+                journal.begin_send_attempt(scope(), attempt_sha256=ATTEMPT)
+            with sqlite3.connect(self.db) as other:
+                other.execute("PRAGMA user_version=1")
+            self.assertEqual(journal.snapshot(scope()).state, "ARMED")
+
+    def test_permissions_changed_after_open_stop_all_operations(self):
+        with SQLiteTemporalSendJournal(self.db) as journal:
+            self.arm(journal)
+            self.db.chmod(0o644)
+            with self.assertRaises(TemporalJournalHold):
+                journal.snapshot(scope())
+            with self.assertRaises(TemporalJournalHold):
+                journal.begin_send_attempt(scope(), attempt_sha256=ATTEMPT)
+            self.db.chmod(0o600)
+            self.assertEqual(journal.snapshot(scope()).state, "ARMED")
+
+    def test_directory_permissions_changed_after_open_stop_operations(self):
+        with SQLiteTemporalSendJournal(self.db) as journal:
+            self.arm(journal)
+            Path(self.temp.name).chmod(0o755)
+            with self.assertRaises(TemporalJournalHold):
+                journal.snapshot(scope())
+            Path(self.temp.name).chmod(0o700)
+            self.assertEqual(journal.snapshot(scope()).state, "ARMED")
+
+    def test_file_swap_after_open_cannot_retarget_sqlite_writes(self):
+        with SQLiteTemporalSendJournal(self.db) as journal:
+            self.arm(journal)
+            original = Path(self.temp.name) / "preserved-original.sqlite"
+            self.db.rename(original)
+            self.db.touch(mode=0o600)
+            with self.assertRaises(TemporalJournalHold):
+                journal.begin_send_attempt(scope(), attempt_sha256=ATTEMPT)
+            self.assertEqual(self.db.stat().st_size, 0)
+
     def test_unknown_schema_is_not_overwritten(self):
         with sqlite3.connect(self.db) as db:
             db.execute("CREATE TABLE foreign_app (x TEXT)")

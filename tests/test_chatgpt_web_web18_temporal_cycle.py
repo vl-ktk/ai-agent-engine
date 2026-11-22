@@ -1,6 +1,7 @@
 """WEB-18 journal + DOM + correlation, only synthetic test-double pages."""
 
 from hashlib import sha256
+from itertools import product
 import os
 from pathlib import Path
 import tempfile
@@ -244,6 +245,58 @@ class JournaledCycleTests(unittest.TestCase):
             cycle.mark_send_intent(monotonic_ms=1200)
         self.assertEqual(cycle.state, "HOLD")
         self.assertEqual(cycle.observe(monotonic_ms=1400).status, "HOLD")
+
+    def test_exhaustive_short_event_sequences_never_retry_or_claim_ack(self):
+        """Enumerate 8³ ambiguous event trails, including post-crash reopen."""
+        events = (
+            observation(nodes=(OLD,), composer="prompt", stop=False),
+            observation(nodes=(OLD, SENT), composer="", stop=True),
+            observation(nodes=(OLD, SENT, NEW), composer="", stop=True),
+            observation(nodes=(OLD, SENT, NEW), composer="", stop=False),
+            observation(nodes=(node("old", "changed history"), SENT),
+                        composer="", stop=True),
+            observation(nodes=(OLD, node("other", "wrong prompt")),
+                        composer="", stop=True),
+            dict(status="HOLD", reason="NO_BOUNDARY"),
+            observation(nodes=(OLD, SENT), composer="", stop=True,
+                        page="other browser epoch"),
+        )
+        candidates = 0
+        for trail in product(range(len(events)), repeat=3):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "enumerated.sqlite"
+                page = SyntheticPage(observation(), *(events[i] for i in trail))
+                with SQLiteTemporalSendJournal(path) as journal:
+                    cycle = self.cycle(page, journal=journal)
+                    self.assertEqual(cycle.mark_send_intent(monotonic_ms=1200).status,
+                                     "PENDING")
+                    for ms in (1300, 1600, 3000):
+                        decision = cycle.observe(monotonic_ms=ms)
+                        self.assertIn(decision.status, ("PENDING", "HOLD", "CANDIDATE"))
+                        record = journal.snapshot(task_scope())
+                        self.assertEqual(record.state, {
+                            "PENDING": "UNKNOWN_SEND", "HOLD": "HOLD",
+                            "CANDIDATE": "CANDIDATE",
+                        }[decision.status])
+                        if decision.status != "PENDING":
+                            break
+                    if decision.status == "CANDIDATE":
+                        candidates += 1
+                        self.assertEqual(decision.response_sha256, REPLY)
+                        self.assertEqual(decision.reason, "TEMPORAL_PAIR_ONLY")
+                        self.assertEqual(trail[2], 3)  # stable stopped response
+                        self.assertTrue(any(events[i].get("stop_visible")
+                                            for i in trail[:2]))
+                        self.assertTrue(any(len(events[i].get("nodes", [])) == 3
+                                            for i in trail[:2]))
+                    retry = cycle.mark_send_intent(monotonic_ms=3100)
+                    self.assertNotEqual(retry.status, "PENDING")
+                with SQLiteTemporalSendJournal(path) as reopened:
+                    with self.assertRaises(TemporalCycleHold):
+                        self.cycle(SyntheticPage(observation()), journal=reopened)
+                    with self.assertRaises(TemporalJournalHold):
+                        reopened.begin_send_attempt(task_scope(), attempt_sha256=ATTEMPT)
+        self.assertGreater(candidates, 0)
 
 
 if __name__ == "__main__":

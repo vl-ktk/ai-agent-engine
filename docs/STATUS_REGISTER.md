@@ -1,5 +1,15 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — crash/race hardening, SOURCE ONLY:**
+Приватный temporal SQLite journal теперь повторно проверяет owner/mode
+каталога/файла, inode, schema revision на каждой операции и запрещает
+использование унаследованного FD после `fork`. Новые offline тесты проверяют
+изменённые права/schema, inode swap, независимый процесс и 8³ = **512**
+неоднозначных temporal последовательностей с cold reopen: ни один путь не
+разрешает автоматический повтор или provider ACK. **7 новых tests PASS;
+полный regression 1619 OK (3 skipped) / 64.928s**. WEB-18 `[ ] PARTIAL`, Netcup
+production `0.3.11a0` и работающие вкладки не менялись.
+
 **WEB-18, 22.11.2026 — journaled temporal cycle, SOURCE ONLY:**
 `TemporalJournaledCycle` объединил `capture_temporal_dom`,
 `TemporalSendCorrelation` и private `SQLiteTemporalSendJournal` в одном

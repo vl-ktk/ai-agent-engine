@@ -77,6 +77,8 @@ class SQLiteTemporalSendJournal:
         self.path = Path(path).absolute()
         self._lock = Lock()
         self._fd: int | None = None
+        self._pid = os.getpid()
+        self._initialized = False
         try:
             parent = os.lstat(self.path.parent)
             if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.geteuid()
@@ -114,6 +116,7 @@ class SQLiteTemporalSendJournal:
                 if (db.execute("PRAGMA integrity_check").fetchone() != ("ok",)
                         or db.execute("PRAGMA foreign_key_check").fetchone() is not None):
                     raise TemporalJournalHold("journal integrity failed")
+            self._initialized = True
         except Exception:
             self.close()
             raise TemporalJournalHold("private temporal journal unavailable") from None
@@ -131,18 +134,29 @@ class SQLiteTemporalSendJournal:
 
     @contextmanager
     def _connect(self):
-        if self._fd is None:
+        if self._fd is None or self._pid != os.getpid():
             raise TemporalJournalHold("journal closed")
         try:
             pinned = os.fstat(self._fd)
             current = os.stat(self.path, follow_symlinks=False)
+            parent = os.lstat(self.path.parent)
             if ((pinned.st_dev, pinned.st_ino) != (current.st_dev, current.st_ino)
-                    or current.st_nlink != 1):
-                raise TemporalJournalHold("journal inode changed")
+                    or not stat.S_ISREG(pinned.st_mode)
+                    or pinned.st_uid != os.geteuid()
+                    or stat.S_IMODE(pinned.st_mode) != 0o600
+                    or current.st_nlink != 1
+                    or not stat.S_ISDIR(parent.st_mode)
+                    or parent.st_uid != os.geteuid()
+                    or stat.S_IMODE(parent.st_mode) != 0o700):
+                raise TemporalJournalHold("journal security scope changed")
             with closing(sqlite3.connect(self.path, timeout=5)) as db:
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("PRAGMA busy_timeout=5000")
                 with db:
+                    if self._initialized and (
+                            db.execute("PRAGMA application_id").fetchone() != (_APP_ID,)
+                            or db.execute("PRAGMA user_version").fetchone() != (1,)):
+                        raise TemporalJournalHold("journal schema changed")
                     yield db
         except TemporalJournalHold:
             raise

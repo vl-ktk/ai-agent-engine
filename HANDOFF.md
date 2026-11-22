@@ -1,5 +1,19 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**Текущий шаг WEB-18, 22.11.2026 — source-only crash/race hardening.**
+В `chatgpt_web_temporal_journal.py` добавлена защита от использования
+SQLite journal FD после `fork`, повторная проверка owner/0700/0600,
+прикреплённого inode и schema version на каждом доступе. Добавлено
+**7 offline unittest**: fork inherited-FD, отдельный процесс и flock,
+permissions после открытия, замена файла, schema drift, перебор
+**512 трёхшаговых событий** с проверкой sticky HOLD, отсутствия ACK и
+невозможности повторной попытки после reopening. Целевые tests PASS;
+общий регресс **1619 OK (3 skipped) / 64.928s**. Никакого браузерного Send,
+Netcup/TaskInbox/SQLite production deploy. Active `0.3.11a0`, rollback
+release `0e04af007375d82daf8f7d3b36c71abb0c784e0b`. WEB-18
+`[ ] PARTIAL`, следующие необходимые доказательства: independent real-DOM
+message boundaries и `POLICY_GO`, не ещё один live Send.
+
 **Следующий source-only шаг WEB-18, 22.11.2026 — journaled temporal cycle.**
 `ai_agent_engine/chatgpt_web_temporal_cycle.py` объединяет trusted
 `TemporalDOMScope` с task/project, hash-only DOM capture, коррелятор и

@@ -332,3 +332,17 @@ strict synthetic baseline, проверяет уникальный filled compos
 переармируют task. Это **не** реальный Web E2E и не верифицированный ACK:
 пока отсутствуют независимая real-DOM атрибуция и `POLICY_GO`, запускать
 unattended ChatGPT Web transport нельзя.
+
+### Crash/race hardening (source-only follow-up)
+
+Журнал теперь отвергает доступ через унаследованный после `fork` fd:
+пин `os.getpid()` не даёт дочернему процессу использовать право родителя.
+Каждый новый SQLite access дополнительно валидирует приватность файла
+(0600), каталога (0700), owner, одно-ссылочный original inode и
+`application_id/user_version=AWTJ/1`. Права или schema, изменённые
+после открытия, равно как file-swap при живом lock, прекращают обработку.
+В тестах отдельно проверяется отказ второго процесса с независимым fd.
+Детерминированный перебор 8³=512 synthetic DOM sequences и reopen
+после каждого сценария проверяют отсутствие second Send permission и
+provider ACK, сохраняя потенциальный результат только `CANDIDATE`.
+Ни внешний браузер, ни real ChatGPT messages при этих тестах не читались.

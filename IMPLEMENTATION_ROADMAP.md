@@ -287,6 +287,8 @@ v14, live core v0.3.11a0 / id для отката
 
 **WEB-18 journaled temporal cycle, source-only, 22.11.2026:** модуль `chatgpt_web_temporal_cycle.py` склеивает строгую проверку synthetic `TemporalDOMScope`/Project/task, atomic offline DOM capture, pre-click durable `UNKNOWN_SEND` и временную проверку последующих снимков. Лишь стабильный stop→settle даёт hash-only `CANDIDATE`; stale baseline, повтор, DOM/route drift, непроверенный scope → sticky HOLD, нет automatic Send/ACK. 14 новых offline tests PASS, полный regression **1612 OK (3 skipped)**. Реальный Netcup CDP, исходные tabs/drafts, production `0.3.11a0` и task DB не менялись, `TECH_GO/POLICY_GO/INTEGRATION_GO` не предоставлены; WEB-18 `[ ] PARTIAL`.
 
+**WEB-18 crash/race fault matrix, source-only, 22.11.2026:** жестче привязано владение journal к PID после fork, повторно проверяются directory/file permissions, owner, inode и `application_id/user_version` на каждой операции. 7 новых tests, в том числе 512 трёхшаговых synthetic event trails с имитацией cold reopen, запрещают авто retry и ACK при любой неоднозначности. Полный регресс **1619 OK (3 skipped) / 64.928s**; новый живой Send/Netcup deploy отсутствует, прежний production `0.3.11a0`, WEB-18 `[ ] PARTIAL`.
+
 - [ ] **7.12.** Проверить планирование при недоступной модели. **Критерий:** Очередь ожидания, bounded retries.
 - [ ] **7.13.** Проверить маршрут главный → проектный → исполнитель → результат. **Критерий:** Интеграционный сценарий и артефакты.
 - [ ] **7.14.** Проверить передачу управления назад и окончательную приёмку. **Критерий:** Журнал решений, отказов и владельца.
