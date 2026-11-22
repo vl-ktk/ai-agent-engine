@@ -1,5 +1,21 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**Текущий шаг, 22.11.2026 — WEB-18 durable pre-click journal, SOURCE ONLY.**
+`ai_agent_engine/chatgpt_web_temporal_journal.py` хранит scoped попытку в
+отдельной приватной SQLite (0700 каталог / 0600 файл, Linux flock,
+`synchronous=FULL`, owner/inode/schema/integrity check), без prompt/response
+текстов и секретов. Однократный переход `ARMED → UNKNOWN_SEND` фиксируется
+**до возможного клика**; ошибка клика/краш не приводит к retry; `CANDIDATE`
+никогда не считается provider ACK, `HOLD` не снимается. В
+`tests/test_chatgpt_web_web18_temporal_journal.py` — 13 offline тестов,
+включая настоящий `os._exit(37)` и повторный процесс: PASS; общий regression
+**1598 OK (3 skipped) / 61.774s**. Нет вызова CDP/Send/Netcup/TaskInbox, изменений
+production `0.3.11a0`, task SQLite v14, вкладок и черновиков. Live rollback
+release: `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+Следующий открытый шаг всё ещё WEB-18: доказать реальные message boundaries,
+получить независимый `POLICY_GO` и только затем отдельно решать live gate;
+`TECH_GO/POLICY_GO/INTEGRATION_GO` отсутствуют, WEB-18 `[ ] PARTIAL`.
+
 ## Источник и результат
 
 - Источник истины `vl-ktk/ai-agent-engine`, ветка `main`. Задача владельца: WEB-18; не трогать чужие части, рабочую SQLite и production controller, не отправлять новые ChatGPT сообщения, не читать/копировать browser credentials.

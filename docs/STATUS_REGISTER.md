@@ -1,5 +1,14 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — durable pre-click journal, SOURCE ONLY:**
+`SQLiteTemporalSendJournal` отдельно от task DB записывает scope, hashes и
+одноразовую попытку. `UNKNOWN_SEND` коммитится **до** потенциального Send;
+повторная выдача попытки запрещена даже после `os._exit(37)` и перезапуска.
+`CANDIDATE` не становится provider ACK, `HOLD` необратим. 13 новых offline
+тестов и полный regression **1598 OK (3 skipped) / 61.774s**; реального CDP/ChatGPT Send,
+TaskInbox ACK, Netcup deploy или изменения production/рабочей SQLite нет.
+WEB-18 `[ ] PARTIAL`; реальные границы сообщений и `POLICY_GO` не доказаны.
+
 **WEB-18, 22.11.2026 — source-only DOM snapshot collector:** реализован один
 атомарный синтетический DOM read (без live browser), hash-only сериализация
 контейнеров/редактора и строгая валидация результата в `TemporalFrame`.

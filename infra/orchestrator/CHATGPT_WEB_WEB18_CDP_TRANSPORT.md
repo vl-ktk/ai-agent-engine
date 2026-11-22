@@ -295,3 +295,24 @@ ChatGPT. Свидетельства владельца о ранее получ�
 boundary proof. Реальный Chromium не запускали, никакого браузерного
 подключения/Send/ответа/TaskInbox ACK нет. Без нового independently-proven
 boundary contract и отдельного `POLICY_GO` нет разрешённого live integration.
+
+### Durable pre-click SQLite journal (source-only follow-up)
+
+`ai_agent_engine/chatgpt_web_temporal_journal.py` — отдельный, не подключённый
+к CDP/TaskInbox Linux-only слой сохранения одноразового Send intent. Точный
+trusted owner/project/agent/task и уникальные conversation/attempt SHA хранятся
+в SQLite вне рабочей task DB; baseline сериализуется **только в SHA-256**.
+Каталог 0700, файл 0600, `flock` на всё время владения, проверка inode/schema,
+`synchronous=FULL`. На подготовке записывается `ARMED`, непосредственно **до**
+любого будущего внешнего клика отдельный caller обязан выполнить и дождаться
+commit `begin_send_attempt → UNKNOWN_SEND`. Повтор даже из оставшегося `ARMED`
+после crash/restart запрещён, автоматического повторного Send нет. После
+доказанного temporal settle можно записать `CANDIDATE` (но не ACK) либо sticky
+`HOLD`; ни одна запись не даёт новую попытку или право на live extraction.
+
+`tests/test_chatgpt_web_web18_temporal_journal.py`: 13 offline тестов,
+включая `os._exit(37)` между journal commit и имитированным click,
+повторные процессы, дубли scope/attempt, wrong identity, file permissions,
+symlink/hardlink, неизвестную схему и отсутствие raw response/prompt в DB.
+Эта ветвь **не внедрена** в живой transport, не даёт `TECH_GO/POLICY_GO` и не
+решает проблему отсутствия independently-proven message boundaries.
