@@ -139,3 +139,16 @@ DOM-сообщений `user/assistant`, document ready и challenge title. То
 conversation URL повторно сверяется после ожидания; никакой сырой текст или
 URL не покидают browser process. PIN подтверждается только прежним строгим
 правилом отдельных user/assistant DOM-ролей, не по двум совпадениям в body.
+
+Live owner-admin [#45016191559](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45016191559)
+подтвердил `content_wait_met=true` (известный prompt и минимум 2 появления
+ACK в видимом `body.innerText`), но затем URL стал отличаться от исходного.
+Поэтому текстовые узлы/роли не читались, `conversation_pin_verified=false`;
+временная вкладка закрыта, две исходные вкладки и drafts сохранились.
+Следующая source-only ревизия возвращает **только** enum класса конечного URL,
+логическое равенство chat UUID с исходным разрешённым target и SHA-256
+узнаваемого same-chat canonical URL. Запрещено печатать URL, UUID, query,
+fragment или содержимое переписки. Доступ к DOM только если конечный URL
+содержит **тот же chat UUID** и допустимый project/global route; другие
+разговоры/проекты — HOLD без чтения. Даже тот же chat под global URL не даёт
+автоматически `conversation_pin_verified` для project-scoped адаптера.

@@ -23,6 +23,10 @@ CHAT = ("https://chatgpt.com/g/" + PROJECT +
         "-ai-agent-engine/c/12345678-1234-1234-1234-123456789abc")
 OTHER = ("https://chatgpt.com/g/" + PROJECT +
          "-ai-agent-engine/c/12345678-1234-1234-1234-123456789abd")
+GLOBAL = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc"
+ALIAS = ("https://chatgpt.com/g/" + PROJECT +
+         "-renamed/c/12345678-1234-1234-1234-123456789abc")
+OTHER_PROJECT = "https://chatgpt.com/g/another-project/c/12345678-1234-1234-1234-123456789abc"
 
 
 class Editor:
@@ -95,13 +99,14 @@ class TempPage:
         assert "WEB18_OK_7f4e97d3c218" in expression
         assert "This is an authorized one-message connection check" in expression
         self.context.content_wait_count += 1
-        if self.context.redirect_after_wait:
-            self.url = OTHER
+        if self.context.redirect_after_wait_url is not None:
+            self.url = self.context.redirect_after_wait_url
         if self.context.wait_timeout:
             raise TimeoutError("simulated content wait timeout")
 
     def evaluate(self, expression):
         assert "WEB18_OK_7f4e97d3c218" in expression
+        self.context.evaluate_count += 1
         return {"main_visible": True,
                 "known_prompt_visible": self.context.text_nodes_present,
                 "user_role_visible": self.context.user_role_present,
@@ -135,19 +140,21 @@ class Context:
                  navigation_error=False, close_error=False,
                  redirect_after_wait=False, wait_timeout=False,
                  text_nodes_present=True, body_prompt_present=True,
-                 body_marker_count=2):
+                 body_marker_count=2, redirect_after_wait_url=None):
         self.reply_present = reply_present
         self.user_role_present = user_role_present
         self.assistant_role_present = assistant_role_present
         self.redirect = redirect
         self.navigation_error = navigation_error
         self.close_error = close_error
-        self.redirect_after_wait = redirect_after_wait
+        self.redirect_after_wait_url = (OTHER if redirect_after_wait
+                                        else redirect_after_wait_url)
         self.wait_timeout = wait_timeout
         self.text_nodes_present = text_nodes_present
         self.body_prompt_present = body_prompt_present
         self.body_marker_count = body_marker_count
         self.content_wait_count = 0
+        self.evaluate_count = 0
         self.pages = [OriginalPage("https://chatgpt.com/"),
                       OriginalPage("https://chatgpt.com/g/" + PROJECT +
                                    "-ai-agent-engine", entries)]
@@ -199,6 +206,11 @@ class PinnedAckTests(unittest.TestCase):
         self.assertTrue(record["separate_ack_visible"])
         self.assertTrue(record["assistant_role_visible"])
         self.assertTrue(record["content_wait_met"])
+        self.assertEqual(record["initial_route_class"], "pinned")
+        self.assertEqual(record["final_route_class"], "pinned")
+        self.assertEqual(record["final_url_sha256"], hashlib.sha256(CHAT.encode()).hexdigest())
+        self.assertTrue(record["same_chat_final"])
+        self.assertTrue(record["url_stable_for_read"])
         self.assertTrue(record["body_prompt_present"])
         self.assertEqual(record["body_marker_occurrences"], 2)
         self.assertTrue(record["originals_preserved"])
@@ -233,8 +245,50 @@ class PinnedAckTests(unittest.TestCase):
                                 redirect_after_wait=True)
         self.assertFalse(record["url_stayed_pinned"])
         self.assertFalse(record["known_prompt_visible"])
+        self.assertEqual(record["final_route_class"], "different_conversation")
+        self.assertEqual(record["final_url_sha256"], "")
+        self.assertEqual(context.evaluate_count, 0)
         self.assertTrue(record["temporary_closed"])
         self.assertEqual(len(context.pages), 2)
+
+    def test_same_id_canonical_routes_are_classified_without_becoming_pins(self):
+        for url, expected in ((GLOBAL, "same_global_conversation"),
+                              (ALIAS, "same_project_variant"),
+                              (CHAT + "/", "same_project_variant")):
+            with self.subTest(expected=expected):
+                record, context = probe([(CHAT, "Exact Token Reply")],
+                                        redirect_after_wait_url=url)
+                self.assertTrue(record["content_wait_met"])
+                self.assertTrue(record["same_chat_final"])
+                self.assertTrue(record["url_stable_for_read"])
+                self.assertFalse(record["url_stayed_pinned"])
+                self.assertEqual(record["final_route_class"], expected)
+                self.assertEqual(record["final_url_sha256"],
+                                 hashlib.sha256(url.encode()).hexdigest())
+                self.assertTrue(record["known_prompt_visible"])
+                self.assertEqual(context.evaluate_count, 1)
+                self.assertTrue(record["temporary_closed"])
+                self.assertEqual(len(context.pages), 2)
+
+    def test_unknown_and_other_project_redirects_do_not_read_content(self):
+        for url, expected in ((OTHER_PROJECT, "same_other_project"),
+                              ("https://chatgpt.com/", "home"),
+                              ("https://chatgpt.com/g/" + PROJECT + "-ai-agent-engine",
+                               "project_landing"),
+                              ("https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc?x=1",
+                               "parameters_present"),
+                              ("https://untrusted.example/c/12345678-1234-1234-1234-123456789abc",
+                               "foreign_origin")):
+            with self.subTest(expected=expected):
+                record, context = probe([(CHAT, "Exact Token Reply")],
+                                        redirect_after_wait_url=url)
+                self.assertTrue(record["content_wait_met"])
+                self.assertEqual(record["final_route_class"], expected)
+                self.assertEqual(record["final_url_sha256"], "")
+                self.assertFalse(record["same_chat_final"])
+                self.assertEqual(context.evaluate_count, 0)
+                self.assertTrue(record["temporary_closed"])
+                self.assertEqual(len(context.pages), 2)
 
     def test_wrong_hash_or_multiple_title_matches_cannot_navigate(self):
         for entries in (
@@ -271,6 +325,8 @@ class PinnedAckTests(unittest.TestCase):
     def test_redirect_is_hold_and_closed(self):
         record, context = probe([(CHAT, "Exact Token Reply")], redirect=True)
         self.assertFalse(record["url_stayed_pinned"])
+        self.assertEqual(record["initial_route_class"], "different_conversation")
+        self.assertEqual(context.content_wait_count, 0)
         self.assertTrue(record["temporary_closed"])
         self.assertEqual(len(context.pages), 2)
 
@@ -290,6 +346,11 @@ class PinnedAckTests(unittest.TestCase):
         bad = {**record, "temporary_closed": 1}
         with self.assertRaises(RuntimeError):
             mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps(bad))
+        for bad in ({**record, "final_route_class": "https://chatgpt.com/secret"},
+                    {**record, "final_url_sha256": CHAT},
+                    {**record, "final_route_class": "home", "final_url_sha256": "f" * 64}):
+            with self.assertRaises(RuntimeError):
+                mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps(bad))
 
 
 if __name__ == "__main__":

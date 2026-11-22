@@ -29,12 +29,20 @@ CHILD_BOOLS = frozenset({
     "drafts_after", "shapes_preserved", "urls_preserved",
     "content_wait_met", "document_ready", "main_prompt_present",
     "body_prompt_present", "challenge_title_visible",
+    "same_chat_final", "url_stable_for_read",
 })
 CHILD_COUNTS = frozenset({"before_pages", "after_pages", "pinned_candidates",
                           "prompt_text_nodes", "standalone_ack_nodes",
                           "main_chars", "body_chars", "main_marker_occurrences",
                           "body_marker_occurrences", "user_role_count",
                           "assistant_role_count"})
+CHILD_ROUTE_STRINGS = frozenset({"initial_route_class", "final_route_class",
+                                "final_url_sha256"})
+ROUTE_CLASSES = frozenset({"uninspected", "pinned", "same_project_variant",
+                           "same_global_conversation", "same_other_project",
+                           "different_conversation", "project_landing", "home",
+                           "other_chatgpt", "parameters_present", "foreign_origin",
+                           "invalid_url"})
 
 
 # The whitelisted marker and known prompt prefix are compared *inside* the
@@ -52,12 +60,14 @@ bools=("one_context","originals_exact","drafts_before","unique_pinned_title",
  "assistant_role_visible","temporary_closed","originals_preserved",
  "drafts_after","shapes_preserved","urls_preserved",
  "content_wait_met","document_ready","main_prompt_present",
- "body_prompt_present","challenge_title_visible")
+ "body_prompt_present","challenge_title_visible",
+ "same_chat_final","url_stable_for_read")
 out={key:False for key in bools}
 out.update(before_pages=0,after_pages=0,pinned_candidates=0,
  prompt_text_nodes=0,standalone_ack_nodes=0,main_chars=0,body_chars=0,
  main_marker_occurrences=0,body_marker_occurrences=0,user_role_count=0,
- assistant_role_count=0)
+ assistant_role_count=0,initial_route_class="uninspected",
+ final_route_class="uninspected",final_url_sha256="")
 def classify(url):
  try:
   u=urlsplit(url)
@@ -83,6 +93,31 @@ def scoped_url(href):
    return "https://chatgpt.com"+u.path
  except ValueError:pass
  return None
+def route_state(url,target):
+ # Bounded, query-free route shape only. Never export a raw URL or chat UUID.
+ if type(url) is not str or len(url)>2048:return "invalid_url",""
+ try:
+  u=urlsplit(url)
+  if u.scheme!="https" or u.netloc!="chatgpt.com":
+   return "foreign_origin",""
+  if u.query or u.fragment:return "parameters_present",""
+  if url==target:return "pinned",pin
+  normalized=u.path[:-1] if u.path.endswith("/") and u.path!="/" else u.path
+  parts=normalized.split("/");chat_id=target.rsplit("/",1)[-1]
+  kind=""
+  if len(parts)==5 and parts[1]=="g" and parts[3]=="c" and uuid.fullmatch(parts[4]):
+   if parts[4]!=chat_id:return "different_conversation",""
+   if parts[2]==project or parts[2].startswith(project+"-"):
+    kind="same_project_variant"
+   else:return "same_other_project",""
+  elif len(parts)==3 and parts[1]=="c" and uuid.fullmatch(parts[2]):
+   if parts[2]!=chat_id:return "different_conversation",""
+   kind="same_global_conversation"
+  elif u.path=="/":return "home",""
+  elif classify(url)=="project":return "project_landing",""
+  else:return "other_chatgpt",""
+  return kind,hashlib.sha256(url.encode("ascii")).hexdigest()
+ except (UnicodeEncodeError,ValueError):return "invalid_url",""
 def draft(e):return e.evaluate("n => !!(n.textContent||'').trim()") is True
 def shape(e):return e.evaluate("n => [(n.textContent||'').length,n.childElementCount]")
 def ack_observation(page):
@@ -175,8 +210,9 @@ with sync_playwright() as p:
          temp.goto(target,wait_until="domcontentloaded",timeout=25000)
          out["temporary_navigated"]=True
          temp.locator('main').wait_for(state="visible",timeout=12000)
-         out["url_stayed_pinned"]=temp.url==target
-         if out["url_stayed_pinned"]:
+         out["initial_route_class"],_=route_state(temp.url,target)
+         allowed=("pinned","same_project_variant","same_global_conversation")
+         if out["initial_route_class"] in allowed:
           # Wait for actual known content, not just a visible page shell.
           # The predicate returns only a boolean; raw page text stays in Chromium.
           try:
@@ -188,8 +224,13 @@ with sync_playwright() as p:
            out["content_wait_met"]=True
           except Exception:
            pass
-          out["url_stayed_pinned"]=temp.url==target
-          if out["url_stayed_pinned"]:
+          inspected_url=temp.url
+          route_class,route_sha=route_state(inspected_url,target)
+          out["final_route_class"]=route_class
+          out["final_url_sha256"]=route_sha
+          out["same_chat_final"]=route_class in allowed
+          out["url_stayed_pinned"]=inspected_url==target
+          if out["same_chat_final"]:
            response=ack_observation(temp)
            if (type(response) is dict and set(response)=={
               "main_visible","known_prompt_visible","user_role_visible","separate_ack_visible",
@@ -207,7 +248,15 @@ with sync_playwright() as p:
                "prompt_text_nodes","standalone_ack_nodes","main_chars","body_chars",
                "main_marker_occurrences","body_marker_occurrences",
                "user_role_count","assistant_role_count"))):
-            out.update(response)
+            if temp.url==inspected_url:
+             out["url_stable_for_read"]=True
+             out.update(response)
+            else:
+             out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
+             out["same_chat_final"]=out["final_route_class"] in allowed
+             out["url_stayed_pinned"]=temp.url==target
+         else:
+          out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
         except Exception:
          # No retry, no unknown-effect resend; cleanup still runs.
          pass
@@ -241,17 +290,24 @@ def module(name: str):
 def parse_child(value: str) -> dict:
     marker = "WEB18_PINNED_ACK_CHILD "
     if (type(value) is not str or not value.startswith(marker)
-            or len(value) > 1500 or value.count("\n") > 1):
+            or len(value) > 1900 or value.count("\n") > 1):
         raise RuntimeError("untrusted pinned ACK metadata; HOLD")
     try:
         doc = json.loads(value.removeprefix(marker))
     except (TypeError, ValueError):
         raise RuntimeError("invalid pinned ACK metadata; HOLD") from None
-    if (type(doc) is not dict or set(doc) != CHILD_BOOLS | CHILD_COUNTS
+    if (type(doc) is not dict or set(doc) != CHILD_BOOLS | CHILD_COUNTS | CHILD_ROUTE_STRINGS
             or any(type(doc[key]) is not bool for key in CHILD_BOOLS)
             or any(type(doc[key]) is not int or not 0 <= doc[key] <=
                    (9999 if key in {"main_chars", "body_chars"} else 99)
-                   for key in CHILD_COUNTS)):
+                   for key in CHILD_COUNTS)
+            or any(type(doc[key]) is not str or doc[key] not in ROUTE_CLASSES
+                   for key in ("initial_route_class", "final_route_class"))
+            or type(doc["final_url_sha256"]) is not str
+            or (re.fullmatch(r"[0-9a-f]{64}", doc["final_url_sha256"]) is None
+                if doc["final_route_class"] in {"pinned", "same_project_variant",
+                                                 "same_global_conversation"}
+                else doc["final_url_sha256"] != "")):
         raise RuntimeError("unsafe pinned ACK metadata shape; HOLD")
     return doc
 
@@ -295,6 +351,7 @@ def main() -> None:
     observed = (intact and record["unique_pinned_title"]
                 and record["temporary_created"] and record["temporary_navigated"]
                 and record["temporary_closed"] and record["url_stayed_pinned"]
+                and record["url_stable_for_read"] and record["same_chat_final"]
                 and record["main_visible"] and record["known_prompt_visible"]
                 and record["user_role_visible"]
                 and record["separate_ack_visible"] and record["assistant_role_visible"]
@@ -303,6 +360,16 @@ def main() -> None:
     print("WEB18_PINNED_ACK " + json.dumps({
         "status": "PINNED_TEST_CHAT_OBSERVED" if observed else "PINNED_ACK_HOLD",
         **record, "conversation_pin_verified": observed,
+        "same_chat_ack_roles_observed": bool(
+            intact and record["unique_pinned_title"]
+            and record["temporary_created"] and record["temporary_navigated"]
+            and record["temporary_closed"] and record["same_chat_final"]
+            and record["url_stable_for_read"] and record["main_visible"]
+            and record["known_prompt_visible"]
+            and record["user_role_visible"] and record["separate_ack_visible"]
+            and record["assistant_role_visible"]
+            and record["prompt_text_nodes"] >= 1
+            and record["standalone_ack_nodes"] >= 1),
         "model_effort_live_verified": False,
         "task_inbox_delivery_verified": False,
         "browser_send": False, "originals_not_navigated": True,
