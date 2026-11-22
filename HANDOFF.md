@@ -1,5 +1,65 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18, 22.11.2026 — browser task agent bridge, SOURCE ONLY.**
+После публикации источника `8b5ca9ccf9db40883c00a64b60499224bd88db91`
+(GitHub main подтверждён) следующий source-only контракт интегрирует
+универсальный BrowserOperator с фактическим `Agent`/`ToolRegistry` и
+RUNNING `TaskInbox`, не копируя второй агентный цикл. Новый
+`ai_agent_engine/task_browser_tools.py` + тесты: 15 типизированных
+семантических text tools, `EXECUTE_TOOL` для каждого вызова и вложенный
+durable `EXTERNAL_REQUEST` только на эффект; дополнительный
+owner-approved exact URL project prefix, shared process-level browser
+profile lease через существующий `WorkspaceRoot.acquire`/POSIX `flock`,
+HOLD на другой worker/project, stale assignment/task, отказ второго
+контроллера даже до подключения. `browser_screenshot`/`visual_click`
+остаются в низкоуровневом API, поскольку текущий Agent tool interface
+текстовый, image-capable loop не готов.
+Синтетический `FakeModel` прошёл Agent → Open Tab → Snapshot → Final,
+реальный grant/audit SQLite PASS, без TaskInbox ACK. Открытый критический
+пункт: live/disposable Chrome на Netcup/CI, image-capable tool transport,
+WEB-18 technical/policy gates; никакой ChatGPT Web Send, customer data,
+production или новая платная модель не использовались. Исходная версия
+`0.3.44a0`, production последний подтверждённый `0.3.11a0`, rollback
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+**9 новых offline проверок** (2 URL-scope + 7 Agent/SQLite/browser lease);
+весь репозиторий **1728 tests OK, 4 skipped, 70.926s**, `compileall` PASS,
+wheel `ai_agent_engine-0.3.44a0` PASS. GitHub source SHA/CI — отдельно
+после публикации. WEB-18 `[ ] PARTIAL`, 7.11 остаётся открытым.
+
+**WEB-18, 22.11.2026 — смена фокуса владельцем на full-browser control,
+универсальный оператор SOURCE ONLY.** GitHub `main` на старте этой работы
+`39c3a2e59a5d594bd02b21332ffb715f10ab4b8c` (сверен с remote),
+рабочая Netcup production по последнему подтверждённому live состоянию
+`0.3.11a0`, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+Дополнительно изучены официальные Playwright MCP, Browser Harness,
+Chrome DevTools MCP, Browser Use, agent-browser, Stagehand, Crawl4AI,
+OpenAI Computer Use. **Выбор:** переиспользовать установленный Python
+Playwright/CDP и semantics готовых MCP инструментов, не добавлять второй
+LLM/браузер/платный API. Новый `ai_agent_engine/browser_operator.py`
+(`0.3.43a0` исходника) реализует **17 AI tool calls** для вкладок,
+навигации, AX snapshot, скриншота, семантических действий и однократного
+визуального клика, JSON tool schemas, owner-approved HTTPS hosts, защиту
+исходных вкладок, default-deny, независимый `POLICY_HOLD` для ChatGPT.
+`task_permission_browser_runner` связывает внешние браузерные эффекты
+со scoped `TaskPermissionGate.run(EXTERNAL_REQUEST)` с durable SQLite
+аудитом **до** действия и запретом двойного исполнения.
+**22 изолированных теста** нового слоя, включая настоящую SQLite grant/deny,
+PASS; полный локальный регресс **1719 tests OK, 4 skipped, 71.733s**;
+`compileall`, public source/workflow boundary проверки PASS;
+wheel **`ai_agent_engine-0.3.43a0`** собран, новый модуль внутри проверен.
+Исходная GitHub-публикация и GitHub CI указываются отдельно после push.
+В executor system Chromium не запускается:
+`socket() failed: Operation not permitted`, bundled shell не установлен.
+Действующий GPT `CDPBrowserPort` и его Send не менялись; реального Netcup
+attachment, E2E, API-платежей и production deploy не было. Осталось:
+отдельный disposable live Chromium тест на доступном Netcup/CI, включение
+этого инструмента в task worker с exclusive browser lease, подтверждение
+`TECH_GO/POLICY_GO` и отдельное авторство/ACK для ChatGPT Web. Ни при каких
+обстоятельствах не повышать HTTP/TaskInbox ACK из клика или AX наблюдения.
+Документация: [WEB18_BROWSER_OPERATOR.md](./infra/orchestrator/WEB18_BROWSER_OPERATOR.md).
+**WEB-18 `[ ] PARTIAL`**, 7.11 не закрыт, следующие пункты не начинать.
+
 **WEB-18, 22.11.2026 — доказана первичная причина native AX/CDP HOLD, editor selector SOURCE ONLY.**
 [Owner-admin #45056348977](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45056348977)
 (pinned request `0c6c9b2a07713edf6ee55bbdf5ba75cf48b234bd`, source
