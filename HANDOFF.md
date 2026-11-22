@@ -1,5 +1,41 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18, 22.11.2026 — ChatGPT MCP browser bridge, SOURCE ONLY.**
+После сверки GitHub main baseline `3561a76acb85a25ef21467dd65e136b43a0bc149`
+и [CI #45066660140](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45066660140)
+(Linux Python 3.11/3.12/3.13 PASS, disposable real Chromium + wheel PASS,
+Windows FAIL старой POSIX-only части) выбран **прямой официальный MCP-путь**
+подключения browser tools к обычному чату ChatGPT — **без обязательной
+локальной AI-модели и без платного inference API**. MCP SDK v2.3.0 optional;
+новый `browser_chatgpt_mcp.py`: 15 scoped browser text tools,
+`browser_observe` с настоящим MCP PNG, `browser_visual_click` по одному
+внутреннему fresh screenshot token. Сам браузер + Playwright создаются
+в одном persistent single-worker thread; отдельный durable
+`EXTERNAL_REQUEST` перед выдачей приватного PNG модели, scope/lease/grants
+остаётся у существующего `TaskBrowserTools`. При отмене/неизвестном исходе
+дальнейшие вызовы HOLD без скрытого повтора. Ни один инструмент не ставит
+TaskInbox ACK и не открывает ChatGPT Web Send.
+
+Новый Python MCP client→server offline protocol: **7 tests PASS**;
+полный повторный локальный регресс **1753 tests OK (6 skipped) / 69.872 s**;
+`compileall`, public-source scan, workflow boundaries и staged diff PASS;
+wheel **`ai_agent_engine-0.3.47a0-py3-none-any.whl`** PASS, MCP bridge
+включён в пакет. Добавлен opt-in **disposable real Chromium E2E через
+фактический MCP image tool**, будет запущен CI Ubuntu package-build,
+пока **PENDING до публикации и GitHub run**. Источник `0.3.47a0` —
+новый коммит после проверки/push. В production изменений нет: последний
+подтверждённый `0.3.11a0`, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
+**Открытый блокер WEB-18:** MCP listener, OAuth/tunnel, конкретная
+owner-authorized RUNNING task и настоящая CDP browser session **не
+подключены/не проверены**; custom MCP plugin в пользовательском ChatGPT
+не установлен. Из исходника нельзя выводить автономную работу GPT,
+безлимитное subscription inference, смену GPT Projects или
+`TECH_GO/POLICY_GO`. ChatGPT Web consumer Send/ACK остаётся отдельным
+`POLICY_HOLD`. Продолжать WEB-18 с безопасной authenticated live MCP
+приёмки; не начинать 7.12 и не менять рабочие вкладки без live gate.
+
 **WEB-18, 22.11.2026 — локальный vision-model wire adapter, SOURCE ONLY.**
 Source baseline `529d087f6095fd19d4959146bc7099e4da5f7504`,
 GitHub [Actions #45064129507](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45064129507):
