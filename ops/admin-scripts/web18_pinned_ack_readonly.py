@@ -30,6 +30,7 @@ CHILD_BOOLS = frozenset({
     "content_wait_met", "document_ready", "main_prompt_present",
     "body_prompt_present", "challenge_title_visible",
     "same_chat_final", "url_stable_for_read",
+    "structure_safely_observed", "prompt_before_ack", "same_turn_container",
 })
 CHILD_COUNTS = frozenset({"before_pages", "after_pages", "pinned_candidates",
                           "prompt_text_nodes", "standalone_ack_nodes",
@@ -43,6 +44,18 @@ ROUTE_CLASSES = frozenset({"uninspected", "pinned", "same_project_variant",
                            "different_conversation", "project_landing", "home",
                            "other_chatgpt", "parameters_present", "foreign_origin",
                            "invalid_url"})
+STRUCT_TAGS = frozenset({"main", "article", "section", "div", "p", "span",
+                         "li", "ul", "ol", "pre", "code", "button", "other"})
+STRUCT_ROLES = frozenset({"article", "group", "listitem", "paragraph",
+                          "button", "heading", "region", "textbox",
+                          "presentation", "none", "other"})
+STRUCT_HINTS = frozenset({"conversation-turn", "message", "markdown",
+                          "assistant", "user", "chat", "thread",
+                          "response", "text", "none"})
+CLASS_HINTS = frozenset({"markdown", "prose", "group", "relative", "whitespace",
+                         "text", "assistant", "user"})
+CHAIN_FIELDS = frozenset({"tag", "role", "testid_hint", "class_hints",
+                          "child_elements"})
 
 
 # The whitelisted marker and known prompt prefix are compared *inside* the
@@ -62,12 +75,14 @@ bools=("one_context","originals_exact","drafts_before","unique_pinned_title",
  "content_wait_met","document_ready","main_prompt_present",
  "body_prompt_present","challenge_title_visible",
  "same_chat_final","url_stable_for_read")
+bools+=("structure_safely_observed","prompt_before_ack","same_turn_container")
 out={key:False for key in bools}
 out.update(before_pages=0,after_pages=0,pinned_candidates=0,
  prompt_text_nodes=0,standalone_ack_nodes=0,main_chars=0,body_chars=0,
  main_marker_occurrences=0,body_marker_occurrences=0,user_role_count=0,
  assistant_role_count=0,initial_route_class="uninspected",
- final_route_class="uninspected",final_url_sha256="")
+ final_route_class="uninspected",final_url_sha256="",
+ prompt_chain=[],reply_chain=[])
 def classify(url):
  try:
   u=urlsplit(url)
@@ -164,6 +179,56 @@ def ack_observation(page):
    user_role_count:Math.min(99,document.querySelectorAll('[data-message-author-role="user"]').length),
    assistant_role_count:Math.min(99,document.querySelectorAll('[data-message-author-role="assistant"]').length)};
  }""")
+def structure_observation(page):
+ return page.evaluate("""() => {
+  const main=document.querySelector('main');
+  const token='WEB18_OK_7f4e97d3c218';
+  const prompt='This is an authorized one-message connection check';
+  const empty={structure_safely_observed:false,prompt_before_ack:false,
+   same_turn_container:false,prompt_chain:[],reply_chain:[]};
+  if(!main)return empty;
+  const walker=document.createTreeWalker(main,NodeFilter.SHOW_TEXT);
+  let node,count=0,requests=[],replies=[];
+  while((node=walker.nextNode()) && count++<4000){
+   const s=node.nodeValue||'';
+   if(s.includes(prompt) && s.includes(token))requests.push(node);
+   if(s.trim()===token && !node.parentElement?.closest('[contenteditable="true"]'))
+    replies.push(node);
+  }
+  if(requests.length!==1 || replies.length!==1)return empty;
+  const tags=new Set(['main','article','section','div','p','span','li',
+   'ul','ol','pre','code','button']);
+  const roles=new Set(['article','group','listitem','paragraph','button',
+   'heading','region','textbox','presentation']);
+  const hints=['conversation-turn','message','markdown','assistant','user',
+   'chat','thread','response','text'];
+  const classes=['markdown','prose','group','relative','whitespace',
+   'text','assistant','user'];
+  const chain=n=>{
+   const result=[];let e=n.parentElement;
+   while(e && result.length<12){
+    const tag=(e.tagName||'').toLowerCase();
+    const role=(e.getAttribute('role')||'').toLowerCase();
+    const testid=(e.getAttribute('data-testid')||'').toLowerCase();
+    const css=[...e.classList].map(x=>x.toLowerCase());
+    result.push({tag:tags.has(tag)?tag:'other',
+     role:!role?'none':roles.has(role)?role:'other',
+     testid_hint:hints.find(h=>testid.includes(h))||'none',
+     class_hints:classes.filter(h=>css.some(c=>c.includes(h))).slice(0,4),
+     child_elements:Math.min(99,e.childElementCount)});
+    if(e===main)break;
+    e=e.parentElement;
+   }
+   return result;
+  };
+  const turn=n=>n.parentElement?.closest('[data-testid*="conversation-turn"]');
+  const a=turn(requests[0]),b=turn(replies[0]);
+  return {structure_safely_observed:true,
+   prompt_before_ack:!!(requests[0].compareDocumentPosition(replies[0]) &
+    Node.DOCUMENT_POSITION_FOLLOWING),
+   same_turn_container:!!a && a===b,
+   prompt_chain:chain(requests[0]),reply_chain:chain(replies[0])};
+ }""")
 with sync_playwright() as p:
  browser=p.chromium.connect_over_cdp("http://127.0.0.1:9222",timeout=15000)
  out["one_context"]=len(browser.contexts)==1
@@ -251,6 +316,43 @@ with sync_playwright() as p:
             if temp.url==inspected_url:
              out["url_stable_for_read"]=True
              out.update(response)
+             if (response["known_prompt_visible"] and response["separate_ack_visible"]
+                 and response["prompt_text_nodes"]==1
+                 and response["standalone_ack_nodes"]==1):
+              structure=structure_observation(temp)
+              safe_types=(type(structure) is dict and set(structure)=={
+               "structure_safely_observed","prompt_before_ack",
+               "same_turn_container","prompt_chain","reply_chain"} and
+               all(type(structure[k]) is bool for k in (
+                "structure_safely_observed","prompt_before_ack","same_turn_container"))
+               and all(type(structure[k]) is list and len(structure[k])<=12 for k in (
+                "prompt_chain","reply_chain")) and
+               all(type(item) is dict and set(item)=={
+                 "tag","role","testid_hint","class_hints","child_elements"}
+                 and type(item["tag"]) is str and item["tag"] in (
+                  "main","article","section","div","p","span","li",
+                  "ul","ol","pre","code","button","other")
+                 and type(item["role"]) is str and item["role"] in (
+                  "article","group","listitem","paragraph","button",
+                  "heading","region","textbox","presentation","none","other")
+                 and type(item["testid_hint"]) is str and item["testid_hint"] in (
+                  "conversation-turn","message","markdown","assistant","user",
+                  "chat","thread","response","text","none")
+                 and type(item["class_hints"]) is list
+                 and len(item["class_hints"])<=4
+                 and all(type(v) is str and v in (
+                  "markdown","prose","group","relative","whitespace",
+                  "text","assistant","user") for v in item["class_hints"])
+                 and type(item["child_elements"]) is int
+                 and 0<=item["child_elements"]<=99
+                 for k in ("prompt_chain","reply_chain") for item in structure[k]))
+              if safe_types and temp.url==inspected_url:
+               out.update(structure)
+              elif temp.url!=inspected_url:
+               out["url_stable_for_read"]=False
+               out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
+               out["same_chat_final"]=out["final_route_class"] in allowed
+               out["url_stayed_pinned"]=temp.url==target
             else:
              out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
              out["same_chat_final"]=out["final_route_class"] in allowed
@@ -290,13 +392,13 @@ def module(name: str):
 def parse_child(value: str) -> dict:
     marker = "WEB18_PINNED_ACK_CHILD "
     if (type(value) is not str or not value.startswith(marker)
-            or len(value) > 1900 or value.count("\n") > 1):
+            or len(value) > 5200 or value.count("\n") > 1):
         raise RuntimeError("untrusted pinned ACK metadata; HOLD")
     try:
         doc = json.loads(value.removeprefix(marker))
     except (TypeError, ValueError):
         raise RuntimeError("invalid pinned ACK metadata; HOLD") from None
-    if (type(doc) is not dict or set(doc) != CHILD_BOOLS | CHILD_COUNTS | CHILD_ROUTE_STRINGS
+    if (type(doc) is not dict or set(doc) != CHILD_BOOLS | CHILD_COUNTS | CHILD_ROUTE_STRINGS | {"prompt_chain", "reply_chain"}
             or any(type(doc[key]) is not bool for key in CHILD_BOOLS)
             or any(type(doc[key]) is not int or not 0 <= doc[key] <=
                    (9999 if key in {"main_chars", "body_chars"} else 99)
@@ -307,7 +409,21 @@ def parse_child(value: str) -> dict:
             or (re.fullmatch(r"[0-9a-f]{64}", doc["final_url_sha256"]) is None
                 if doc["final_route_class"] in {"pinned", "same_project_variant",
                                                  "same_global_conversation"}
-                else doc["final_url_sha256"] != "")):
+                else doc["final_url_sha256"] != "")
+            or any(type(doc[key]) is not list or len(doc[key]) > 12
+                   for key in ("prompt_chain", "reply_chain"))
+            or any(type(item) is not dict or set(item) != CHAIN_FIELDS
+                   or type(item["tag"]) is not str or item["tag"] not in STRUCT_TAGS
+                   or type(item["role"]) is not str or item["role"] not in STRUCT_ROLES
+                   or type(item["testid_hint"]) is not str
+                   or item["testid_hint"] not in STRUCT_HINTS
+                   or type(item["class_hints"]) is not list
+                   or len(item["class_hints"]) > 4
+                   or any(type(v) is not str or v not in CLASS_HINTS
+                          for v in item["class_hints"])
+                   or type(item["child_elements"]) is not int
+                   or not 0 <= item["child_elements"] <= 99
+                   for key in ("prompt_chain", "reply_chain") for item in doc[key])):
         raise RuntimeError("unsafe pinned ACK metadata shape; HOLD")
     return doc
 

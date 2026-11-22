@@ -107,6 +107,23 @@ class TempPage:
     def evaluate(self, expression):
         assert "WEB18_OK_7f4e97d3c218" in expression
         self.context.evaluate_count += 1
+        if "structure_safely_observed" in expression:
+            if self.context.structure_redirect:
+                self.url = OTHER
+            chain = [
+                {"tag": "div", "role": "none", "testid_hint": "conversation-turn",
+                 "class_hints": ["group"], "child_elements": 3},
+                {"tag": "main", "role": "none", "testid_hint": "none",
+                 "class_hints": [], "child_elements": 8},
+            ]
+            if self.context.structure_malformed:
+                chain[0] = {**chain[0], "testid_hint":
+                            "conversation-turn-12345678-1234-1234-1234-123456789abc"}
+            return {"structure_safely_observed": True,
+                    "prompt_before_ack": True,
+                    "same_turn_container": False,
+                    "prompt_chain": chain,
+                    "reply_chain": [*chain]}
         return {"main_visible": True,
                 "known_prompt_visible": self.context.text_nodes_present,
                 "user_role_visible": self.context.user_role_present,
@@ -140,7 +157,8 @@ class Context:
                  navigation_error=False, close_error=False,
                  redirect_after_wait=False, wait_timeout=False,
                  text_nodes_present=True, body_prompt_present=True,
-                 body_marker_count=2, redirect_after_wait_url=None):
+                 body_marker_count=2, redirect_after_wait_url=None,
+                 structure_malformed=False, structure_redirect=False):
         self.reply_present = reply_present
         self.user_role_present = user_role_present
         self.assistant_role_present = assistant_role_present
@@ -153,6 +171,8 @@ class Context:
         self.text_nodes_present = text_nodes_present
         self.body_prompt_present = body_prompt_present
         self.body_marker_count = body_marker_count
+        self.structure_malformed = structure_malformed
+        self.structure_redirect = structure_redirect
         self.content_wait_count = 0
         self.evaluate_count = 0
         self.pages = [OriginalPage("https://chatgpt.com/"),
@@ -211,6 +231,11 @@ class PinnedAckTests(unittest.TestCase):
         self.assertEqual(record["final_url_sha256"], hashlib.sha256(CHAT.encode()).hexdigest())
         self.assertTrue(record["same_chat_final"])
         self.assertTrue(record["url_stable_for_read"])
+        self.assertTrue(record["structure_safely_observed"])
+        self.assertTrue(record["prompt_before_ack"])
+        self.assertFalse(record["same_turn_container"])
+        self.assertEqual(record["prompt_chain"][0]["testid_hint"],
+                         "conversation-turn")
         self.assertTrue(record["body_prompt_present"])
         self.assertEqual(record["body_marker_occurrences"], 2)
         self.assertTrue(record["originals_preserved"])
@@ -218,6 +243,25 @@ class PinnedAckTests(unittest.TestCase):
         self.assertEqual((record["before_pages"], record["after_pages"]), (2, 2))
         self.assertEqual(context.new_page_count, 1)
         self.assertEqual(context.content_wait_count, 1)
+        self.assertEqual(context.evaluate_count, 2)
+
+    def test_structure_rejects_raw_testid_without_export(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                structure_malformed=True)
+        self.assertFalse(record["structure_safely_observed"])
+        self.assertEqual(record["prompt_chain"], [])
+        self.assertEqual(record["reply_chain"], [])
+        self.assertTrue(record["temporary_closed"])
+        self.assertEqual(len(context.pages), 2)
+
+    def test_redirect_during_structure_probe_invalidates_read(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                structure_redirect=True)
+        self.assertFalse(record["url_stable_for_read"])
+        self.assertEqual(record["final_route_class"], "different_conversation")
+        self.assertFalse(record["structure_safely_observed"])
+        self.assertTrue(record["temporary_closed"])
+        self.assertEqual(len(context.pages), 2)
 
     def test_bounded_content_wait_timeout_returns_diagnostics_and_closes(self):
         record, context = probe([(CHAT, "Exact Token Reply")],
@@ -266,7 +310,7 @@ class PinnedAckTests(unittest.TestCase):
                 self.assertEqual(record["final_url_sha256"],
                                  hashlib.sha256(url.encode()).hexdigest())
                 self.assertTrue(record["known_prompt_visible"])
-                self.assertEqual(context.evaluate_count, 1)
+                self.assertEqual(context.evaluate_count, 2)
                 self.assertTrue(record["temporary_closed"])
                 self.assertEqual(len(context.pages), 2)
 
@@ -351,6 +395,10 @@ class PinnedAckTests(unittest.TestCase):
                     {**record, "final_route_class": "home", "final_url_sha256": "f" * 64}):
             with self.assertRaises(RuntimeError):
                 mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps(bad))
+        bad = {**record, "prompt_chain": [{**record["prompt_chain"][0],
+                                            "testid_hint": "secret-uuid"}]}
+        with self.assertRaises(RuntimeError):
+            mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps(bad))
 
 
 if __name__ == "__main__":

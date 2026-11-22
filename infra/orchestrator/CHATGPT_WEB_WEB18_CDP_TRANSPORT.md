@@ -164,3 +164,13 @@ Live [#45018815838](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45018
 проверка санитизированных предков двух известных text-node и их порядка,
 потом staged аттестация новой разметки и canonical project URL; raw content,
 URL/UUID/credentials не выводить, чужие чаты и production не трогать.
+
+Для этого следующая source-only ревизия добавляет **один** разрешённый
+`structure_observation` только при ровно одном original-prompt-node и одном
+standalone-ACK-node на том же chat UUID. В Chromium строятся не более 12
+предков для каждого узла; наружу выходят лишь категории tag/role/testid
+family/class family и ограниченные счётчики дочерних элементов, а также
+относительный порядок двух узлов. Значения атрибутов/тексты/UUID/URL
+не экспортируются; родитель Python строго проверяет whitelist enum.
+Это диагностические признаки, **не автоматическое доказательство assistant
+role**, и не разрешение на новый Send или promoted adapter.
