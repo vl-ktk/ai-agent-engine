@@ -1,5 +1,31 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — CDP DOMSnapshot+AX linking (SOURCE ONLY):**
+Встроен `chatgpt_web_temporal_cdp.py`: две нативные read-only CDP операции
+на уже выделенной Playwright Page между hash-only DOM наблюдениями,
+strict join через Chrome backend DOM IDs только внутри `main`, SHA структуры
+и фиксированные счётчики вместо raw текста/URL/атрибутов/ID. 16 новых
+synthetic unit tests PASS; полный локальный регресс **1689 tests OK,
+4 skipped**, compileall, public-source/workflow check, wheel PASS;
+CI нового коммита проверить после публикации. Отбор технологий
+(Playwright MCP, browser-use, Steel, AgentQL, Stagehand, Crawl4AI,
+Puppeteer, CDP) см. [WEB18_BROWSER_TECH_REVIEW](./WEB18_BROWSER_TECH_REVIEW.md).
+Модель/автор/целый ответ/GPT ACK не подтверждены, TaskInbox не подключён;
+нет нового Send, production deployment и платных API. WEB-18 `[ ] PARTIAL`.
+
+**WEB-18, 22.11.2026 — live после AX parser HOLD:**
+[owner-admin #45050381280](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45050381280)
+1673 tests PASS, скрипт остановился на `unsafe WEB-18 AX child metadata`;
+этот лог **не доказывает AX result или cleanup**. Отдельно
+[no-click #45050671837](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45050671837)
+SUCCESS: ровно две исходные вкладки до/после, обе непустые черновые
+области, те же URL, никакого click/Send, popup закрыты; bytewise draft
+равенство не проверено. `MODEL_BUTTON_HOLD` только из-за другого home
+model label, не потери вкладки. GitHub Linux 3.11/3.12/3.13 и wheel PASS,
+Windows CI-WIN-001 FAIL. Production `0.3.11a0`, rollback
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`. Нужна безопасная
+диагностика parent parser HOLD, затем read-only CDP acceptance.
+
 **WEB-18, 22.11.2026 — первый Netcup AX/DOM gate STOP до браузера:**
 [owner-admin #45049834101](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45049834101)
 прошёл immutable request, исходник, 1672 runner unittest и wheel,

@@ -1,5 +1,51 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18, 22.11.2026 — расширенное изучение готовых browser-технологий и native CDP join, SOURCE ONLY.**
+Проверены upstream Microsoft Playwright, Chrome CDP DOMSnapshot/Accessibility,
+browser-use enhanced snapshot, Puppeteer, Steel Browser, AgentQL, Stagehand,
+Crawl4AI, MutationObserver и сетевые события. Отдельный MCP/AI crawler
+не добавляли: у нас уже работает Chrome+Playwright, а UI extraction не
+доказывает автора/однократный Send. Из официального Chrome CDP взят более
+полезный механизм: **сопоставление `backendDOMNodeId` AX и `backendNodeId`
+DOMSnapshot**. Новый независимый `chatgpt_web_temporal_cdp.py` выполняет на
+уже переданной Playwright Page hash-only DOM → 2 read-only CDP calls →
+hash-only DOM, сверяет границы окна и выводит только hash структурной
+топологии плюс whitelisted ограниченные счётчики ролей/листов. Приватные
+строки, URL и CDP IDs в логах отсутствуют; ни role proof, ни GPT/TaskInbox
+ACK, ни реального Send. 16 синтетических тестов нового модуля PASS;
+полный локальный regression **1 689 tests OK, 4 skipped, 68.831 s**,
+`compileall`, public-source/workflow boundary checks и сборка wheel PASS.
+Новый Python-модуль включён в wheel `0.3.42a0`, но пакет **не установлен**
+в production; CI нового коммита проверить после публикации.
+**CDP live пока не проверен**.
+Подробный технический выбор и первоисточники в
+`docs/WEB18_BROWSER_TECH_REVIEW.md`. Production прежний `0.3.11a0`,
+rollback release `0e04af007375d82daf8f7d3b36c71abb0c784e0b`;
+WEB-18 `[ ] PARTIAL`, `TECH_GO/POLICY_GO/INTEGRATION_GO` отсутствуют.
+
+**Последние живые Netcup результаты WEB-18, 22.11.2026.**
+Исправленный AX owner-admin
+[#45050381280](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45050381280)
+по source `7367ba803da44e88823f242fc5af2597eb40d7e4` и request
+`667e17fcb587e1b27700ab77402492f35f8a950d` выполнил 1673 runner
+unittest PASS и дошёл до read-only AX child, но parent завершился
+`unsafe WEB-18 AX child metadata`; не заявлять AX proof или подтверждённый
+cleanup по этому логу. Поэтому **не повторяли создание временной вкладки**.
+Отдельный существующий no-click/no-navigation inventory
+[#45050671837](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45050671837)
+по request `7ab343e185109e56a310c411ab07d9d444ea49c6` завершился SUCCESS:
+`before_count=after_count=2`, `one_context=true`, `exact_original_tabs=true`,
+оба редактора непусты, `tabs_preserved=urls_preserved=true`, оба popup закрыты,
+`browser_send=browser_click=false`, `production_unchanged=true`.
+`MODEL_BUTTON_HOLD` ожидаем из-за главной кнопки не-`Instant` (давний UI
+факт), это **не** отказ сохранности двух tabs. Содержание черновиков bytewise
+не сверяли, рабочую SQLite не читали/не меняли. Последний CI
+[#45050671856](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45050671856):
+Linux Python 3.11/3.12/3.13 и wheel PASS, Windows 3.12 прежний `CI-WIN-001`
+FAIL. Следующий этап — устранить AX metadata HOLD source-only с
+отрицательными тестами, затем отдельно разрешённый staged CDP live probe;
+никакого Send/retry/production.
+
 **WEB-18, 22.11.2026 — исправление первого Netcup gate, SOURCE ONLY.**
 Первый immutable owner-admin
 [#45049834101](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45049834101)

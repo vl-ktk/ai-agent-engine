@@ -1,5 +1,28 @@
 # AI Agent Engine — единый план реализации
 
+**Текущий WEB-18 от 22.11.2026 — CDP structural join, SOURCE ONLY:**
+дополнительно изучены Steel Browser, AgentQL, browser-use CDP snapshot,
+Puppeteer, Playwright MCP, Chrome CDP AX/DOMSnapshot и MutationObserver.
+Новый `chatgpt_web_temporal_cdp.py` встроил **готовые штатные команды
+Chrome** `Accessibility.getFullAXTree` и `DOMSnapshot.captureSnapshot`
+без новой библиотеки/сервиса; их node IDs строго связываются под `main`.
+Есть 16 offline mock-тестов на дубль, дрейф, scope, утечку, author-spoof,
+timeout/отсоединение, только структурный SHA и counts; полный локальный
+регресс **1689 OK (4 skipped)**, wheel и source-boundary PASS. Нового Send,
+role/ACK, live CDP или production deploy не было. Исходники и выбор
+записаны в [обзоре](./docs/WEB18_BROWSER_TECH_REVIEW.md).
+**Последний Netcup:** owner AX
+[#45050381280](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45050381280)
+HOLD `unsafe child metadata` после 1673 runner tests; независимая
+read-only проверка [#45050671837](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45050671837)
+подтвердила 2 исходные вкладки, 2 непустых черновика, URL сохранены,
+Send/click=false; bytewise drafts не сверены. `WEB-18 [ ] PARTIAL`,
+`TECH_GO/POLICY_GO/INTEGRATION_GO` отсутствуют, production `0.3.11a0`,
+rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+Следующее — source-only безопасная AX metadata диагностика, затем
+отдельный native CDP Netcup read-only gate при проверенных исходниках;
+никогда не подменять этот факт внедрением в рабочий контроллер.
+
 **Netcup WEB-18 AX/DOM gate, 22.11.2026 — первая попытка остановилась до CDP:**
 [owner-admin #45049834101](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45049834101)
 с immutable source `441f7cb` провёл **1672 теста PASS** и wheel, но

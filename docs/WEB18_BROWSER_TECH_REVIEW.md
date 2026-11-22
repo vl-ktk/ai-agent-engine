@@ -41,6 +41,61 @@ prompt injection. Это вывод по их заявленным API и наш
 не стартовал из-за запрета IPC; этот дополнительный тест skipped, без обхода.
 Следующая проверка — изолированный read-only на закреплённом Netcup UI.
 
+## Дополнительный широкий обзор и интеграция 22.11.2026
+
+Вторым проходом сверены upstream код/документация Microsoft Playwright,
+Chromium DevTools Protocol, `browser-use` DOM/enhanced snapshot, Puppeteer,
+Steel Browser, AgentQL, Stagehand и Crawl4AI. Результат по новому материалу:
+
+| Источник | Реальная технология | Решение для WEB-18 |
+|---|---|---|
+| [Chrome CDP AX](https://chromedevtools.github.io/devtools-protocol/tot/Accessibility/) + [DOMSnapshot](https://github.com/ChromeDevTools/devtools-protocol/blob/master/pdl/domains/DOMSnapshot.pdl) | `Accessibility.getFullAXTree` содержит `backendDOMNodeId`, а `DOMSnapshot.captureSnapshot` — `backendNodeId`, `parentIndex`, `nodeName` с общей таблицей строк | **Интегрировано source-only**: строгая привязка AX к DOM под одним `main`; не полагаться на CSS/координаты для соответствия узлов |
+| [Playwright CDPSession](https://playwright.dev/python/docs/api/class-cdpsession) | `context.new_cdp_session(page)`, `send` с bounded timeout в Playwright 1.65+, `detach` | **Переиспользовано** без новой runtime-зависимости; только read-only CDP методы |
+| [browser-use enhanced snapshot](https://github.com/browser-use/browser-use/blob/main/browser_use/dom/enhanced_snapshot.py) | Парсинг колонок CDP DOMSnapshot, свойства интерактивности/геометрии, доступность | Структурная идея полезна; чужой агентный pipeline и дополнительные пакеты не копируем |
+| [Puppeteer](https://github.com/puppeteer/puppeteer/blob/main/packages/puppeteer-core/src/cdp/Accessibility.ts) | CDP accessibility поверх Chrome | Тот же источник AX; менять Python Playwright на Node ради него нет смысла |
+| [Steel Browser](https://github.com/steel-dev/steel-browser) | CDP сессии, процессы, расширения, сохранение состояния, браузерная инфраструктура | У нас уже есть owner Chromium и pinned Playwright runtime; дополнительный сервер/сессия увеличит риск для drafts/permissions |
+| [AgentQL](https://github.com/tinyfish-io/agentql) | AI-поиск элементов и структурная extraction поверх Playwright/SDK | Не даёт доказательства роли/однократной отправки; отдельный AI API/ключ не разрешены и не нужны |
+| [MutationObserver](https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver/observe), [Playwright events](https://playwright.dev/python/docs/network) | Поток изменений DOM и сетевых событий | Кандидат следующего **source-only** исследования; событие само по себе не является provider ACK |
+
+**Внесённый код:** `ai_agent_engine/chatgpt_web_temporal_cdp.py` добавляет
+`capture_temporal_cdp_linkage` и immutable `CDPLinkageEvidence`. На переданной
+уже владельцем Playwright Page выполняется hash-only DOM → две native CDP
+read-only команды → hash-only DOM; объекты CDP сопоставляются строго по
+положительным backend DOM ID **внутри** `main`, отдельно считаются `p/li`
+листья и whitelisted роли AX. Все AX имена, приватные атрибуты, строки
+DOMSnapshot, URL, raw backend IDs удаляются до выхода из обработчика.
+Выход — только SHA-256 *топологии* и ограниченные счётчики. Дубли ID,
+чужой route, неединственный `main`, циклы/ошибки родства, несогласованный
+DOM before/after, превышение лимитов и ошибка detach → фиксированный HOLD.
+Ни сообщение, ни автор, ни независимое receipt/TaskInbox ACK **не доказаны**:
+три флага `boundary_proven`, `message_role_proven`, `task_inbox_ack` могут
+быть только `False`. Новых зависимостей и смены production нет.
+
+16 synthetic tests проверяют контракт, сопоставление, источники ошибок,
+невывод приватных строк и строго две разрешённые CDP операции. Полный локальный
+regression **1689 tests OK, 4 skipped**, компиляция, проверки boundaries
+и wheel PASS. Это **не**
+live ChatGPT/Netcup E2E: настоящие CDP ответы пока не получены.
+
+**Фактический live статус до интеграции CDP:** owner-admin
+[#45050381280](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45050381280)
+прошёл 1673 runner tests и исполнил AX child, но parent отверг metadata
+`unsafe WEB-18 AX child metadata`; по этому логу нельзя доказать AX result
+или cleanup. Отдельная **неинтерактивная** проверка
+[#45050671837](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45050671837)
+подтвердила `before_count=after_count=2`, одну главную и одну проектную
+вкладку, оба непустых drafts, сохранение URL, закрытые menu и `Send=false`.
+Она не сравнивает сохранённые тексты побайтово и не доказывает автора ответа.
+
+**Следующая граница:** сначала диагностически уточнить причину AX metadata
+HOLD без ослабления provider ACK, затем отдельно проверить новый CDP join
+на безопасном pinned read-only окружении. Новый Send/auto-resend,
+`TECH_GO/POLICY_GO/INTEGRATION_GO` и production deployment по-прежнему
+заблокированы. Официальные [Terms of Use](https://openai.com/policies/terms-of-use/)
+содержат запрет автоматического извлечения потребительского Output; одни
+владелецские разрешения и техническая работоспособность не равны отдельному
+проверяемому разрешению провайдера.
+
 **Следующие проверяемые условия:** ровно одна pinned conversation и exclusive
 browser lease; снимок до изменения, появление новых leaf/AX nodes после,
 стабильная генерация и редактор; негативные сценарии quote/duplicates/
