@@ -245,6 +245,9 @@ v14, live core v0.3.11a0 / id для отката
 Текущий `UnattributedDeltaMonitor` даёт только `OBSERVED` для stable
 append-only `p/li` и намеренно не допускает `assistant`/ACK; сравнение
 open-source браузерных стеков — [WEB18_BROWSER_TECH_REVIEW](./docs/WEB18_BROWSER_TECH_REVIEW.md).
+Также добавлен source-only `UnattributedAXMonitor`: Playwright
+accessibility snapshot между неизменными DOM кадрами, отдельная
+стабильность AX и по-прежнему только слабый UI-delta, не ACK.
 Следующий gate: pinned read-only Netcup observation, дополнительно
 Playwright accessibility snapshot/DOM mutation evidence, затем independent
 full-message identity + durable journal→TaskInbox proof; no blind resend.

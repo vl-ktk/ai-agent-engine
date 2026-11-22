@@ -1,5 +1,19 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — native Playwright AX bracket (SOURCE ONLY):**
+`capture_temporal_ax_bracket` проверяет два hash-only DOM снимка вокруг
+встроенного `locator('main').aria_snapshot(timeout=1500)`, затем удаляет raw
+AX и возвращает только SHA с ограниченными счётчиками ролей.
+`UnattributedAXMonitor` требует stable DOM append, Stop→idle, cleared editor
+и изменившегося/устоявшегося AX SHA. Scope/history/document/AX/race drift
+дают HOLD; AX наследует данные DOM и **не доказывает** assistant, целостное
+сообщение или TaskInbox ACK. Native Chromium локально заблокирован IPC
+`Operation not permitted`; дополнительный browser test skipped, без обхода.
+Полный локальный regression **1663 OK (4 skipped) / 72.323s**;
+compileall/workflow-boundary/diff-check PASS.
+Live Netcup нового кода не было, production `0.3.11a0`, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`. WEB-18 `[ ] PARTIAL`.
+
 **WEB-18, 22.11.2026 — временное наблюдение + open-source browser review:**
 На базе уже имеющегося Playwright/CDP добавлен отдельный read-only
 `capture_unattributed_delta` и `UnattributedDeltaMonitor`. Hash-only

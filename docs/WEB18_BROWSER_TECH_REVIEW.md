@@ -32,6 +32,15 @@ prompt injection. Это вывод по их заявленным API и наш
 `chatgpt_web_temporal_delta.py` (hash-only p/li snapshots):
 `OBSERVED` означает строго неатрибутированное изменение страницы.
 
+**Source-only реализация второго канала:** `chatgpt_web_temporal_ax.py`
+читает native Playwright `locator('main').aria_snapshot(timeout=1500)` между
+двумя hash-only DOM frames, оставляя в памяти только SHA и фиксированные
+счётчики ролей. `UnattributedAXMonitor` ждёт стабильных изменений обоих
+представлений. AX происходит из того же DOM и **не является независимым
+доказательством авторства**. Локальный headless Chromium на данном executor
+не стартовал из-за запрета IPC; этот дополнительный тест skipped, без обхода.
+Следующая проверка — изолированный read-only на закреплённом Netcup UI.
+
 **Следующие проверяемые условия:** ровно одна pinned conversation и exclusive
 browser lease; снимок до изменения, появление новых leaf/AX nodes после,
 стабильная генерация и редактор; негативные сценарии quote/duplicates/

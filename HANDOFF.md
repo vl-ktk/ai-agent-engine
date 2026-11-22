@@ -1,5 +1,28 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18 native Playwright accessibility correlation, 22.11.2026 — SOURCE ONLY.**
+После `ec4aa055` добавлен `chatgpt_web_temporal_ax.py`:
+`capture_temporal_ax_bracket` на уже выделенной Playwright Page выполняет
+hash-only DOM snapshot → `locator('main').aria_snapshot(timeout=1500)` →
+повторный hash-only DOM snapshot; совпадение scope/document/history/composer/
+Stop проверяется, различие/неполная страница/невалидный AX → HOLD.
+AX raw текст находится только в памяти приватного процесса до локального
+SHA-256; наружу выводятся SHA и восемь ограниченных счётчиков стандартных
+AX-ролей, не имена/тексты сообщений. `UnattributedAXMonitor` требует
+одновременно стабильного нового DOM `p/li` tail и изменившегося/устоявшегося
+AX snapshot после Stop→idle. **`OBSERVED/UNATTRIBUTED_AX_AND_LEAF_CHANGE`
+остаётся слабым фактом изменения двух представлений одного DOM, а не
+автором/полным сообщением, GPT ACK или `GO`.**
+Playwright API проверен по официальной документации, девять синтетических
+unit кейсов PASS; локальный Chromium integration test в этом executor
+пропущен: socket `Operation not permitted`, обхода не было. Полный локальный
+regression **1663 OK (4 skipped) / 72.323s**, compileall,
+workflow-boundary и diff-check PASS. Нет Netcup
+live, Send, автоматического повтора, рабочих SQLite/production/draft изменений,
+платных API. Следующий gate: source-pinned owner-admin **read-only** на том же
+pinned Netcup conversation. WEB-18 `[ ] PARTIAL`, production `0.3.11a0`,
+rollback release `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **WEB-18 temporal pivot + browser open-source review, 22.11.2026 — SOURCE ONLY.**
 После live `h4.sr-only` без узнаваемых меток автора прекращаем серию
 лексических DOM-probe. В `chatgpt_web_temporal_delta.py` добавлен read-only
