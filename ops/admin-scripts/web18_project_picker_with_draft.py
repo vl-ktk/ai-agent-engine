@@ -122,15 +122,34 @@ def inspect_menu(page):
   const slider_nodes=[...new Set(roots.flatMap(root=>
     [...root.querySelectorAll('[role="slider"],input[type="range"],'+
     '[aria-valuenow]')]))].filter(shown);
+  const boundedNumber=value=>{
+    if (typeof value!=='string'||
+        !/^(0|[1-9]\d{0,2})(\.\d{1,2})?$/.test(value)) return null;
+    const number=Number(value);
+    return Number.isFinite(number)&&number<=100?number:null;
+  };
   const sliders=slider_nodes.slice(0,8).map(el=>{
     const role=el.getAttribute('role');
     const label=el.getAttribute('aria-label')||'';
     const valueText=el.getAttribute('aria-valuetext')||'';
-    const numeric=el.getAttribute('aria-valuenow')||el.getAttribute('value')||'';
+    const ariaValue=el.getAttribute('aria-valuenow');
+    const numeric=ariaValue===null&&el.matches('input[type="range"]')?
+      el.value:ariaValue;
+    const min=el.getAttribute('aria-valuemin')||
+      (el.matches('input[type="range"]')?el.min:null);
+    const max=el.getAttribute('aria-valuemax')||
+      (el.matches('input[type="range"]')?el.max:null);
+    const parent=el.closest('[role="menuitem"]');
+    const nearby=parent?(parent.textContent||''):'';
     return {role:role==='slider'?'slider':
         el.matches('input[type="range"]')?'range':'other',
       effort_hints:effort.filter(h=>matches(label,h)||matches(valueText,h)),
-      numeric_value_present:/^\d{1,3}(\.\d{1,2})?$/.test(numeric),
+      nearby_hints:effort.filter(h=>matches(nearby,h)),
+      numeric_value_present:boundedNumber(numeric)!==null,
+      value_source:ariaValue!==null?'aria':
+        el.matches('input[type="range"]')?'input':'none',
+      numeric_min:boundedNumber(min),numeric_now:boundedNumber(numeric),
+      numeric_max:boundedNumber(max),
       horizontal:el.getAttribute('aria-orientation')==='horizontal'};
   });
   return {popup_count:Math.min(99,roots.length),
@@ -222,7 +241,7 @@ def module(name: str):
 def parse_child(value: str) -> dict:
     marker = "WEB18_PROJECT_PICKER_CHILD "
     if (type(value) is not str or not value.startswith(marker)
-            or len(value) > 4000 or value.count("\n") > 1):
+            or len(value) > 4500 or value.count("\n") > 1):
         raise RuntimeError("untrusted model picker output; HOLD")
     doc = json.loads(value.removeprefix(marker))
     if (type(doc) is not dict or set(doc) != BOOL_FIELDS | COUNT_FIELDS | {"modes", "item_hints", "sliders"}
@@ -252,17 +271,40 @@ def parse_child(value: str) -> dict:
             or len(doc["sliders"]) > 8
             or any(type(item) is not dict
                    or set(item) != {"role", "effort_hints",
-                                    "numeric_value_present", "horizontal"}
+                                    "nearby_hints", "numeric_value_present",
+                                    "value_source", "numeric_min", "numeric_now",
+                                    "numeric_max", "horizontal"}
                    or type(item["role"]) is not str
                    or item["role"] not in SLIDER_ROLES
                    or type(item["effort_hints"]) is not list
                    or item["effort_hints"] != [h for h in EFFORT_HINTS
                                                 if h in item["effort_hints"]]
+                   or type(item["nearby_hints"]) is not list
+                   or item["nearby_hints"] != [h for h in EFFORT_HINTS
+                                                if h in item["nearby_hints"]]
                    or type(item["numeric_value_present"]) is not bool
+                   or item["value_source"] not in ("aria", "input", "none")
+                   or any(val is not None and
+                          (type(val) not in (int, float) or not 0 <= val <= 100)
+                          for val in (item["numeric_min"], item["numeric_now"],
+                                      item["numeric_max"]))
+                   or item["numeric_value_present"] != (item["numeric_now"] is not None)
                    or type(item["horizontal"]) is not bool
                    for item in doc["sliders"])):
         raise RuntimeError("unsafe model picker output; HOLD")
     return doc
+
+
+def slider_bounds_coherent(result: dict) -> bool:
+    if result["slider_count"] != 1 or len(result["sliders"]) != 1:
+        return False
+    slider = result["sliders"][0]
+    lower, now, upper = (slider[key] for key in
+                         ("numeric_min", "numeric_now", "numeric_max"))
+    return (slider["role"] == "slider" and slider["value_source"] == "aria"
+            and slider["horizontal"] and all(value is not None for value in
+                                             (lower, now, upper))
+            and lower < upper and lower <= now <= upper)
 
 
 def main() -> None:
@@ -302,9 +344,10 @@ def main() -> None:
              and result["item_count"] == len(result["item_hints"])
              and result["slider_count"] == len(result["sliders"])
              and result["popup_count"] == 1
-             and result["item_count"] >= 1)
+             and result["item_count"] >= 1
+             and slider_bounds_coherent(result))
     print("WEB18_PROJECT_PICKER_READONLY " + json.dumps({
-        "status": "PROJECT_PICKER_EFFORT_STRUCTURE_INSPECTED" if ready
+        "status": "PROJECT_PICKER_SLIDER_BOUNDS_INSPECTED" if ready
                   else "PROJECT_PICKER_HOLD", **result,
         "model_or_effort_selected": False, "browser_send": False,
         "raw_draft_exported": False, "production_unchanged": True,

@@ -66,7 +66,10 @@ def pages(*, home_draft=True, project_draft=True, home_instant=False,
                          "has_slider": False, "has_text": True,
                          "disabled": False}],
                     "sliders": [{"role": "slider", "effort_hints": ["Medium"],
+                                 "nearby_hints": ["Instant", "Medium", "High"],
                                  "numeric_value_present": True,
+                                 "value_source": "aria", "numeric_min": 0,
+                                 "numeric_now": 0, "numeric_max": 2,
                                  "horizontal": True}]}
         return original_evaluate(expression)
 
@@ -112,6 +115,18 @@ class ProjectPickerWithDraftTests(unittest.TestCase):
         self.assertEqual(result["slider_count"], 1)
         self.assertEqual(result["sliders"][0]["effort_hints"], ["Medium"])
         self.assertTrue(result["item_hints"][1]["has_slider"])
+        self.assertTrue(mod.slider_bounds_coherent(result))
+
+    def test_slider_bounds_need_one_independent_accessible_control(self):
+        home, project = pages()
+        result = run_child([home, project])
+        for change in ({"numeric_now": None}, {"numeric_min": 3},
+                       {"value_source": "input"}, {"role": "other"},
+                       {"horizontal": False}):
+            with self.subTest(change=change):
+                changed = {**result, "sliders": [{**result["sliders"][0],
+                                                  **change}]}
+                self.assertFalse(mod.slider_bounds_coherent(changed))
         self.assertEqual((result["before_count"], result["after_count"]), (2, 2))
 
     def test_project_is_found_regardless_of_tab_order(self):
@@ -177,6 +192,11 @@ class ProjectPickerWithDraftTests(unittest.TestCase):
         item = {"hints": ["Instant"], "role": "menuitem", "checked": False,
                 "submenu": False, "has_slider": False,
                 "has_text": True, "disabled": False}
+        slider = {"role": "slider", "effort_hints": ["Instant"],
+                  "nearby_hints": [], "numeric_value_present": True,
+                  "value_source": "aria", "numeric_min": 0,
+                  "numeric_now": 0, "numeric_max": 2,
+                  "horizontal": True}
         for bad in ({**valid, "modes": ["private"]},
                     {**valid, "modes": ["High", "Instant"]},
                     {**valid, "project_draft_before": "private"},
@@ -191,13 +211,15 @@ class ProjectPickerWithDraftTests(unittest.TestCase):
                     {**valid, "item_count": 1,
                      "item_hints": [{**item, "has_slider": "true"}]},
                     {**valid, "slider_count": 1,
-                     "sliders": [{"role": "slider", "effort_hints": ["PRIVATE"],
-                                  "numeric_value_present": True,
-                                  "horizontal": True}]},
+                     "sliders": [{**slider, "effort_hints": ["PRIVATE"]}]},
                     {**valid, "slider_count": 1,
-                     "sliders": [{"role": "private", "effort_hints": [],
-                                  "numeric_value_present": True,
-                                  "horizontal": True}]},
+                     "sliders": [{**slider, "role": "private"}]},
+                    {**valid, "slider_count": 1,
+                     "sliders": [{**slider, "nearby_hints": ["SECRET"]}]},
+                    {**valid, "slider_count": 1,
+                     "sliders": [{**slider, "numeric_now": 101}]},
+                    {**valid, "slider_count": 1,
+                     "sliders": [{**slider, "value_source": "private"}]},
                     {**valid, "slider_count": 1, "sliders": []}):
             with self.assertRaises(RuntimeError):
                 mod.parse_child("WEB18_PROJECT_PICKER_CHILD " + json.dumps(bad))
