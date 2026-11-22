@@ -1,5 +1,23 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — Netcup extra-text categories live:**
+[owner-admin #45041942147](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45041942147)
+SUCCESS, source `8b6354b`, request `3882f5a`, `OWNER_ADMIN_TESTS_PASS`.
+В каждой из двух отдельных `div`-ветвей **ровно один дополнительный
+видимый `heading` text node** (`prompt/reply_extra_text_kind=heading`,
+`prompt/reply_extra_text_nodes=1`). Заголовки не экспортировались.
+Проверка точных `h4/h5/h6.sr-only` author-labels по-прежнему дала
+`none/none`, так что это ещё не авторская атрибуция: `TOPOLOGY_ONLY`,
+`NO_TURN`, `region_exclusive_candidate=false`, `boundary_proven=false`,
+`message_pair_verified=false`, `PINNED_ACK_HOLD`. Тот же чат/URL, две
+исходные вкладки/черновики сохранены, временная закрыта, Send=false,
+Netcup production `0.3.11a0` и task SQLite v14 без изменений. CI
+[#45041942299](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45041942299):
+Ubuntu 3.11/3.12/3.13 + wheel PASS, общий Windows CI-WIN-001 FAIL;
+source regression 1641 OK (3 skipped). WEB-18 `[ ] PARTIAL`; следующий
+source-only gate — безопасные структурные категории этих двух headings,
+без сырых текстов и без повышения ACK.
+
 **WEB-18, 22.11.2026 — extra-visible-text source-only:** в ограниченной
 read-only диагностике `EXTRA_VISIBLE_TEXT` классифицируется отдельно по
 обеим ветвям в whitelisted `button/link/heading/tooltip/status/paragraph/

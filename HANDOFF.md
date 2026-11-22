@@ -1,5 +1,36 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**WEB-18 live extra-visible-text categories, 22.11.2026 — READ-ONLY SUCCESS / HOLD.**
+Один owner-admin
+[#45041942147](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45041942147)
+по immutable source `8b6354bcb921df87d2b16267cef26fa83cf39f5b`
+и owner request `3882f5abf2d3b400b5a018641b400fe32d884c38` завершился SUCCESS;
+`OWNER_ADMIN_TESTS_PASS`. В реальном pinned ChatGPT UI extra-visible-text
+теперь локализован: **`prompt_extra_text_kind=heading`,
+`reply_extra_text_kind=heading`, `prompt_extra_text_nodes=1`,
+`reply_extra_text_nodes=1`**. В обеих отдельных `div`-ветвях один
+дополнительный видимый заголовок; его текст, свойства и HTML **не
+публиковались**. Это не подтверждает user/assistant — текущий строгий
+`h4/h5/h6.sr-only` exact-label matcher вернул `none/none`,
+`semantic_label_pair=false`. Прежняя LCA `div` с двумя `div`-ветвями,
+depth=9/9, `boundary_reason=TOPOLOGY_ONLY`,
+`region_exclusive_candidate=false`/`EXTRA_VISIBLE_TEXT`,
+`role_match_reason=NO_TURN`, `boundary_proven=false`,
+`message_pair_verified=false`, `PINNED_ACK_HOLD`. Same-chat/URL stable,
+временная вкладка закрыта, две исходные вкладки и оба черновика/URL
+сохранены, `browser_send=false`, production `0.3.11a0`/task SQLite v14
+не менялись. Request CI
+[#45041942299](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45041942299):
+Linux 3.11/3.12/3.13 + wheel PASS, Windows общий CI-WIN-001 FAIL;
+source full regression **1641 OK (3 skipped)**.
+**Следующий WEB-18:** один source-only ограниченный классификатор именно
+этих двух headings (только уровень `h1…h6`, hidden/sr-only и exact known
+speaker-label enum без raw текста), с негативными тестами на подмену,
+цитаты, дубли и вложенные заголовки; затем отдельный pinned read-only gate.
+Даже true speaker hint не даёт independent full-message/author proof и не
+разрешает TaskInbox ACK/auto Send. WEB-18 `[ ] PARTIAL`, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **WEB-18 bounded extra-visible-text categories, 22.11.2026 — SOURCE ONLY.**
 В том же read-only `BOUNDARY_PROBE_JS` улучшена диагностика причины
 `EXTRA_VISIBLE_TEXT`: отдельно для каждой из двух эксклюзивных ветвей
