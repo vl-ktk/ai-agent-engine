@@ -1,5 +1,59 @@
 # WEB-18: универсальный браузерный оператор (source-only, 22.11.2026)
 
+## Продолжение 22.11.2026: визуальный цикл и настоящий Chromium smoke
+
+`ai_agent_engine/browser_visual_agent.py` добавляет ограниченный (1–20
+итераций) цикл `VisualObservation → VisualDecision → action` **в существующий
+`TaskBrowserTools`**, не создавая второй TaskInbox/агентный backend.
+Из доверенной сессии `visual_observe()` возвращает приватные PNG **bytes**,
+SHA-256, screenshot token, фрагмент untrusted AX и inventory scoped вкладок.
+Первое наблюдение может не иметь выбранной вкладки; планировщик должен
+явно открыть/выбрать нужную. Структурная информация не подменяет картинку.
+Сама библиотека **не вызывает LLM**: vision-capable планировщик передаётся
+доверенным приложением, текущий text-only `core.Agent` по-прежнему не
+декодирует PNG. Расходы/внешние provider вызовы отсутствуют.
+
+Планировщик может выбирать любые из 16 actionable/observable browser tools,
+кроме `browser_screenshot` (снимок доставляется вне tool-result). Для
+`browser_visual_click` он передаёт **только координаты x/y**: screenshot_id
+подставляет ядро из единственного последнего observation. Проверяются
+точная схема/типы, state+assignment до и после observation, durable
+`EXECUTE_TOOL` на каждый read/action, отдельный `EXTERNAL_REQUEST` вокруг
+каждого browser-эффекта; прежний Linux profile `flock` обязателен.
+При отказе нет автоповтора; после final/planner failure кадр отзывается.
+`VisualRunResult.REPORTED_NOT_ACKNOWLEDGED` означает лишь заявление модели,
+**не** подтверждённое выполнение, сетевую доставку или TaskInbox ACK.
+
+Исправлена погоня за координатами: viewport PNG снимается в **CSS pixels**,
+и прямо перед mouse.click после grant браузер повторно снимает скриншот
+той же viewport, сверяет SHA-256, URL, размер и 10-секундное окно. Любое
+изменение, включая анимации/мигающий курсор, → `STALE_VISUAL_TARGET` и
+**ни одного click**. Это намеренно fail-closed и может мешать динамическим
+сайтам, пока не появится иной безопасный reobserve механизм. Protected
+ChatGPT hosts теперь не раскрываются даже в `browser_tabs` без отдельного
+policy gate. Никаких cookies/profile export, JS eval от модели, загрузок,
+автоматического Send или непрозрачного replay.
+
+`tests/test_browser_operator_chromium.py` — **отдельный настоящий Chromium
+E2E** в disposable headless browser, с real Playwright context, real
+SQLite/grants, original synthetic textarea и временной управляемой вкладкой.
+HTTPS `https://example.com/project-a/…` обслуживается исключительно
+`context.route().fulfill`, остальные browser-context запросы abort.
+Проверяется image→coordinate click, one-shot semantics, сохранение
+исходного черновика, запрет cross-project URL, закрытие только временной
+вкладки и отсутствие TaskInbox ACK. Тест запускается только при
+`AE_WEB18_CHROMIUM_SMOKE=1`, на GitHub Ubuntu в существующем
+`ci.yml` package-build job (Google Chrome runner, optional Playwright
+1.62.0). Это **не** test owner CDP / Netcup / ChatGPT Web, не live
+автономная интеграция. В локальной executor sandbox Chromium IPC
+ограничен, поэтому там не делаем повторную попытку обхода ограничений.
+
+До первого подтверждённого GitHub Actions run реальные Chromium результаты
+помечаются **PENDING**. Фактический локальный регресс и SHA фиксируются
+в `HANDOFF.md` после завершения тестов/публикации. WEB-18 `[ ] PARTIAL`,
+`POLICY_GO/TECH_GO/INTEGRATION_GO` отсутствуют. Production прежняя
+`0.3.11a0`, rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 ## Продолжение 22.11.2026: настоящий цикл Agent → Browser (source-only)
 
 `ai_agent_engine/task_browser_tools.py` подключает 15 семантических/текстовых
