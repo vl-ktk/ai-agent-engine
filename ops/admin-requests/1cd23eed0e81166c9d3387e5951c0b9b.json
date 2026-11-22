@@ -1,0 +1,1 @@
+{"schema":1,"request_id":"1cd23eed0e81166c9d3387e5951c0b9b","source_sha":"f66ab2b08cf8069e39a6c938df362c13e111198b","expected_current":"0e04af007375d82daf8f7d3b36c71abb0c784e0b","script":"ops/admin-scripts/web18_pinned_ack_readonly.py","script_sha256":"4f744aa42641b39fa829ec659e0e03d594189113190749e632df8a02a6ec038a"}
