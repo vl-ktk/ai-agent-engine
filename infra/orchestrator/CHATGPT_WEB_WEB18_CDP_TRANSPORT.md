@@ -212,3 +212,13 @@ ACK. Код, цитата, editor, duplicate, nested/unknown author, URL change 
 классы `user`/`markdown`/`prose`, порядок и точное совпадение текста сами
 по себе не могут заменить доказательство роли. Production `0.3.11a0`
 не менялся, `TECH_GO/POLICY_GO/INTEGRATION_GO` отсутствуют.
+
+Следующий source-only probe исследует только **кнопки внутри эксклюзивных
+предков** двух уже известных nodes до их общего родителя: `aria-label/title`
+сопоставляются только внутри Chromium с малым закрытым словарём
+`copy/edit/good/bad/read_aloud/retry/more`. Наружу идут лишь категории,
+ограниченные числа controls/children, boolean author-attribute и coarse layout.
+Никаких сырых названий кнопок, HTML, классов, текстов и URL. Это не
+приравнивает `copy` к assistant или `edit` к user; только следующий staged
+read-only live результат позволит оценить независимость этих сигналов.
+Текущий `CDPBrowserPort`, production, SQLite и условие `POLICY_GO` неизменны.

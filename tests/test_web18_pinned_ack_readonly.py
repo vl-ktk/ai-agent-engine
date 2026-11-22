@@ -108,6 +108,22 @@ class TempPage:
     def evaluate(self, expression):
         assert "WEB18_OK_7f4e97d3c218" in expression
         self.context.evaluate_count += 1
+        if "semantic_safely_observed" in expression:
+            if self.context.semantic_redirect:
+                self.url = OTHER
+            if self.context.semantic_malformed:
+                return {"semantic_safely_observed": True,
+                        "prompt_semantic": [{"raw_label": "private content"}],
+                        "reply_semantic": []}
+            return {"semantic_safely_observed": True,
+                    "prompt_semantic": [{"tag": "div", "child_elements": 2,
+                     "button_count": 1, "control_hints": ["edit"],
+                     "buttons_truncated": False, "peer_within": False,
+                     "layout": "right", "author_attribute_present": False}],
+                    "reply_semantic": [{"tag": "div", "child_elements": 2,
+                     "button_count": 2, "control_hints": ["copy", "good"],
+                     "buttons_truncated": False, "peer_within": False,
+                     "layout": "left", "author_attribute_present": False}]}
         if "role_match_reason" in expression:
             if self.context.matcher_redirect:
                 self.url = OTHER
@@ -170,7 +186,8 @@ class Context:
                  text_nodes_present=True, body_prompt_present=True,
                  body_marker_count=2, redirect_after_wait_url=None,
                  structure_malformed=False, structure_redirect=False,
-                 matcher_malformed=False, matcher_redirect=False):
+                 matcher_malformed=False, matcher_redirect=False,
+                 semantic_malformed=False, semantic_redirect=False):
         self.reply_present = reply_present
         self.user_role_present = user_role_present
         self.assistant_role_present = assistant_role_present
@@ -187,6 +204,8 @@ class Context:
         self.structure_redirect = structure_redirect
         self.matcher_malformed = matcher_malformed
         self.matcher_redirect = matcher_redirect
+        self.semantic_malformed = semantic_malformed
+        self.semantic_redirect = semantic_redirect
         self.content_wait_count = 0
         self.evaluate_count = 0
         self.pages = [OriginalPage("https://chatgpt.com/"),
@@ -257,9 +276,12 @@ class PinnedAckTests(unittest.TestCase):
         self.assertEqual((record["before_pages"], record["after_pages"]), (2, 2))
         self.assertEqual(context.new_page_count, 1)
         self.assertEqual(context.content_wait_count, 1)
-        self.assertEqual(context.evaluate_count, 3)
+        self.assertEqual(context.evaluate_count, 4)
         self.assertEqual(record["role_match_reason"], "NO_AUTHOR")
         self.assertFalse(record["message_pair_verified"])
+        self.assertTrue(record["semantic_safely_observed"])
+        self.assertEqual(record["prompt_semantic"][0]["control_hints"], ["edit"])
+        self.assertEqual(record["reply_semantic"][0]["control_hints"], ["copy", "good"])
 
     def test_structure_rejects_raw_testid_without_export(self):
         record, context = probe([(CHAT, "Exact Token Reply")],
@@ -294,7 +316,25 @@ class PinnedAckTests(unittest.TestCase):
                                 matcher_malformed=True)
         self.assertFalse(record["message_pair_verified"])
         self.assertEqual(record["role_match_reason"], "NOT_EVALUATED")
-        self.assertEqual(context.evaluate_count, 3)
+        self.assertEqual(context.evaluate_count, 4)
+        self.assertTrue(record["temporary_closed"])
+
+    def test_redirect_during_semantic_probe_revokes_all_evidence(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                semantic_redirect=True)
+        self.assertFalse(record["url_stable_for_read"])
+        self.assertFalse(record["semantic_safely_observed"])
+        self.assertEqual(record["prompt_semantic"], [])
+        self.assertEqual(record["role_match_reason"], "UNEXPECTED_DOM")
+        self.assertEqual(context.evaluate_count, 4)
+        self.assertTrue(record["temporary_closed"])
+
+    def test_untrusted_semantic_metadata_not_exported(self):
+        record, context = probe([(CHAT, "Exact Token Reply")],
+                                semantic_malformed=True)
+        self.assertFalse(record["semantic_safely_observed"])
+        self.assertEqual(record["prompt_semantic"], [])
+        self.assertEqual(context.evaluate_count, 4)
         self.assertTrue(record["temporary_closed"])
 
     def test_parent_parser_rejects_forged_verified_role_flags(self):
@@ -357,7 +397,7 @@ class PinnedAckTests(unittest.TestCase):
                 self.assertEqual(record["final_url_sha256"],
                                  hashlib.sha256(url.encode()).hexdigest())
                 self.assertTrue(record["known_prompt_visible"])
-                self.assertEqual(context.evaluate_count, 3)
+                self.assertEqual(context.evaluate_count, 4)
                 self.assertTrue(record["temporary_closed"])
                 self.assertEqual(len(context.pages), 2)
 

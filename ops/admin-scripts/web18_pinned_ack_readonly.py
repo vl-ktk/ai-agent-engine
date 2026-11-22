@@ -33,6 +33,7 @@ CHILD_BOOLS = frozenset({
     "structure_safely_observed", "prompt_before_ack", "same_turn_container",
     "role_match_safely_evaluated", "prompt_role_proven", "ack_role_proven",
     "message_pair_verified",
+    "semantic_safely_observed",
 })
 CHILD_COUNTS = frozenset({"before_pages", "after_pages", "pinned_candidates",
                           "prompt_text_nodes", "standalone_ack_nodes",
@@ -64,6 +65,12 @@ CLASS_HINTS = frozenset({"markdown", "prose", "group", "relative", "whitespace",
                          "text", "assistant", "user"})
 CHAIN_FIELDS = frozenset({"tag", "role", "testid_hint", "class_hints",
                           "child_elements"})
+SEMANTIC_FIELDS = frozenset({"tag", "child_elements", "button_count",
+                             "control_hints", "buttons_truncated",
+                             "peer_within", "layout", "author_attribute_present"})
+SEMANTIC_CONTROLS = frozenset({"copy", "edit", "good", "bad", "read_aloud",
+                               "retry", "more"})
+SEMANTIC_LAYOUTS = frozenset({"left", "center", "right", "full", "none"})
 
 
 # This attests *roles*, not just visual style. In particular, a user CSS
@@ -126,6 +133,75 @@ ROLE_MATCHER_JS = r'''() => {
 }'''
 
 
+# An intentionally *diagnostic* inventory of controls near the two exact
+# known nodes. It does not infer roles, never sends, and returns no labels,
+# text, class names, attributes or URL: only bounded whitelisted categories.
+# A later source revision must define a defensible independent role proof.
+SEMANTIC_PROBE_JS = r'''() => {
+ const empty={semantic_safely_observed:false,prompt_semantic:[],reply_semantic:[]};
+ const mains=document.querySelectorAll('main');
+ if(mains.length!==1)return empty;
+ const main=mains[0],token='WEB18_OK_7f4e97d3c218';
+ const prompt='This is an authorized one-message connection check';
+ let requests=[],replies=[],seen=0,node;
+ const walk=document.createTreeWalker(main,NodeFilter.SHOW_TEXT);
+ while((node=walk.nextNode())){
+  if(++seen>4000)return empty;
+  const s=node.nodeValue||'';
+  if(s.includes(prompt)&&s.includes(token))requests.push(node);
+  if(s.trim()===token&&!node.parentElement?.closest('[contenteditable="true"]'))
+   replies.push(node);
+ }
+ if(requests.length!==1||replies.length!==1)return empty;
+ const allowedTags=new Set(['main','article','section','div','p','span',
+  'li','ul','ol','pre','code','button']);
+ const categories={
+  copy:['copy','copy response','copy message','копировать'],
+  edit:['edit','edit message','edit prompt','редактировать'],
+  good:['good response','good answer','thumbs up','хороший ответ'],
+  bad:['bad response','bad answer','thumbs down','плохой ответ'],
+  read_aloud:['read aloud','read out loud','прочитать вслух'],
+  retry:['retry','regenerate','try again','повторить'],
+  more:['more','more actions','more options','ещё','другие действия']};
+ const hint=b=>{
+  const values=[b.getAttribute('aria-label'),b.getAttribute('title')]
+   .filter(x=>typeof x==='string').map(x=>x.trim().toLowerCase());
+  return Object.keys(categories).filter(k=>
+   categories[k].some(known=>values.includes(known)));
+ };
+ const mainRect=main.getBoundingClientRect();
+ const positions=e=>{
+  const r=e.getBoundingClientRect();
+  if(!r.width||!mainRect.width)return 'none';
+  if(r.width/mainRect.width>.85)return 'full';
+  const frac=((r.left+r.right)/2-mainRect.left)/mainRect.width;
+  return frac<.42?'left':frac>.58?'right':'center';
+ };
+ const chain=(n,peer)=>{
+  let e=n.parentElement,result=[];
+  // Never scan the common ancestor, the entire conversation or editor.
+  while(e&&e!==main&&!e.contains(peer)&&result.length<24){
+   const tag=(e.tagName||'').toLowerCase();
+   const buttons=[...e.querySelectorAll('button')];
+   const limited=buttons.length>48;
+   const found=new Set();
+   for(const b of buttons.slice(0,48))for(const kind of hint(b))found.add(kind);
+   result.push({tag:allowedTags.has(tag)?tag:'other',
+    child_elements:Math.min(99,e.childElementCount),
+    button_count:Math.min(49,buttons.length),
+    control_hints:[...found].sort(),buttons_truncated:limited,
+    peer_within:e.contains(peer),layout:positions(e),
+    author_attribute_present:e.hasAttribute('data-message-author-role')});
+   e=e.parentElement;
+  }
+  return result;
+ };
+ return {semantic_safely_observed:true,
+  prompt_semantic:chain(requests[0],replies[0]),
+  reply_semantic:chain(replies[0],requests[0])};
+}'''
+
+
 # The whitelisted marker and known prompt prefix are compared *inside* the
 # browser process. Only booleans and bounded counts leave that process.
 CHILD_PROBE = r'''import hashlib,json,re
@@ -145,14 +221,14 @@ bools=("one_context","originals_exact","drafts_before","unique_pinned_title",
  "same_chat_final","url_stable_for_read")
 bools+=("structure_safely_observed","prompt_before_ack","same_turn_container",
  "role_match_safely_evaluated","prompt_role_proven","ack_role_proven",
- "message_pair_verified")
+ "message_pair_verified","semantic_safely_observed")
 out={key:False for key in bools}
 out.update(before_pages=0,after_pages=0,pinned_candidates=0,
  prompt_text_nodes=0,standalone_ack_nodes=0,main_chars=0,body_chars=0,
  main_marker_occurrences=0,body_marker_occurrences=0,user_role_count=0,
  assistant_role_count=0,initial_route_class="uninspected",
  final_route_class="uninspected",final_url_sha256="",role_match_reason="NOT_EVALUATED",
- prompt_chain=[],reply_chain=[])
+ prompt_chain=[],reply_chain=[],prompt_semantic=[],reply_semantic=[])
 def classify(url):
  try:
   u=urlsplit(url)
@@ -301,6 +377,8 @@ def structure_observation(page):
  }""")
 def role_match_observation(page):
  return page.evaluate(__WEB18_ROLE_MATCHER_JS__)
+def semantic_observation(page):
+ return page.evaluate(__WEB18_SEMANTIC_PROBE_JS__)
 with sync_playwright() as p:
  browser=p.chromium.connect_over_cdp("http://127.0.0.1:9222",timeout=15000)
  out["one_context"]=len(browser.contexts)==1
@@ -438,6 +516,36 @@ with sync_playwright() as p:
                      match["role_match_safely_evaluated"])
                     and temp.url==inspected_url):
                  out.update(match)
+                if temp.url==inspected_url:
+                 semantic=semantic_observation(temp)
+                 sane=(type(semantic) is dict and set(semantic)=={
+                  "semantic_safely_observed","prompt_semantic","reply_semantic"}
+                  and type(semantic["semantic_safely_observed"]) is bool
+                  and all(type(semantic[k]) is list and len(semantic[k])<=24
+                   for k in ("prompt_semantic","reply_semantic"))
+                  and all(type(item) is dict and set(item)=={
+                   "tag","child_elements","button_count","control_hints",
+                   "buttons_truncated","peer_within","layout",
+                   "author_attribute_present"}
+                   and type(item["tag"]) is str and item["tag"] in __WEB18_STRUCT_TAGS__
+                   and type(item["child_elements"]) is int
+                   and 0<=item["child_elements"]<=99
+                   and type(item["button_count"]) is int
+                   and 0<=item["button_count"]<=49
+                   and type(item["control_hints"]) is list
+                   and len(item["control_hints"])<=7
+                   and len(set(item["control_hints"]))==len(item["control_hints"])
+                   and all(type(h) is str and h in __WEB18_SEMANTIC_CONTROLS__
+                    for h in item["control_hints"])
+                   and type(item["buttons_truncated"]) is bool
+                   and type(item["peer_within"]) is bool
+                   and type(item["author_attribute_present"]) is bool
+                   and type(item["layout"]) is str
+                   and item["layout"] in __WEB18_SEMANTIC_LAYOUTS__
+                   for k in ("prompt_semantic","reply_semantic")
+                   for item in semantic[k]))
+                 if sane and temp.url==inspected_url:
+                  out.update(semantic)
               elif temp.url!=inspected_url:
                out["url_stable_for_read"]=False
                out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
@@ -457,7 +565,8 @@ with sync_playwright() as p:
             out.update(message_pair_verified=False,prompt_role_proven=False,
              ack_role_proven=False,role_match_safely_evaluated=False,
              role_match_reason="UNEXPECTED_DOM",structure_safely_observed=False,
-             prompt_chain=[],reply_chain=[])
+             prompt_chain=[],reply_chain=[],semantic_safely_observed=False,
+             prompt_semantic=[],reply_semantic=[])
          else:
           out["final_route_class"],out["final_url_sha256"]=route_state(temp.url,target)
         except Exception:
@@ -481,6 +590,10 @@ print("WEB18_PINNED_ACK_CHILD "+json.dumps(out,sort_keys=True,separators=(",",":
 '''
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_ROLE_MATCHER_JS__", repr(ROLE_MATCHER_JS))
 CHILD_PROBE = CHILD_PROBE.replace("__WEB18_ROLE_REASONS__", repr(ROLE_MATCH_REASONS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_SEMANTIC_PROBE_JS__", repr(SEMANTIC_PROBE_JS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_STRUCT_TAGS__", repr(STRUCT_TAGS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_SEMANTIC_CONTROLS__", repr(SEMANTIC_CONTROLS))
+CHILD_PROBE = CHILD_PROBE.replace("__WEB18_SEMANTIC_LAYOUTS__", repr(SEMANTIC_LAYOUTS))
 
 
 def module(name: str):
@@ -495,13 +608,13 @@ def module(name: str):
 def parse_child(value: str) -> dict:
     marker = "WEB18_PINNED_ACK_CHILD "
     if (type(value) is not str or not value.startswith(marker)
-            or len(value) > 5200 or value.count("\n") > 1):
+            or len(value) > 20000 or value.count("\n") > 1):
         raise RuntimeError("untrusted pinned ACK metadata; HOLD")
     try:
         doc = json.loads(value.removeprefix(marker))
     except (TypeError, ValueError):
         raise RuntimeError("invalid pinned ACK metadata; HOLD") from None
-    if (type(doc) is not dict or set(doc) != CHILD_BOOLS | CHILD_COUNTS | CHILD_ROUTE_STRINGS | {"prompt_chain", "reply_chain"}
+    if (type(doc) is not dict or set(doc) != CHILD_BOOLS | CHILD_COUNTS | CHILD_ROUTE_STRINGS | {"prompt_chain", "reply_chain", "prompt_semantic", "reply_semantic"}
             or any(type(doc[key]) is not bool for key in CHILD_BOOLS)
             or any(type(doc[key]) is not int or not 0 <= doc[key] <=
                    (9999 if key in {"main_chars", "body_chars"} else 99)
@@ -532,7 +645,27 @@ def parse_child(value: str) -> dict:
                           for v in item["class_hints"])
                    or type(item["child_elements"]) is not int
                    or not 0 <= item["child_elements"] <= 99
-                   for key in ("prompt_chain", "reply_chain") for item in doc[key])):
+                   for key in ("prompt_chain", "reply_chain") for item in doc[key])
+            or any(type(doc[key]) is not list or len(doc[key])>24
+                   for key in ("prompt_semantic", "reply_semantic"))
+            or any(type(item) is not dict or set(item)!=SEMANTIC_FIELDS
+                   or type(item["tag"]) is not str or item["tag"] not in STRUCT_TAGS
+                   or type(item["child_elements"]) is not int
+                   or not 0<=item["child_elements"]<=99
+                   or type(item["button_count"]) is not int
+                   or not 0<=item["button_count"]<=49
+                   or type(item["control_hints"]) is not list
+                   or len(item["control_hints"])>7
+                   or len(set(item["control_hints"]))!=len(item["control_hints"])
+                   or any(type(h) is not str or h not in SEMANTIC_CONTROLS
+                          for h in item["control_hints"])
+                   or type(item["buttons_truncated"]) is not bool
+                   or type(item["peer_within"]) is not bool
+                   or type(item["author_attribute_present"]) is not bool
+                   or type(item["layout"]) is not str
+                   or item["layout"] not in SEMANTIC_LAYOUTS
+                   for key in ("prompt_semantic", "reply_semantic")
+                   for item in doc[key])):
         raise RuntimeError("unsafe pinned ACK metadata shape; HOLD")
     return doc
 

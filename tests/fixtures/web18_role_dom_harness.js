@@ -17,6 +17,12 @@ class Element {
   }
   getAttribute(name) { return this.attributes[name] ?? null; }
   hasAttribute(name) { return Object.hasOwn(this.attributes, name); }
+  getBoundingClientRect() {
+    if (this.tag === 'main') return {left: 0, right: 1000, width: 1000};
+    const side = this.attributes['data-side'] || this.parentElement?.attributes['data-side'];
+    const left = side === 'right' ? 700 : 100;
+    return {left, right: left + 200, width: 200};
+  }
   getClientRects() { return this.hidden() ? [] : [{}]; }
   hidden() {
     return this.attributes.style?.includes('display:none') ||

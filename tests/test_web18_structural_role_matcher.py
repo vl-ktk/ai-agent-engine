@@ -83,12 +83,13 @@ class StructuralRoleMatcherTests(unittest.TestCase):
             cls.browser.close()
             cls.runtime.stop()
 
-    def observe(self, body):
+    def observe(self, body, script=None):
+        script = script or mod.ROLE_MATCHER_JS
         if self.browser is not None:
             page = self.browser.new_page()
             try:
                 page.set_content(f"<html><body><main>{body}</main></body></html>")
-                return page.evaluate(mod.ROLE_MATCHER_JS)
+                return page.evaluate(script)
             finally:
                 page.close()
         parser = FixtureParser()
@@ -96,7 +97,7 @@ class StructuralRoleMatcherTests(unittest.TestCase):
         assert parser.root and not parser.stack
         process = subprocess.run(
             [self.node_executable, str(HARNESS)],
-            input=json.dumps({"tree": parser.root, "probe": mod.ROLE_MATCHER_JS}),
+            input=json.dumps({"tree": parser.root, "probe": script}),
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             check=True, timeout=5)
         return json.loads(process.stdout)
@@ -188,6 +189,47 @@ class StructuralRoleMatcherTests(unittest.TestCase):
         document = (turn(1, "user", PROMPT) +
                     turn(2, "assistant", TOKEN, testid="conversation-turn-2-untrusted.ext"))
         self.assert_hold(document, "NO_TURN")
+
+    def test_semantic_inventory_identifies_only_whitelisted_nearby_actions(self):
+        prompt = ('<section data-side="right"><div class="user">'
+                  f'<p>{PROMPT}</p>'
+                  '<button aria-label="Edit message">e</button></div></section>')
+        reply = ('<section data-side="left"><div class="markdown prose">'
+                 f'<p>{TOKEN}</p>'
+                 '<button aria-label="Copy">c</button>'
+                 '<button title="Good response">g</button>'
+                 '<button aria-label="PRIVATE_OTHER_CHAT_MESSAGE">x</button>'
+                 '</div></section>')
+        other = '<section><button aria-label="Retry">r</button></section>'
+        result = self.observe(prompt + reply + other, mod.SEMANTIC_PROBE_JS)
+        self.assertTrue(result["semantic_safely_observed"])
+        self.assertEqual(set(result), {"semantic_safely_observed",
+                                       "prompt_semantic", "reply_semantic"})
+        user_hints = {h for a in result["prompt_semantic"] for h in a["control_hints"]}
+        assistant_hints = {h for a in result["reply_semantic"] for h in a["control_hints"]}
+        self.assertEqual(user_hints, {"edit"})
+        self.assertEqual(assistant_hints, {"copy", "good"})
+        self.assertNotIn("PRIVATE_OTHER_CHAT_MESSAGE", str(result))
+        self.assertTrue(all(not a["peer_within"] for a in result["prompt_semantic"] +
+                            result["reply_semantic"]))
+
+    def test_semantic_inventory_fails_closed_on_duplicate_ack(self):
+        result = self.observe(turn(1, "user", PROMPT) +
+                              turn(2, "assistant", TOKEN) +
+                              turn(3, "user", TOKEN), mod.SEMANTIC_PROBE_JS)
+        self.assertFalse(result["semantic_safely_observed"])
+        self.assertEqual(result["prompt_semantic"], [])
+        self.assertEqual(result["reply_semantic"], [])
+
+    def test_semantic_inventory_capped_buttons_and_never_exports_labels(self):
+        buttons = ''.join('<button aria-label="Read aloud">r</button>' for _ in range(52))
+        document = ('<section><div>' + f'<p>{PROMPT}</p>' + buttons +
+                    '</div></section>' + turn(2, "assistant", TOKEN))
+        result = self.observe(document, mod.SEMANTIC_PROBE_JS)
+        self.assertTrue(result["semantic_safely_observed"])
+        self.assertTrue(any(a["buttons_truncated"] for a in result["prompt_semantic"]))
+        self.assertTrue(any(a["button_count"] == 49 for a in result["prompt_semantic"]))
+        self.assertTrue(all(a["button_count"] <= 49 for a in result["prompt_semantic"]))
 
 
 if __name__ == "__main__":
