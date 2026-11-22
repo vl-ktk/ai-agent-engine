@@ -198,3 +198,17 @@ ACK. Код, цитата, editor, duplicate, nested/unknown author, URL change 
 **не** переключён на этот matcher; проверка его на Netcup **ещё впереди**.
 Результаты живой структуры с `user_role_count=assistant_role_count=0`
 сами по себе не могут пройти новое требование. Нет `TECH_GO/POLICY_GO`.
+
+Результат первого staged live запуска нового matcher —
+[#45026574414](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45026574414),
+`PINNED_ACK_HOLD`, `role_match_reason=NO_TURN`: исходный one-message prompt и
+отдельный точный ACK найдены вновь, внутри того же project conversation,
+но `data-testid=conversation-turn...` и явных `data-message-author-role`
+в соответствующей реальной разметке нет. `message_pair_verified=false`,
+при этом два исходных draft/URL/tab preserved, temporary tab закрыта,
+`browser_send=false`. Принцип default-deny сработал как задумывалось.
+Следующая отдельная source-only работа — безопасно исследовать независимые
+семантические признаки авторства вокруг двух **уже известных** DOM-узлов;
+классы `user`/`markdown`/`prose`, порядок и точное совпадение текста сами
+по себе не могут заменить доказательство роли. Production `0.3.11a0`
+не менялся, `TECH_GO/POLICY_GO/INTEGRATION_GO` отсутствуют.
