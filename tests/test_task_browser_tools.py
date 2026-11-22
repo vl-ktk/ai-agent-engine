@@ -205,10 +205,13 @@ class TaskBrowserIntegrationTests(unittest.TestCase):
             self.assertEqual([e.action for e in gate.audit_history(
                 self.task_id, self.scope)], [
                     ProtectedAction.EXECUTE_TOOL,
+                    ProtectedAction.EXTERNAL_REQUEST,
                     ProtectedAction.EXECUTE_TOOL, ProtectedAction.EXTERNAL_REQUEST,
                     ProtectedAction.EXECUTE_TOOL,
+                    ProtectedAction.EXTERNAL_REQUEST,
                     ProtectedAction.EXECUTE_TOOL, ProtectedAction.EXTERNAL_REQUEST,
                     ProtectedAction.EXECUTE_TOOL,
+                    ProtectedAction.EXTERNAL_REQUEST,
             ])
 
     def test_visual_planner_cannot_supply_screenshot_token_or_unsafe_type(self):

@@ -1,5 +1,74 @@
 # WEB-18: универсальный браузерный оператор (source-only, 22.11.2026)
 
+## Продолжение 22.11.2026: подключение локальной image-capable модели
+
+**Предыдущее доказательство теперь реально получено:** [GitHub CI
+#45064129507](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45064129507),
+source `529d087f6095fd19d4959146bc7099e4da5f7504`:
+`Build and exercise isolated wheel` **SUCCESS**, в нём шаг
+`Run real Chromium E2E with synthetic, locally fulfilled pages` **SUCCESS**.
+Ubuntu Python 3.11/3.12/3.13 **SUCCESS**, Windows Python 3.12 **FAIL**
+(совместимость Linux-only механизмов остаётся неразрешённой; конкретный
+новый fault нового vision-кода не установлен). Никакой Netcup/production
+browser при этом не запускался.
+
+`ai_agent_engine/browser_local_vision.py` реализует настоящий **wire-format
+adapter** для поддерживающего images локального OpenAI-compatible
+`POST /v1/chat/completions` (например, vLLM/совместимый Ollama).
+Он подставляется напрямую как `planner` существующему `BrowserVisualAgent`:
+
+```python
+from ai_agent_engine.browser_local_vision import (
+    LoopbackVisionConfig, LoopbackVisionPlanner,
+)
+from ai_agent_engine.browser_visual_agent import BrowserVisualAgent
+
+# tools — уже выданный доверенным оркестратором TaskBrowserTools;
+# порт — локальный vision-capable сервер, не потребительский ChatGPT.
+planner = LoopbackVisionPlanner(
+    LoopbackVisionConfig(model="owner-approved-local-vision", port=11434),
+    goal="Разрешённое владельцем действие на конкретном тестовом сайте")
+result = BrowserVisualAgent(tools, planner, max_turns=8).run()
+# result.status == REPORTED_NOT_ACKNOWLEDGED; TaskInbox ACK не выполнен.
+```
+
+Это **пример API**, не утверждение, что модель с таким именем установлена.
+Никаких внешних endpoint'ов, redirect, HTTP proxy, API keys, токенов,
+платных сервисов и credential export: `HTTPConnection` идёт только на
+`127.0.0.1:{owner_config_port}`, ответ ограничен 16 KiB (настраиваемый
+безопасный верхний предел), запрос — 12 MiB, default 30 s.
+Новая модель должна быть настроена отдельно владельцем/локальным
+администратором, API отвечает pin-моделью; это **не доказательство
+подлинности локальных весов**. Можно использовать доверенный loopback
+tunnel, но это отдельная настройка, не выполнявшаяся здесь.
+
+Правила: task `EXTERNAL_REQUEST` теперь обязательно требуется и **до
+самого инференса**, поскольку PNG с приватным содержимым покидает
+worker в сторону локального сервиса; затем `EXECUTE_TOOL`+отдельный
+`EXTERNAL_REQUEST` для browser action. JSON решения: точный
+`{"tool":"browser_...","arguments":{...}}` либо
+`{"final_text":"..."}`; строгий whitelist параметров, не допускаются
+unknown fields, дубли ключей, неверный model, truncated output,
+некорректные координаты/типы или model hallucinated screenshot token.
+Только одну попытку model call и одну browser action на итерацию.
+Предыдущее действие подаётся обратно лишь по **имени попытки**, без
+логов приватных значений/изображений. Данные страницы помечены untrusted.
+
+Для реалистичной задержки локальной модели screenshot TTL изменён с
+10 до 90 секунд (владелец может выбрать 5–180); обязательная повторная
+проверка **тех же PNG bytes SHA-256 непосредственно перед click**
+сохраняется, любой drift ⇒ HOLD. Это не гарантирует атомарного клика на
+странице с невидимыми overlay/асинхронными событиями и не доказательство
+выполнения конечного действия.
+
+Обновлённый real Chromium E2E использует **fake loopback-compatible
+vision backend**: настоящий PNG → JSON-формат мультимодального запроса →
+поддельный ответ модели → настоящий Chromium mouse.click. Это тест
+транспорта, **не** inference реальной модели. Для запроса реальной
+мультимодальной модели и owner-CDP/Netcup нужны отдельные пригодный
+локальный runtime и разрешённая изолированная сессия. ChatGPT Web
+`POLICY_HOLD` и WEB-18 `[ ] PARTIAL` не меняются.
+
 ## Продолжение 22.11.2026: визуальный цикл и настоящий Chromium smoke
 
 `ai_agent_engine/browser_visual_agent.py` добавляет ограниченный (1–20
