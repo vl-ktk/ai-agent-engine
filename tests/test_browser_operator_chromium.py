@@ -16,6 +16,7 @@ import unittest
 from ai_agent_engine.browser_operator import BrowserHold, BrowserOperator, BrowserPolicy
 from ai_agent_engine.browser_visual_agent import BrowserVisualAgent
 from ai_agent_engine.browser_local_vision import LoopbackVisionConfig, LoopbackVisionPlanner
+from ai_agent_engine.browser_chatgpt_mcp import create_browser_chatgpt_mcp
 from ai_agent_engine.task_api import OwnerScope, TaskInbox, parse_submission
 from ai_agent_engine.task_assignment import WorkspaceRoot
 from ai_agent_engine.task_browser_tools import scoped_task_browser_tools
@@ -174,6 +175,128 @@ class RealChromiumBrowserTests(unittest.TestCase):
                         self.assertGreaterEqual(len(requested), len(served))
                     finally:
                         browser.close()
+            finally:
+                inbox.close()
+
+
+@unittest.skipUnless(os.environ.get("AE_WEB18_CHROMIUM_SMOKE") == "1",
+                     "real Chromium MCP smoke is opt-in on an isolated runner")
+class RealChromiumMCPTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mcp_png_to_real_chromium_click_with_thread_affinity(self):
+        from mcp import Client
+        from mcp.types import ImageContent
+        from playwright.sync_api import sync_playwright
+
+        executable = os.environ.get("AE_WEB18_CHROMIUM_EXECUTABLE") or (
+            shutil.which("google-chrome") or shutil.which("chromium"))
+        self.assertTrue(executable, "real disposable Chromium is required")
+        proof = {}
+        requests = []
+        served = []
+        with tempfile.TemporaryDirectory(prefix="ae-web18-mcp-chromium-") as folder:
+            root = Path(folder)
+            tasks = root / "tasks"
+            tasks.mkdir(mode=0o700)
+            (tasks / "one").mkdir(mode=0o700)
+            profiles = root / "leases"
+            profiles.mkdir(mode=0o700)
+            (profiles / "ephemeral").mkdir(mode=0o700)
+            scope = OwnerScope("owner-test", frozenset({"synthetic"}))
+            inbox = TaskInbox(store=SQLiteTaskStore(root / "task.sqlite"),
+                              workspace_root=WorkspaceRoot(tasks))
+            try:
+                submission = parse_submission(json.dumps({
+                    "project_id": "synthetic", "title": "MCP disposable Chrome",
+                    "prompt": "One visual click on one synthetic project page",
+                }).encode())
+                task_id = inbox.accept(submission, scope).task_id
+                inbox.claim_task(task_id, "worker-test", "one", scope)
+                inbox.transition_state(task_id, TaskState.RUNNING, scope,
+                                       actor_id="worker-test")
+                gate = TaskPermissionGate(inbox, grants=tuple(
+                    ActionGrant(task_id, "worker-test", action) for action in (
+                        ProtectedAction.EXECUTE_TOOL,
+                        ProtectedAction.EXTERNAL_REQUEST)))
+                policy = BrowserPolicy(("example.com",), allowed_url_prefixes=(
+                    "https://example.com/project-a",))
+
+                @contextmanager
+                def disposable_session():
+                    # Browser and all sync Playwright interactions must happen
+                    # on the single thread owned by BrowserMCPBridge.
+                    with sync_playwright() as playwright:
+                        browser = playwright.chromium.launch(
+                            executable_path=executable, headless=True)
+                        try:
+                            context = browser.new_context(
+                                viewport={"width": 800, "height": 600},
+                                accept_downloads=False, service_workers="block")
+
+                            def serve(route):
+                                url = route.request.url
+                                requests.append(url)
+                                if url == "https://example.com/project-a/original":
+                                    served.append(url)
+                                    route.fulfill(status=200, content_type="text/html",
+                                                  body=ORIGINAL_HTML)
+                                elif url == "https://example.com/project-a/new":
+                                    served.append(url)
+                                    route.fulfill(status=200, content_type="text/html",
+                                                  body=PROJECT_HTML)
+                                else:
+                                    route.abort()
+
+                            context.route("**/*", serve)
+                            original = context.new_page()
+                            original.goto("https://example.com/project-a/original")
+
+                            @contextmanager
+                            def connect_synthetic(approved_policy, **kwargs):
+                                yield BrowserOperator(context, approved_policy, **kwargs)
+
+                            with scoped_task_browser_tools(
+                                    inbox, scope, task_id=task_id,
+                                    worker_id="worker-test", gate=gate,
+                                    policy=policy,
+                                    browser_lock_root=WorkspaceRoot(profiles),
+                                    browser_lock_name="ephemeral",
+                                    connect=connect_synthetic) as tools:
+                                yield tools
+                            proof["draft"] = original.get_by_role(
+                                "textbox", name="Original draft").input_value()
+                            proof["original_open"] = not original.is_closed()
+                            proof["page_count"] = len(context.pages)
+                        finally:
+                            browser.close()
+
+                server = create_browser_chatgpt_mcp(disposable_session)
+                async with Client(server) as client:
+                    response = await client.call_tool("browser_open_tab", {
+                        "url": "https://example.com/project-a/new"})
+                    self.assertFalse(response.is_error)
+                    new_tab = json.loads(response.content[0].text)["tab_id"]
+                    observation = await client.call_tool("browser_observe")
+                    self.assertFalse(observation.is_error)
+                    images = [item for item in observation.content
+                              if isinstance(item, ImageContent)]
+                    self.assertEqual(len(images), 1)
+                    self.assertTrue(b64decode(images[0].data).startswith(b"\x89PNG"))
+                    click = await client.call_tool("browser_visual_click", {
+                        "x": 60, "y": 45})
+                    self.assertFalse(click.is_error)
+                    snapshot = await client.call_tool("browser_snapshot")
+                    self.assertIn("Clicked once", snapshot.content[0].text)
+                    closed = await client.call_tool("browser_close_tab", {
+                        "tab_id": new_tab})
+                    self.assertFalse(closed.is_error)
+                self.assertEqual(proof, {"draft": "preserve owner draft",
+                                         "original_open": True, "page_count": 1})
+                self.assertEqual(inbox.state(task_id, scope), TaskState.RUNNING)
+                self.assertEqual(served, [
+                    "https://example.com/project-a/original",
+                    "https://example.com/project-a/new",
+                ])
+                self.assertGreaterEqual(len(requests), len(served))
             finally:
                 inbox.close()
 

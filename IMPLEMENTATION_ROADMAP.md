@@ -442,6 +442,21 @@ full-message identity + durable journal→TaskInbox proof; no blind resend.
 
 **WEB-18 live h4/sr-only unrecognized evidence [#45042997056](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997056), 22.11.2026:** owner-admin read-only SUCCESS по pinned source `62d1055` / request `bb6dbe7`, `OWNER_ADMIN_TESTS_PASS`. У каждой из двух известных `div`-ветвей по одному extra visible heading **`h4` с `sr_only`**, но exact en/ru/uk speaker classifier возвращает `unrecognized/unrecognized`. Тексты и HTML наружу не выдавались. Не найден прежний `h4/h5/h6.sr-only` exact label, `NO_TURN`, `TOPOLOGY_ONLY`, `region_exclusive_candidate=false`, `boundary_proven=false`, `message_pair_verified=false`, `PINNED_ACK_HOLD`; это не опровергает наличие старого GPT ACK. Same-chat/URL stable, disposable tab закрыта, исходные вкладки/URL/черновики сохранены, Send=false, production `0.3.11a0` и task SQLite v14 не менялись. [CI #45042997095](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997095): Linux 3.11/3.12/3.13 + wheel PASS, Windows общий CI-WIN-001 FAIL; source 1646 regression OK (3 skipped). WEB-18 `[ ] PARTIAL`; следующий source-only шаг — bounded heading pattern classes (no raw labels, more mock negative tests) **или** независимое proof целого сообщения; не ослаблять auth/ACK gate и не делать auto-resend.
 
+**WEB-18 ChatGPT MCP bridge (22.11.2026) SOURCE ONLY / `[ ] PARTIAL`:**
+для прямого управления браузером из обычного ChatGPT чата создан optional
+`mcp>=2.3,<3` мост из существующего scoped `TaskBrowserTools` (17 MCP tools,
+включая настоящее PNG-изображение и одноразовый визуальный клик).
+Это **альтернатива локальной vision-модели**, а не ещё один provider API.
+Тесты: настоящий MCP v2 client↔server, durable SQLite grants, browser lease,
+scope, экспорт изображения только с отдельным grant, fail-closed на отмене;
+добавлен optional CI MCP→реальный disposable Chromium E2E. Локальный
+полный регресс 1753 OK (6 skipped), пакет 0.3.47a0 собран, GitHub CI
+нового коммита пока PENDING. **Не** запущены MCP listener,
+OAuth/tunnel, ChatGPT plugin и реальная owner CDP сессия; никакого
+автоматического Send/TaskInbox ACK/Netcup deploy. Существующие
+`POLICY_HOLD` и `[ ] PARTIAL` сохраняются. Далее — авторизованная
+owner-only live MCP acceptance без второго AI-провайдера.
+
 **WEB-18 image-capable local inference binding, 22.11.2026,
 SOURCE ONLY / `[ ] PARTIAL`:** поверх уже проверенного [GitHub
 real-Chromium E2E #45064129507](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45064129507)

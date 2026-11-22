@@ -63,6 +63,10 @@ jobs:
           python-version: '3.12'
       - name: Install browser harness for disposable Chromium smoke
         run: python -m pip install playwright==1.62.0
+      - name: Install optional ChatGPT MCP test runtime
+        run: python -m pip install mcp==2.3.0
+      - name: Verify actual MCP browser protocol with real SQLite grants
+        run: python -m unittest tests.test_browser_chatgpt_mcp -v
       - name: Run real Chromium E2E with synthetic, locally fulfilled pages
         env:
           AE_WEB18_CHROMIUM_SMOKE: '1'
