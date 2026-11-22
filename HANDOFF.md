@@ -1,5 +1,35 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**WEB-18 live speaker-heading metadata, 22.11.2026 — READ-ONLY SUCCESS / HOLD.**
+Однократный owner-admin
+[#45042997056](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997056)
+по immutable source `62d1055e03276503e947bebd7e5ff611f2684c22` и отдельному
+request `bb6dbe757c2075855f6875e49c75f30b25281493` завершился SUCCESS;
+`OWNER_ADMIN_TESTS_PASS`. На том же exact pinned ChatGPT conversation:
+**оба extra heading — `h4`, `sr_only`**, по одному в каждой `div`-ветви,
+но `prompt_heading_speaker=unrecognized`,
+`reply_heading_speaker=unrecognized`. То есть **строго известных exact
+en/ru/uk speaker labels не нашли**, а не отсутствие ответного сообщения.
+Raw текст/HTML/атрибуты не экспортировались. Прежний role matcher также
+`NO_TURN`, `prompt/reply_accessible_label=none/none`,
+`semantic_label_pair=false`, `region_exclusive_candidate=false`/
+`EXTRA_VISIBLE_TEXT`, `boundary_reason=TOPOLOGY_ONLY`,
+`boundary_proven=false`, `message_pair_verified=false`, `PINNED_ACK_HOLD`.
+Пин того же chat и URL стабилен, disposable вкладка закрыта, две исходные
+вкладки/URL/черновики сохранены, `browser_send=false`, production
+`0.3.11a0` и рабочая SQLite v14 не менялись. Request CI
+[#45042997095](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997095):
+Ubuntu 3.11/3.12/3.13 + wheel PASS, общий Windows CI-WIN-001 FAIL;
+source full regression **1646 OK (3 skipped)**.
+**Следующий WEB-18:** исследовать в source-only ограниченные варианты
+доступного speaker heading (только whitelisted структурные/лексические
+enum без raw содержимого), с негативными тестами и ограниченным live
+read-only gate; **или** применить независимое proof полного message
+container, если семантических меток объективно нет. По одному h4/sr-only
+не признавать роль, TaskInbox ACK, TECH_GO/POLICY_GO/INTEGRATION_GO,
+никаких auto Send. WEB-18 `[ ] PARTIAL`; rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **WEB-18 bounded speaker-heading metadata, 22.11.2026 — SOURCE ONLY.**
 Новая диагностика в `BOUNDARY_PROBE_JS` рассматривает лишь по одному
 единственному дополнительному видимому heading text-node в каждой

@@ -1,5 +1,21 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — Netcup speaker-heading live:**
+[owner-admin #45042997056](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997056)
+SUCCESS, source `62d1055`, request `bb6dbe7`, `OWNER_ADMIN_TESTS_PASS`.
+На двух известных `div`-ветвях **ровно по одному `h4.sr-only`**, но оба
+текста заголовков классифицированы **`unrecognized`** при точном
+en/ru/uk whitelist (raw текст не экспортировался). Это не доказывает
+автора и не отрицает ответ GPT: `TOPOLOGY_ONLY`, `NO_TURN`,
+`boundary_proven=false`, `message_pair_verified=false`,
+`PINNED_ACK_HOLD`. Тот же chat/URL, временная вкладка закрыта, исходные
+вкладки/оба черновика сохранены, Send=false, production `0.3.11a0` и
+SQLite v14 не менялись. [CI #45042997095](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45042997095):
+Ubuntu 3.11/3.12/3.13 + wheel PASS, Windows CI-WIN-001 FAIL;
+source regression 1646 OK (3 skipped). WEB-18 `[ ] PARTIAL`; дальше —
+только source-only безопасная классификация неизвестных heading patterns
+или независимая аттестация полного message container.
+
 **WEB-18, 22.11.2026 — heading speaker-hint source-only:** расширена
 строгая диагностика 1 extra heading в каждой из двух известных ветвей:
 только bounded `h1…h6` tag, `sr_only`/`visible`/`aria_hidden` и enum
