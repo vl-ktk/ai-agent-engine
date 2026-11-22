@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from ai_agent_engine.browser_operator import BrowserHold, BrowserOperator, BrowserPolicy
+from ai_agent_engine.browser_visual_agent import BrowserVisualAgent, VisualDecision
 from ai_agent_engine.core import Action, Agent, ModelTurn
 from ai_agent_engine.task_api import OwnerScope, TaskInbox, parse_submission
 from ai_agent_engine.task_assignment import WorkspaceRoot
@@ -175,6 +176,142 @@ class TaskBrowserIntegrationTests(unittest.TestCase):
             with self.assertRaises(BrowserHold) as cm:
                 tool.execute({"milliseconds": "10"})
             self.assertEqual(cm.exception.code, "NO_SELECTED_TAB")
+
+    def test_actual_png_is_passed_to_visual_planner_then_clicked_once(self):
+        gate = self.permission_gate(ProtectedAction.EXECUTE_TOOL,
+                                    ProtectedAction.EXTERNAL_REQUEST)
+        observations = []
+
+        def plan(frame):
+            observations.append(frame)
+            if len(observations) == 1:
+                self.assertIsNone(frame.png)  # No tab implicitly selected.
+                return VisualDecision("browser_open_tab", {
+                    "url": "https://example.com/project-a/new"})
+            if len(observations) == 2:
+                self.assertTrue(frame.png.startswith(b"\x89PNG"))
+                self.assertEqual(frame.untrusted_accessibility, "- button 'Open'")
+                self.assertEqual(len(frame.sha256), 64)
+                return VisualDecision("browser_visual_click", {"x": 120, "y": 80})
+            return VisualDecision(final_text="Attempted one synthetic click")
+
+        with self.session(gate) as tools:
+            result = BrowserVisualAgent(tools, plan, max_turns=4).run()
+            self.assertEqual(result.status, "REPORTED_NOT_ACKNOWLEDGED")
+            self.assertEqual(result.actions, 2)
+            self.assertEqual(len(observations), 3)
+            self.assertEqual(self.pages.pages[-1].mouse.actions, [("click", 120, 80)])
+            self.assertEqual(self.inbox.state(self.task_id, self.scope), TaskState.RUNNING)
+            self.assertEqual([e.action for e in gate.audit_history(
+                self.task_id, self.scope)], [
+                    ProtectedAction.EXECUTE_TOOL,
+                    ProtectedAction.EXECUTE_TOOL, ProtectedAction.EXTERNAL_REQUEST,
+                    ProtectedAction.EXECUTE_TOOL,
+                    ProtectedAction.EXECUTE_TOOL, ProtectedAction.EXTERNAL_REQUEST,
+                    ProtectedAction.EXECUTE_TOOL,
+            ])
+
+    def test_visual_planner_cannot_supply_screenshot_token_or_unsafe_type(self):
+        gate = self.permission_gate(ProtectedAction.EXECUTE_TOOL,
+                                    ProtectedAction.EXTERNAL_REQUEST)
+        with self.session(gate) as tools:
+            tools.visual_action(tools.visual_observe(), "browser_open_tab", {
+                "url": "https://example.com/project-a/new"})
+            for action in (
+                {"x": 12, "y": 9, "screenshot_id": "forged"},
+                {"x": True, "y": 9},
+                {"x": 5, "y": "9"},
+            ):
+                with self.subTest(action=action):
+                    frame = tools.visual_observe()
+                    with self.assertRaises(BrowserHold) as cm:
+                        tools.visual_action(frame, "browser_visual_click", action)
+                    self.assertEqual(cm.exception.code, "INVALID_VISUAL_ACTION")
+            self.assertEqual(self.pages.pages[-1].mouse.actions, [])
+
+    def test_old_frame_cannot_authorize_later_click(self):
+        gate = self.permission_gate(ProtectedAction.EXECUTE_TOOL,
+                                    ProtectedAction.EXTERNAL_REQUEST)
+        with self.session(gate) as tools:
+            first = tools.visual_observe()
+            second = tools.visual_observe()
+            self.assertIsNot(first, second)
+            with self.assertRaises(BrowserHold) as cm:
+                tools.visual_action(first, "browser_open_tab", {
+                    "url": "https://example.com/project-a/new"})
+            self.assertEqual(cm.exception.code, "STALE_VISUAL_FRAME")
+            tools.visual_action(second, "browser_open_tab", {
+                "url": "https://example.com/project-a/new"})
+            self.assertEqual(len(self.pages.pages), 2)
+
+    def test_visual_read_and_action_require_grants(self):
+        no_read = self.permission_gate(ProtectedAction.EXTERNAL_REQUEST)
+        with self.session(no_read) as tools:
+            with self.assertRaises(Exception):
+                tools.visual_observe()
+        no_external = self.permission_gate(ProtectedAction.EXECUTE_TOOL)
+        with self.session(no_external) as tools:
+            frame = tools.visual_observe()
+            with self.assertRaises(BrowserHold):
+                tools.visual_action(frame, "browser_open_tab", {
+                    "url": "https://example.com/project-a/new"})
+        self.assertEqual(len(self.pages.pages), 1)
+
+    def test_visual_agent_invalid_final_planner_crash_and_turn_limit(self):
+        gate = self.permission_gate(ProtectedAction.EXECUTE_TOOL,
+                                    ProtectedAction.EXTERNAL_REQUEST)
+        with self.session(gate) as tools:
+            with self.assertRaises(BrowserHold) as cm:
+                BrowserVisualAgent(tools, lambda _: VisualDecision(
+                    tool="browser_tabs", final_text="invented ACK")).run()
+            self.assertEqual(cm.exception.code, "INVALID_VISUAL_DECISION")
+            with self.assertRaises(BrowserHold) as cm:
+                BrowserVisualAgent(tools, lambda _: 42).run()
+            self.assertEqual(cm.exception.code, "INVALID_VISUAL_DECISION")
+            with self.assertRaises(BrowserHold) as cm:
+                BrowserVisualAgent(tools, lambda _: 1 / 0).run()
+            self.assertEqual(cm.exception.code, "VISUAL_PLANNER_FAILED")
+            with self.assertRaises(BrowserHold) as cm:
+                BrowserVisualAgent(tools, lambda _: VisualDecision(
+                    "browser_tabs"), max_turns=2).run()
+            self.assertEqual(cm.exception.code, "VISUAL_STEP_LIMIT")
+
+    def test_model_cannot_act_after_task_terminal_during_vision_planning(self):
+        gate = self.permission_gate(ProtectedAction.EXECUTE_TOOL,
+                                    ProtectedAction.EXTERNAL_REQUEST)
+
+        def plan(_frame):
+            self.inbox.transition_state(self.task_id, TaskState.FAILED,
+                                        self.scope, actor_id="worker-a")
+            return VisualDecision("browser_open_tab", {
+                "url": "https://example.com/project-a/new"})
+
+        with self.session(gate) as tools:
+            with self.assertRaises(BrowserHold) as cm:
+                BrowserVisualAgent(tools, plan).run()
+            self.assertEqual(cm.exception.code, "TASK_NOT_RUNNING")
+        self.assertEqual(len(self.pages.pages), 1)
+
+    def test_dynamic_screenshot_prevents_stale_coordinate_click(self):
+        gate = self.permission_gate(ProtectedAction.EXECUTE_TOOL,
+                                    ProtectedAction.EXTERNAL_REQUEST)
+        with self.session(gate) as tools:
+            tools.visual_action(tools.visual_observe(), "browser_open_tab", {
+                "url": "https://example.com/project-a/new"})
+            page = self.pages.pages[-1]
+            original_screenshot = page.screenshot
+            counts = []
+
+            def changing(**kwargs):
+                counts.append(1)
+                return original_screenshot(**kwargs) + bytes([len(counts)])
+
+            page.screenshot = changing
+            frame = tools.visual_observe()
+            with self.assertRaises(BrowserHold) as cm:
+                tools.visual_action(frame, "browser_visual_click", {"x": 5, "y": 7})
+            self.assertEqual(cm.exception.code, "STALE_VISUAL_TARGET")
+            self.assertEqual(page.mouse.actions, [])
 
 
 if __name__ == "__main__":

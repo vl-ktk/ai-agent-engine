@@ -199,7 +199,7 @@ class BrowserOperator:
         self._managed: set[str] = set()
         self._active: str | None = None
         self._next_tab = 0
-        self._visual: tuple[str, str, str, float, int, int] | None = None
+        self._visual: tuple[str, str, str, float, int, int, str] | None = None
         self._sync_tabs()
 
     def _sync_tabs(self) -> None:
@@ -308,6 +308,8 @@ class BrowserOperator:
             try:
                 host = self._route(page.url)
             except BrowserHold:
+                continue
+            if not self._protected_allowed(host):
                 continue
             # Deliberately omit URL query, fragment, and title (both may
             # contain session tokens or owner-private project names).
@@ -445,16 +447,19 @@ class BrowserOperator:
                     type(view.get(k)) is int and 1 <= view[k] <= 8000
                     for k in ("width", "height")):
                 raise BrowserHold("UNKNOWN_VIEWPORT")
-            png = page.screenshot(type="png", full_page=False, timeout=5000)
+            # CSS pixels match Playwright mouse coordinates even on HiDPI.
+            png = page.screenshot(type="png", scale="css", full_page=False,
+                                  timeout=5000)
             if (type(png) is not bytes or not png.startswith(b"\x89PNG\r\n\x1a\n")
                     or len(png) > self._policy.max_image_bytes):
                 raise BrowserHold("BAD_SCREENSHOT")
             nonce = token_hex(16)
+            digest = sha256(png).hexdigest()
             self._visual = (nonce, tab_id, page.url, monotonic() + 10,
-                            view["width"], view["height"])
+                            view["width"], view["height"], digest)
             return {"tab_id": tab_id, "screenshot_id": nonce,
                     "png_base64": b64encode(png).decode("ascii"),
-                    "sha256": sha256(png).hexdigest()}
+                    "sha256": digest}
         except BrowserHold:
             raise
         except Exception:
@@ -605,8 +610,28 @@ class BrowserOperator:
                 or not 0 <= x < proof[4] or not 0 <= y < proof[5]):
             raise BrowserHold("STALE_VISUAL_TARGET")
         try:
+            def verify_and_click():
+                # Dynamic pages can move without changing URL or viewport.
+                # Refuse the click if its visual target is no longer the frame
+                # the planner saw. No automatic retry or second click.
+                view = page.viewport_size
+                if view is None:
+                    view = page.evaluate(
+                        "() => ({width: innerWidth, height: innerHeight})")
+                if (not isinstance(view, dict) or
+                        view.get("width") != proof[4] or
+                        view.get("height") != proof[5] or
+                        page.url != proof[2]):
+                    raise BrowserHold("STALE_VISUAL_TARGET")
+                png = page.screenshot(type="png", scale="css", full_page=False,
+                                      timeout=5000)
+                if (type(png) is not bytes or sha256(png).hexdigest() != proof[6]
+                        or monotonic() > proof[3]):
+                    raise BrowserHold("STALE_VISUAL_TARGET")
+                page.mouse.click(x, y)
+
             self._effect("visual_click", host, tab_id,
-                         lambda: page.mouse.click(x, y))
+                         verify_and_click)
         except BrowserHold:
             raise
         except Exception:

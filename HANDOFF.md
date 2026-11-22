@@ -1,5 +1,33 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18, 22.11.2026 — source-only vision planner + disposable Chromium E2E.**
+Продолжение с GitHub `main` `7a49a4dfafed641d76283c902b8f8783371cd22f`:
+`browser_visual_agent.py` и расширение `TaskBrowserTools` дают существующему
+доверенному RUNNING worker полноценный **in-memory PNG → image-capable
+planner callback → scoped browser action** цикл без платной модели/API.
+Строгий project URL prefix, Linux exclusive Chrome lease, SQLite durable
+`EXECUTE_TOOL` на чтение/действие и nested `EXTERNAL_REQUEST` на эффект.
+Координаты принимаются только из последнего frame: URL/viewport/PNG
+SHA-256 повторно проверяются сразу перед click, одноразовый токен,
+динамический UI → HOLD без повтора. Визуальный final **не TaskInbox ACK**.
+Опциональный `test_browser_operator_chromium.py` запускает реальный
+headless Chromium только при `AE_WEB18_CHROMIUM_SMOKE=1`, отдельный
+Playwright browser в CI с synthetic route.fulfill/abort и исходным
+test draft; все реальные websites/owner tabs/credentials не затрагивает.
+`.github/workflows/ci.yml` теперь запускает этот disposable smoke в
+package-build Ubuntu job. **До фактического успешного GitHub run E2E
+PENDING**. Локальный полный регресс **1737 OK (5 skipped) / 74.547s**
+(в том числе опциональный real-Chromium smoke skipped), профильные
+39 unit PASS, compileall/public-source/workflow security/diff PASS;
+wheel `ai_agent_engine-0.3.45a0-py3-none-any.whl` PASS.
+Никаких ChatGPT Send, платных API, Netcup или production
+изменений. Источник версии `0.3.45a0` после публикации; последний
+live production **0.3.11a0**, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`. Статус WEB-18
+`[ ] PARTIAL`: настоящий image-capable model/worker binding,
+owner CDP E2E и provider policy/ACK отдельно не подтверждены.
+
+
 **WEB-18, 22.11.2026 — browser task agent bridge, SOURCE ONLY.**
 После публикации источника `8b5ca9ccf9db40883c00a64b60499224bd88db91`
 (GitHub main подтверждён) следующий source-only контракт интегрирует
