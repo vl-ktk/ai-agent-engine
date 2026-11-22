@@ -1,5 +1,29 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**WEB-18 bounded extra-visible-text categories, 22.11.2026 — SOURCE ONLY.**
+В том же read-only `BOUNDARY_PROBE_JS` улучшена диагностика причины
+`EXTRA_VISIBLE_TEXT`: отдельно для каждой из двух эксклюзивных ветвей
+выводятся лишь `prompt/reply_extra_text_kind` из фиксированного набора
+`none/button/link/heading/tooltip/status/paragraph/other/mixed` и
+`prompt/reply_extra_text_nodes` (целое 0–99). Категория определяется
+только по whitelisted DOM-предкам **внутри** текущей ветви; текст узлов,
+метки, HTML, классы, URL и атрибуты наружу не выходят. При любой иной
+`region_candidate_reason`, превышении пределов (256 nodes на ветвь,
+4096 символов на node, максимум 99 extras), ошибке или redirect
+значения обнуляются и остаётся HOLD. Positive категория — только
+диагностика, **не** доказательство автора или whole-message boundary.
+Добавлены отрицательные synthetic тесты типов кнопок/ссылок/heading/
+tooltip/status/paragraph/mixed, чужого текста, hidden-node и forged
+metadata; parser принимает только точную схему и согласованные count/enum.
+**4 новых unit tests, полный regression 1641 OK (3 skipped) / 68.594s**;
+Python `compileall`, Node syntax, public-source, workflow-boundary и
+`git diff --check` PASS.
+Следующий шаг — единственная source-pinned read-only проверка того же
+разговора на Netcup; без новых Send, без переключения браузера/контроллера,
+без записи в рабочую SQLite или production. WEB-18 `[ ] PARTIAL`,
+production `0.3.11a0`, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **WEB-18 live region-exclusivity falsification, 22.11.2026 — READ-ONLY SUCCESS / HOLD.**
 Однократный source-pinned owner-admin
 [#45040991809](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45040991809)

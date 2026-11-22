@@ -41,6 +41,8 @@ class Element {
     return false;
   }
   matches(selector) {
+    const supportedRole = /^\[role="(button|tooltip|status|alert)"\]$/.exec(selector);
+    if (supportedRole) return this.getAttribute('role') === supportedRole[1];
     if (selector === '[data-testid^="conversation-turn"]')
       return (this.getAttribute('data-testid') || '').startsWith('conversation-turn');
     if (selector === '[data-message-author-role]')

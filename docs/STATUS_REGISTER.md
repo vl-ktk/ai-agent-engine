@@ -1,5 +1,17 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — extra-visible-text source-only:** в ограниченной
+read-only диагностике `EXTRA_VISIBLE_TEXT` классифицируется отдельно по
+обеим ветвям в whitelisted `button/link/heading/tooltip/status/paragraph/
+other/mixed/none` с bounded count 0–99. Никакие raw тексты, DOM-классы,
+метки, URL не экспортируются. Любое несоответствие типа, числа узлов,
+категории или redirect → HOLD; положительная категория не устанавливает
+message identity или author role. Дополнены mock и JS negative tests;
+**4 новых unit tests, полный regression 1641 OK (3 skipped)**, compileall,
+Node syntax/public-source/workflow/diff-check PASS;
+живой Netcup этим исходником ещё не проверен. WEB-18 `[ ] PARTIAL`,
+production/Send/SQLite не менялись.
+
 **WEB-18, 22.11.2026 — Netcup region exclusivity live:**
 [owner-admin #45040991809](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45040991809)
 SUCCESS, source `f19793d` / owner request `eb0cc38`,

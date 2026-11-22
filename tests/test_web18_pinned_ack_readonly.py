@@ -119,6 +119,10 @@ class TempPage:
                     "semantic_label_pair": False,
                     "region_exclusive_candidate": False,
                     "region_candidate_reason": "UNSCOPED",
+                    "prompt_extra_text_kind": "none",
+                    "reply_extra_text_kind": "none",
+                    "prompt_extra_text_nodes": 0,
+                    "reply_extra_text_nodes": 0,
                     "prompt_accessible_label": "none",
                     "reply_accessible_label": "none",
                     "boundary_reason": "TOPOLOGY_ONLY", "common_tag": "main",
@@ -397,6 +401,12 @@ class PinnedAckTests(unittest.TestCase):
             {"region_candidate_reason": "EXCLUSIVE_TEXT_ONLY"},
             {"region_candidate_reason": "raw-private-label"},
             {"region_candidate_reason": "NOT_EVALUATED"},
+            {"prompt_extra_text_kind": "raw-private-label"},
+            {"prompt_extra_text_kind": "button"},
+            {"prompt_extra_text_nodes": 1},
+            {"region_candidate_reason": "EXTRA_VISIBLE_TEXT"},
+            {"reply_extra_text_nodes": 100},
+            {"reply_extra_text_nodes": True},
             {"prompt_accessible_label": "https://private.example"},
             {"boundary_safely_observed": True, "boundary_reason": "SAME_BRANCH"},
         ):
@@ -415,6 +425,17 @@ class PinnedAckTests(unittest.TestCase):
         self.assertFalse(parsed["boundary_proven"])
         self.assertFalse(parsed["message_pair_verified"])
         self.assertEqual(parsed["role_match_reason"], "NO_AUTHOR")
+
+    def test_parent_accepts_bounded_extra_text_metadata_without_role_proof(self):
+        record, _ = probe([(CHAT, "Exact Token Reply")])
+        candidate = {**record, "region_candidate_reason": "EXTRA_VISIBLE_TEXT",
+                     "prompt_extra_text_kind": "button", "prompt_extra_text_nodes": 2,
+                     "reply_extra_text_kind": "paragraph", "reply_extra_text_nodes": 1}
+        parsed = mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps(candidate))
+        self.assertFalse(parsed["region_exclusive_candidate"])
+        self.assertEqual(parsed["prompt_extra_text_nodes"], 2)
+        self.assertFalse(parsed["boundary_proven"])
+        self.assertFalse(parsed["message_pair_verified"])
 
     def test_parent_parser_rejects_forged_verified_role_flags(self):
         record, _context = probe([(CHAT, "Exact Token Reply")])

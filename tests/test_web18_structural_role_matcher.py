@@ -251,6 +251,8 @@ class StructuralRoleMatcherTests(unittest.TestCase):
             "boundary_safely_observed", "boundary_proven", "branches_separate",
             "semantic_label_pair", "prompt_accessible_label", "reply_accessible_label",
             "region_exclusive_candidate", "region_candidate_reason",
+            "prompt_extra_text_kind", "reply_extra_text_kind",
+            "prompt_extra_text_nodes", "reply_extra_text_nodes",
             "boundary_reason", "common_tag", "prompt_branch_tag",
             "reply_branch_tag", "common_child_count",
             "prompt_branch_depth", "reply_branch_depth"})
@@ -325,6 +327,52 @@ class StructuralRoleMatcherTests(unittest.TestCase):
         record = self.observe(body, mod.BOUNDARY_PROBE_JS)
         self.assertTrue(record["region_exclusive_candidate"])
         self.assertFalse(record["boundary_proven"])
+
+    def test_extra_visible_text_categories_are_bounded_and_never_raw(self):
+        categories = (
+            ('<button>PRIVATE_BUTTON_31</button>', 'button'),
+            ('<div role="button">PRIVATE_ROLE_BUTTON_31</div>', 'button'),
+            ('<a>PRIVATE_LINK_31</a>', 'link'),
+            ('<h4>PRIVATE_HEADING_31</h4>', 'heading'),
+            ('<div role="tooltip">PRIVATE_TOOLTIP_31</div>', 'tooltip'),
+            ('<div role="status">PRIVATE_STATUS_31</div>', 'status'),
+            ('<p>PRIVATE_PARAGRAPH_31</p>', 'paragraph'),
+            ('<div>PRIVATE_OTHER_31</div>', 'other'),
+        )
+        for extra, kind in categories:
+            with self.subTest(kind=kind):
+                body = ('<div><section><p>' + PROMPT + '</p>' + extra +
+                        '</section><section><p>' + TOKEN + '</p></section></div>')
+                record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+                self.assertEqual(record["region_candidate_reason"], "EXTRA_VISIBLE_TEXT")
+                self.assertEqual(record["prompt_extra_text_kind"], kind)
+                self.assertEqual(record["prompt_extra_text_nodes"], 1)
+                self.assertEqual(record["reply_extra_text_kind"], "none")
+                self.assertEqual(record["reply_extra_text_nodes"], 0)
+                self.assertFalse(record["boundary_proven"])
+                self.assertNotIn("PRIVATE_", str(record))
+
+    def test_extra_text_multiple_kinds_and_per_branch_counts(self):
+        body = ('<div><section><p>' + PROMPT + '</p>'
+                '<button>first</button><button>second</button><p>third</p>'
+                '</section><section><p>' + TOKEN + '</p><a>fourth</a></section></div>')
+        record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(record["region_candidate_reason"], "EXTRA_VISIBLE_TEXT")
+        self.assertEqual(record["prompt_extra_text_kind"], "mixed")
+        self.assertEqual(record["prompt_extra_text_nodes"], 3)
+        self.assertEqual(record["reply_extra_text_kind"], "link")
+        self.assertEqual(record["reply_extra_text_nodes"], 1)
+        self.assertFalse(record["boundary_proven"])
+
+    def test_hidden_extra_text_cannot_promote_identity_or_leak(self):
+        body = ('<div><section><p>' + PROMPT +
+                '</p><p style="display:none">PRIVATE_HIDDEN_31</p>'
+                '</section><section><p>' + TOKEN + '</p></section></div>')
+        record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(record["prompt_extra_text_nodes"], 0)
+        self.assertTrue(record["region_exclusive_candidate"])
+        self.assertFalse(record["boundary_proven"])
+        self.assertNotIn("PRIVATE_HIDDEN_31", str(record))
 
     def test_boundary_duplicate_reply_or_quote_never_succeeds(self):
         for body, reason in (
