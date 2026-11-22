@@ -1,7 +1,7 @@
 """One owner-pinned, disposable-tab WEB-18 AX/DOM snapshot; no Send.
 
 Runs via existing GitHub owner-admin gate only. The checked-out source of
-chatgpt_web_temporal_{,dom,delta,ax}.py is copied to a disposable, unprivileged
+chatgpt_web_temporal_{,dom,delta,ax,cdp}.py is copied to a disposable, unprivileged
 read-only import directory; no production package, login, task SQLite, key,
 profile or existing browser tab is changed. Neither raw content nor raw URLs
 cross the child/parent boundary or enter GitHub logs. HOLD is an expected
@@ -26,12 +26,24 @@ ROOT = Path("/opt/ai-agent-engine")
 EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 RUNTIME_SOURCE = "cd5d47a3428f0d4da3c0ed2b45b7a95d95ecd40d"
 MODULES = ("chatgpt_web_temporal.py", "chatgpt_web_temporal_dom.py",
-           "chatgpt_web_temporal_delta.py", "chatgpt_web_temporal_ax.py")
+           "chatgpt_web_temporal_delta.py", "chatgpt_web_temporal_ax.py",
+           "chatgpt_web_temporal_cdp.py")
 CHILD_PREFIX = "WEB18_TEMPORAL_AX_CHILD "
 REASONS = frozenset({
     "NONE", "UNEXPECTED", "NO_CONTEXT", "ORIGINALS_CHANGED", "NO_DRAFT",
     "NO_PIN", "NAVIGATION_HOLD", "URL_DRIFT", "NO_MAIN", "AX_HOLD",
     "AX_NOT_STABLE", "PAGE_CHANGED", "CHALLENGE", "CLEANUP_FAILED",
+})
+AX_HOLD_CODES = frozenset({
+    "NOT_RUN", "NONE", "BAD_SCOPE", "NO_MAIN", "AX_UNAVAILABLE",
+    "AX_TOO_LARGE", "AX_DOM_DRIFT", "AX_WINDOW_DRIFT", "AX_NO_CHANGE",
+    "UNEXPECTED_AX", "INVALID_AX_METADATA", "NO_UNATTRIBUTED_LEAVES",
+    "AX_NOT_STABLE",
+})
+CDP_HOLD_CODES = frozenset({
+    "NOT_RUN", "NONE", "BAD_SCOPE", "CDP_UNAVAILABLE", "CDP_SIZE_LIMIT",
+    "CDP_BAD_AX", "CDP_BAD_DOM", "CDP_NO_MAIN", "CDP_NO_LINK",
+    "CDP_DOM_DRIFT", "CDP_DETACH_FAILED", "CDP_UNEXPECTED",
 })
 
 
@@ -68,14 +80,22 @@ def parse_child(raw: str) -> dict:
     flags = ("one_context", "originals_exact", "drafts_before", "unique_pin",
              "temporary_created", "temporary_closed", "originals_preserved",
              "drafts_after", "shapes_preserved", "urls_preserved", "same_chat",
-             "known_content", "weak_ax_observed", "weak_ax_stable")
+             "known_content", "weak_ax_observed", "weak_ax_stable",
+             "weak_cdp_observed")
     if (type(item) is not dict or set(item) != set(flags) | {
             "reason", "before_pages", "after_pages", "weak_leaf_count",
-            "ax_role_counts"} or type(item["reason"]) is not str
+            "ax_role_counts", "ax_hold_code", "cdp_hold_code",
+            "cdp_linked_leaf_count", "cdp_linked_ax_nodes"}
+            or type(item["reason"]) is not str
             or item["reason"] not in REASONS
+            or type(item["ax_hold_code"]) is not str
+            or item["ax_hold_code"] not in AX_HOLD_CODES
+            or type(item["cdp_hold_code"]) is not str
+            or item["cdp_hold_code"] not in CDP_HOLD_CODES
             or any(type(item[k]) is not bool for k in flags)
             or any(type(item[k]) is not int or not 0 <= item[k] <= 254
-                   for k in ("before_pages", "after_pages", "weak_leaf_count"))
+                   for k in ("before_pages", "after_pages", "weak_leaf_count",
+                             "cdp_linked_leaf_count", "cdp_linked_ax_nodes"))
             or type(item["ax_role_counts"]) is not list
             or len(item["ax_role_counts"]) != 8
             or any(type(v) is not int or not 0 <= v <= 2_000
@@ -85,7 +105,23 @@ def parse_child(raw: str) -> dict:
             or item["weak_ax_observed"] and not (
                 item["same_chat"] and item["known_content"] and item["unique_pin"])
             or item["weak_ax_stable"] and item["reason"] != "NONE"
-            or item["reason"] == "NONE" and not item["weak_ax_stable"]):
+            or item["reason"] == "NONE" and not item["weak_ax_stable"]
+            or item["reason"] == "NONE" and item["ax_hold_code"] != "NONE"
+            or item["reason"] == "AX_NOT_STABLE"
+            and item["ax_hold_code"] != "AX_NOT_STABLE"
+            or item["reason"] == "AX_HOLD"
+            and item["ax_hold_code"] in ("NONE", "NOT_RUN", "AX_NOT_STABLE")
+            or item["reason"] not in ("AX_HOLD", "AX_NOT_STABLE", "NONE")
+            and item["ax_hold_code"] != "NOT_RUN"
+            or item["weak_cdp_observed"] != (item["cdp_hold_code"] == "NONE")
+            or item["weak_cdp_observed"] != (item["cdp_linked_leaf_count"] > 0)
+            or item["weak_cdp_observed"] and not (
+                item["same_chat"] and item["known_content"] and item["unique_pin"])
+            or not item["weak_cdp_observed"] and (
+                item["cdp_linked_leaf_count"] or item["cdp_linked_ax_nodes"])
+            or item["weak_cdp_observed"] and (
+                item["cdp_linked_ax_nodes"] < item["cdp_linked_leaf_count"])
+            or item["cdp_hold_code"] != "NOT_RUN" and not item["known_content"]):
         raise RuntimeError("unsafe WEB-18 AX child metadata")
     return item
 
@@ -99,6 +135,8 @@ sys.path.insert(0,os.environ["AE_READONLY_SOURCE_DIR"])
 from ai_agent_engine.chatgpt_web_temporal_dom import TemporalDOMScope
 from ai_agent_engine.chatgpt_web_temporal_ax import (
  capture_temporal_ax_bracket,TemporalAXHold)
+from ai_agent_engine.chatgpt_web_temporal_cdp import (
+ capture_temporal_cdp_linkage,TemporalCDPHold)
 from ai_agent_engine.chatgpt_web_temporal import _digest
 
 PROJECT="g-p-6afb16c6a7e4819188b93bda33bccf59"
@@ -109,7 +147,9 @@ out=dict(one_context=False,originals_exact=False,drafts_before=False,
  originals_preserved=False,drafts_after=False,shapes_preserved=False,
  urls_preserved=False,same_chat=False,known_content=False,
  weak_ax_observed=False,weak_ax_stable=False,reason="NO_CONTEXT",
- before_pages=0,after_pages=0,weak_leaf_count=0,ax_role_counts=[0]*8)
+ before_pages=0,after_pages=0,weak_leaf_count=0,ax_role_counts=[0]*8,
+ ax_hold_code="NOT_RUN",weak_cdp_observed=False,cdp_hold_code="NOT_RUN",
+ cdp_linked_leaf_count=0,cdp_linked_ax_nodes=0)
 
 def classify(url):
  try:
@@ -229,6 +269,19 @@ with sync_playwright() as p:
           conversation_sha256=hashlib.sha256(target.encode()).hexdigest(),
           task_sha256=hashlib.sha256(b'web18-readonly-observation').hexdigest(),
           pins_verified=True,exclusive_lease=True)
+          # An independent, read-only structural diagnostic. It cannot
+          # prove message authorship or provider ACK, even if both trees join.
+          try:
+           linked=capture_temporal_cdp_linkage(temp,scope=scope,revision=4,
+             before_ms=2000,after_ms=2001)
+           out["cdp_linked_leaf_count"]=min(254,linked.linked_leaf_elements)
+           out["cdp_linked_ax_nodes"]=min(254,linked.linked_ax_nodes)
+           out["weak_cdp_observed"]=True
+           out["cdp_hold_code"]="NONE"
+          except TemporalCDPHold as error:
+           out["cdp_hold_code"]=error.reason
+          except ValueError:
+           out["cdp_hold_code"]="CDP_UNEXPECTED"
           try:
            first=capture_temporal_ax_bracket(temp,scope=scope,revision=0,
              before_ms=1000,after_ms=1001)
@@ -246,9 +299,16 @@ with sync_playwright() as p:
               first.frame.stop_visible==second.frame.stop_visible and
               first.ax_sha256==second.ax_sha256 and temp.url==observed_url)
             out["reason"]="NONE" if out["weak_ax_stable"] else "AX_NOT_STABLE"
-           else:out["reason"]="AX_HOLD"
-          except (TemporalAXHold,ValueError):
+            out["ax_hold_code"]="NONE" if out["weak_ax_stable"] else "AX_NOT_STABLE"
+           else:
+            out["reason"]="AX_HOLD"
+            out["ax_hold_code"]="NO_UNATTRIBUTED_LEAVES"
+          except TemporalAXHold as error:
            out["reason"]="AX_HOLD"
+           out["ax_hold_code"]=error.reason
+          except ValueError:
+           out["reason"]="AX_HOLD"
+           out["ax_hold_code"]="INVALID_AX_METADATA"
       except Exception:
        out["reason"]="NAVIGATION_HOLD"
       finally:
@@ -338,8 +398,13 @@ def main() -> None:
     print("WEB18_TEMPORAL_AX " + json.dumps({
         "status": "WEAK_AX_STABLE" if observed else "WEAK_AX_HOLD",
         "reason": result["reason"],
+        "ax_hold_code": result["ax_hold_code"],
         "weak_leaf_count": result["weak_leaf_count"],
         "ax_role_counts": result["ax_role_counts"],
+        "cdp_hold_code": result["cdp_hold_code"],
+        "weak_cdp_observed": result["weak_cdp_observed"],
+        "cdp_linked_leaf_count": result["cdp_linked_leaf_count"],
+        "cdp_linked_ax_nodes": result["cdp_linked_ax_nodes"],
         "pinned_source": True, "browser_send": False,
         "task_inbox_ack": False, "message_role_proven": False,
         "browser_originals_preserved": True,

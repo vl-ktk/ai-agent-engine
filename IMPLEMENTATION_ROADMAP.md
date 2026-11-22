@@ -1,5 +1,18 @@
 # AI Agent Engine — единый план реализации
 
+**WEB-18 Netcup AX verification → native CDP staged diagnostics, 22.11.2026:**
+На live read-only [owner-admin #45055034931](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055034931)
+строгий parent/child контракт после fix пройден, но измерение дало
+`WEAK_AX_HOLD`, `AX_HOLD`, 0 weak leaves; 2 исходные вкладки и хеши
+непустых черновиков сохранены, Send=false, production unchanged.
+Следующий reviewed source-only gate добавляет whitelist точной причины
+AX и read-only native `DOMSnapshot`+`Accessibility.getFullAXTree`
+linkage на той же temporary Page с независимым CDP reason/counts;
+никакого GPT reply, новых Send, role proof, TaskInbox ACK. 30 профильных
+unit и полный локальный регресс **1693 OK (4 skipped)**, wheel PASS.
+Следующая проверка — отдельный pinned owner-admin staged test;
+WEB-18 по-прежнему `[ ] PARTIAL`.
+
 **WEB-18 AX parser follow-up, 22.11.2026, SOURCE ONLY:**
 Причина live `unsafe child metadata` установлена: embedded CHILD output
 инициализировал лишний `pinned_url`, parent требовал `same_chat`, а позднее

@@ -1,5 +1,22 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — verified Netcup AX gate, CDP follow-up source-only:**
+[owner-admin #45055034931](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055034931)
+SUCCESS на закреплённом исходнике `1586e3d` (request `d66d20a`):
+1690 runner tests PASS (1 skipped), wheel, owner gate; больше нет
+`unsafe child metadata`. Результат **WEAK_AX_HOLD / AX_HOLD** и 0 weak
+листьев/AX ролей, **не** доказательство GPT reply. Parent проверил
+2 исходные вкладки, два черновика, равенство длины/числа детей/SHA
+содержимого и URL, закрытие временной вкладки; `browser_send=false`,
+`production_unchanged=true`. Безопасность original state PASS.
+Источник нового этапа: `ops/admin-scripts/web18_temporal_ax_readonly.py`
+дополнен закрытыми причинами `ax_hold_code` и отдельным CDP-join
+`capture_temporal_cdp_linkage` на той же pinned read-only Page с
+`cdp_hold_code`, ограниченными счётчиками и строгим parser; приватный
+текст/URL/IDs не экспортируются. 30 локальных AX/CDP unit PASS,
+полный регресс **1693 OK (4 skipped)**, wheel и source-boundary PASS;
+новая live CDP acceptance **пока не выполнена**.
+
 **WEB-18, 22.11.2026 — AX parent/child schema fix, SOURCE ONLY:**
 У `ops/admin-scripts/web18_temporal_ax_readonly.py` дочерний CHILD выдавал
 extra `pinned_url`, а строгий parent требовал `same_chat`; родительский

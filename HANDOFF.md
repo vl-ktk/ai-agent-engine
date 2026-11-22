@@ -1,5 +1,30 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18, 22.11.2026 — Netcup AX retry SUCCESS как безопасная процедура,
+но диагностический AX_HOLD; следующий CDP probe SOURCE ONLY.**
+[Owner-admin #45055034931](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45055034931)
+запущен по immutable `d66d20aa96ff67be46212ad144e77a7a79527fb7`
+(reviewed source `1586e3dc692b169f65a64b1a61e8ff5137225733`):
+1690 runner tests PASS (1 skipped), wheel, admin и server gate SUCCESS.
+Parent metadata ошибка **больше не воспроизводится**; отчёт
+`WEAK_AX_HOLD`, `reason=AX_HOLD`, `weak_leaf_count=0`, все 8 AX роли =0,
+`browser_originals_preserved=true`, `browser_send=false`,
+`task_inbox_ack=false`, `message_role_proven=false`, production unchanged.
+Parent проверил 2 исходные вкладки, URL и digest/длину/DOM-форму обоих
+редакторов до/после, отсутствие дополнительной вкладки и закрытие временной.
+**Почему AX_HOLD — этот лог не раскрывает; не объявлять AX PASS.**
+В следующем source-only изменении протокол расширен двумя независимыми
+слабыми диагностическими выходами: whitelisted `ax_hold_code` и нативный
+`CDP DOMSnapshot ↔ AX backendNodeId` join на той же уже открытой временной
+вкладке, `cdp_hold_code`, ограниченные leaf/node counts. Parent строго
+валидирует новые поля и невозможность подделать ACK/role; AX/CDP могут
+порознь HOLD, оригиналы сохраняются; raw данные не передаются в GitHub.
+30 unit AX+CDP PASS; полный локальный регресс **1693 tests OK
+(4 skipped, 71.794 s)**, wheel, `compileall`, public-source/workflow
+boundaries PASS. Это **ещё не live результат новой CDP версии**.
+Источник прежней production `0.3.11a0`, rollback
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **WEB-18, 22.11.2026 — устранена первопричина `unsafe child metadata`, SOURCE ONLY.**
 После live AX owner-admin #45050381280 в исполняемой строке CHILD обнаружено
 расхождение с валидатором parent: инициализировалось лишнее поле
