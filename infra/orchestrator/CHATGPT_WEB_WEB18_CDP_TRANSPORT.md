@@ -316,3 +316,19 @@ commit `begin_send_attempt → UNKNOWN_SEND`. Повтор даже из ост�
 symlink/hardlink, неизвестную схему и отсутствие raw response/prompt в DB.
 Эта ветвь **не внедрена** в живой transport, не даёт `TECH_GO/POLICY_GO` и не
 решает проблему отсутствия independently-proven message boundaries.
+
+### Journaled temporal cycle (source-only follow-up)
+
+`ai_agent_engine/chatgpt_web_temporal_cycle.py` компонует три изолированных
+контракта в один offline test-double lifecycle. Перед `arm_once` связывает
+`task_id → SHA`, exact ChatGPT Project ID и pinned DOM scope; захватывает
+strict synthetic baseline, проверяет уникальный filled composer.
+`mark_send_intent` сначала проверяет in-memory age/phase, затем ожидает
+`UNKNOWN_SEND` SQLite commit **прежде**, чем возвращает статус PENDING;
+никакого Send/click API, токена retry или browser credentials здесь нет.
+`observe` берёт следующий bounded synthetic DOM snapshot, persist
+`CANDIDATE/TEMPORAL_PAIR_ONLY` только при stop→settle либо sticky `HOLD`
+на mismatch/exception/повторе. Crash и reopening после intent не
+переармируют task. Это **не** реальный Web E2E и не верифицированный ACK:
+пока отсутствуют независимая real-DOM атрибуция и `POLICY_GO`, запускать
+unattended ChatGPT Web transport нельзя.

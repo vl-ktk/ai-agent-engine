@@ -285,6 +285,8 @@ v14, live core v0.3.11a0 / id для отката
 
 **WEB-18 durable pre-click SQLite journal, source-only, 22.11.2026:** добавлен отдельный приватный `SQLiteTemporalSendJournal`: exclusive scope/attempt, commit `UNKNOWN_SEND` **до** любого будущего Send, без auto-resend даже после `os._exit(37)`/restart и повторного открытия; возможный temporal result только `CANDIDATE`, не provider ACK, а `HOLD` sticky. 13 offline tests PASS, полный regression **1598 OK (3 skipped) / 61.774s**. Существующий transport, живой CDP, TaskInbox, Netcup `0.3.11a0` и task SQLite v14 не менялись; реальные границы сообщений и независимый policy gate всё ещё отсутствуют. WEB-18 `[ ] PARTIAL`, WEB-19/20 не начинались.
 
+**WEB-18 journaled temporal cycle, source-only, 22.11.2026:** модуль `chatgpt_web_temporal_cycle.py` склеивает строгую проверку synthetic `TemporalDOMScope`/Project/task, atomic offline DOM capture, pre-click durable `UNKNOWN_SEND` и временную проверку последующих снимков. Лишь стабильный stop→settle даёт hash-only `CANDIDATE`; stale baseline, повтор, DOM/route drift, непроверенный scope → sticky HOLD, нет automatic Send/ACK. 14 новых offline tests PASS, полный regression **1612 OK (3 skipped)**. Реальный Netcup CDP, исходные tabs/drafts, production `0.3.11a0` и task DB не менялись, `TECH_GO/POLICY_GO/INTEGRATION_GO` не предоставлены; WEB-18 `[ ] PARTIAL`.
+
 - [ ] **7.12.** Проверить планирование при недоступной модели. **Критерий:** Очередь ожидания, bounded retries.
 - [ ] **7.13.** Проверить маршрут главный → проектный → исполнитель → результат. **Критерий:** Интеграционный сценарий и артефакты.
 - [ ] **7.14.** Проверить передачу управления назад и окончательную приёмку. **Критерий:** Журнал решений, отказов и владельца.

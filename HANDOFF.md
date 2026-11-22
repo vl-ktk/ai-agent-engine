@@ -1,5 +1,21 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**Следующий source-only шаг WEB-18, 22.11.2026 — journaled temporal cycle.**
+`ai_agent_engine/chatgpt_web_temporal_cycle.py` объединяет trusted
+`TemporalDOMScope` с task/project, hash-only DOM capture, коррелятор и
+приватный SQLite-журнал: `ARMED → UNKNOWN_SEND` до какого-либо внешнего
+клика, затем synthetic observations → `CANDIDATE` (никогда не ACK) или
+sticky `HOLD`. Нет браузерного click/callback, live transport и TaskInbox
+bridge. **14 новых offline tests PASS**, включая restart UNKNOWN_SEND,
+сохранённый HOLD на DOM/route drift и запрет повторной отправки; общий
+регресс **1612 OK (3 skipped)**. GitHub CI предыдущего коммита
+`bafd189`: Ubuntu 3.11/3.12/3.13 и wheel SUCCESS, общий Windows FAIL на
+оффлайн unittest (ранее известный POSIX CI-WIN-001). Production по-прежнему
+`0.3.11a0`, rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+Следующий WEB-18 — независимое доказательство real DOM boundary и
+юридически допустимого provider access; `TECH_GO/POLICY_GO/INTEGRATION_GO`
+не проставлены.
+
 **Текущий шаг, 22.11.2026 — WEB-18 durable pre-click journal, SOURCE ONLY.**
 `ai_agent_engine/chatgpt_web_temporal_journal.py` хранит scoped попытку в
 отдельной приватной SQLite (0700 каталог / 0600 файл, Linux flock,

@@ -1,5 +1,15 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — journaled temporal cycle, SOURCE ONLY:**
+`TemporalJournaledCycle` объединил `capture_temporal_dom`,
+`TemporalSendCorrelation` и private `SQLiteTemporalSendJournal` в одном
+проверяемом test-double маршруте. До будущего внешнего Send обязателен commit
+`UNKNOWN_SEND`; нет реального click/API/provider ACK и нет auto-resend.
+Ошибки capture, route drift, timeout, duplicate и недостоверный scope →
+sticky HOLD; только settle даёт hash-only `CANDIDATE`. **14 новых offline tests
+PASS**, полный regression **1612 OK (3 skipped)**. Netcup/production не
+менялись, WEB-18 `[ ] PARTIAL`, `POLICY_GO` и live boundary proof отсутствуют.
+
 **WEB-18, 22.11.2026 — durable pre-click journal, SOURCE ONLY:**
 `SQLiteTemporalSendJournal` отдельно от task DB записывает scope, hashes и
 одноразовую попытку. `UNKNOWN_SEND` коммитится **до** потенциального Send;
