@@ -1,5 +1,18 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — isolated owner-admin AX/DOM read-only gate (SOURCE ONLY):**
+Подготовлен скрипт `ops/admin-scripts/web18_temporal_ax_readonly.py` для
+однократного наблюдения в прежнем test chat, только после immutable
+owner-admin request. Он проверяет две сохранённые исходные вкладки/черновики,
+временную вкладку того же project/chat UUID (включая canonical project slug),
+два native `aria_snapshot` bracket и закрытие временной вкладки. Утечки raw
+сообщений и URL в stdout запрещены строгим JSON-валидатором; ChatGPT Send,
+role proof, TaskInbox ACK, production deploy отсутствуют. **Live ещё нет**;
+9 новых offline-тестов + **1672 полный регресс OK (4 skipped)**, compile,
+public-source/workflow-boundary/diff-check PASS; GitHub CI ожидается.
+WEB-18 `[ ] PARTIAL`, production `0.3.11a0`, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **WEB-18, 22.11.2026 — native Playwright AX bracket (SOURCE ONLY):**
 `capture_temporal_ax_bracket` проверяет два hash-only DOM снимка вокруг
 встроенного `locator('main').aria_snapshot(timeout=1500)`, затем удаляет raw

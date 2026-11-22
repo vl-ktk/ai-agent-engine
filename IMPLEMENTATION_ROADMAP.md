@@ -1,5 +1,20 @@
 # AI Agent Engine — единый план реализации
 
+**Оперативное продолжение WEB-18 от 22.11.2026 — native AX/DOM gate:**
+после 1663 offline-тестов и native `aria_snapshot` контракта добавлен
+source-only owner-admin read-only probe того же Netcup pinned chat.
+Запланированы две ограниченные DOM+AX проверки в одной временной вкладке,
+внешний вывод только counts/status, без повторного Send, без доступа к
+секретам/рабочей SQLite, без production переключения. Canonical ChatGPT
+project slug redirect допускается только при совпадении UUID и проекта;
+при иной странице и неоднозначной роли — HOLD. 9 новых offline-тестов
+и **1672 регрессионных (4 skipped)** PASS; compile/public-source/workflow
+checks PASS. **Реальный Netcup run
+пока не исполнен**: следующим действием после source publication нужен
+отдельный immutable owner-admin request. WEB-18 `[ ] PARTIAL`,
+`TECH_GO/POLICY_GO/INTEGRATION_GO` отсутствуют, production `0.3.11a0`,
+rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **Оперативный факт WEB-18 на 21.11.2026 (критерий пункта НЕ закрыт):** в действующем Chromium Netcup [#44923340638](https://github.com/vl-ktk/ai-agent-engine/actions/runs/44923340638) подтвердил точный AI Agent Engine project URL со slug и редактор, [#44923901414](https://github.com/vl-ktk/ai-agent-engine/actions/runs/44923901414) — выбранный `Instant` и пустой проектный чат. После первой безопасной остановки до Send и исправления селектора [#44925253764](https://github.com/vl-ktk/ai-agent-engine/actions/runs/44925253764) сделал **одно нажатие Send** и обнаружил новый URL разговора нужного проекта; старые message-role selectors не увидели ответ. Последующий **read-only** [#44926068337](https://github.com/vl-ktk/ai-agent-engine/actions/runs/44926068337) `SUCCESS` обнаружил тестовый prompt в `main` и **два появления точного ACK-маркера** при 294 символах UI-контента: сильное доказательство ответа, но структура отдельного assistant-message ещё не атрибутирована по DOM. Повторная отправка запрещена. Рабочий core `0.3.11a0`/release `0e04af007375d82daf8f7d3b36c71abb0c784e0b` и SQLite v14 не переключались/мигрировали. `WEB-18 [ ] PARTIAL / ONE LIVE SEND / ACK TWICE / ATTRIBUTION PENDING`; `TECH_GO`/`POLICY_GO`/`INTEGRATION_GO` **не ставить**. Последний локальный regression 1383 OK (3 skipped). [HANDOFF](./HANDOFF.md).
 
 **Редакция 17.11.2026, утверждённое владельцем дробление:** неизменные **11 глобальных этапов**, теперь **169 прямых подпунктов** вместо 79. Единственный действующий план в `vl-ktk/ai-agent-engine`, ветка `main`. Прежняя редакция сохранена в GitHub history (commit `3b34e25780529e785c165318d46fbbe95b51de48`), но **не является вторым планом**.

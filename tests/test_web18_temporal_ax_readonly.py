@@ -1,0 +1,138 @@
+"""Owner-admin WEB-18 AX gate contracts; entirely offline, no browser Send."""
+
+import ast
+import importlib.util
+import json
+from pathlib import Path
+import re
+import unittest
+from urllib.parse import urlsplit
+
+
+SCRIPT = (Path(__file__).resolve().parents[1] / "ops/admin-scripts"
+          / "web18_temporal_ax_readonly.py")
+spec = importlib.util.spec_from_file_location("web18_temporal_ax_readonly", SCRIPT)
+if spec is None or spec.loader is None:
+    raise RuntimeError("missing reviewed AX source")
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+
+
+def result(**changes):
+    data = dict(
+        one_context=True, originals_exact=True, drafts_before=True,
+        unique_pin=True, temporary_created=True, temporary_closed=True,
+        originals_preserved=True, drafts_after=True, shapes_preserved=True,
+        urls_preserved=True, same_chat=True, known_content=True,
+        weak_ax_observed=True, weak_ax_stable=True, reason="NONE",
+        before_pages=2, after_pages=2, weak_leaf_count=2,
+        ax_role_counts=[1, 2, 0, 3, 0, 4, 0, 0],
+    )
+    data.update(changes)
+    return gate.CHILD_PREFIX + json.dumps(data, sort_keys=True, separators=(",", ":"))
+
+
+class ReadOnlyAXAdminTests(unittest.TestCase):
+    def test_script_and_child_parse_without_importing_playwright(self):
+        self.assertGreater(len(gate.CHILD), 1000)
+        ast.parse(gate.CHILD)
+        self.assertEqual(gate.parse_child(result())["weak_leaf_count"], 2)
+        self.assertEqual(gate.parse_child(result(
+            reason="AX_HOLD", weak_ax_observed=False, weak_ax_stable=False,
+            weak_leaf_count=0, ax_role_counts=[0] * 8))["reason"], "AX_HOLD")
+
+    def test_no_user_content_or_raw_url_in_metadata_contract(self):
+        parsed = gate.parse_child(result())
+        self.assertNotIn("WEB18_OK_", repr(parsed))
+        self.assertNotIn("chatgpt.com", repr(parsed))
+        self.assertNotIn("content", parsed)
+        self.assertEqual(len(parsed["ax_role_counts"]), 8)
+
+    def test_rejects_nonstring_long_multiline_and_malformed(self):
+        for payload in (None, "", "{}", result() * 2, "bad\n" + result(),
+                        result() + "\n" + result(), "x" * 2500,
+                        gate.CHILD_PREFIX + "not-json"):
+            with self.subTest(type=type(payload).__name__):
+                with self.assertRaises(RuntimeError):
+                    gate.parse_child(payload)
+
+    def test_rejects_extra_raw_urls_and_content(self):
+        for key, value in (("url", "https://chatgpt.com/g/secret"),
+                           ("response", "private text"),
+                           ("role", "assistant"), ("is_ack", True)):
+            with self.subTest(field=key):
+                with self.assertRaises(RuntimeError):
+                    gate.parse_child(result(**{key: value}))
+
+    def test_rejects_spoofed_role_counts_or_leaf_count(self):
+        for changes in (dict(ax_role_counts=[]),
+                        dict(ax_role_counts=[0] * 7),
+                        dict(ax_role_counts=[0] * 7 + [True]),
+                        dict(ax_role_counts=[0] * 7 + [2001]),
+                        dict(weak_leaf_count=True),
+                        dict(weak_leaf_count=255),
+                        dict(before_pages=-1),
+                        dict(after_pages="2")):
+            with self.subTest(changes=changes):
+                with self.assertRaises(RuntimeError):
+                    gate.parse_child(result(**changes))
+
+    def test_rejects_inconsistent_observation_and_forged_success(self):
+        for changes in (dict(weak_ax_stable=True, weak_ax_observed=False),
+                        dict(weak_ax_observed=False, weak_leaf_count=2),
+                        dict(weak_ax_observed=True, weak_leaf_count=0),
+                        dict(weak_ax_observed=True, same_chat=False),
+                        dict(weak_ax_observed=True, known_content=False),
+                        dict(weak_ax_observed=True, unique_pin=False),
+                        dict(weak_ax_stable=True, reason="AX_HOLD"),
+                        dict(weak_ax_stable=False, reason="NONE"),
+                        dict(reason="VERIFIED_ASSISTANT")):
+            with self.subTest(changes=changes):
+                with self.assertRaises(RuntimeError):
+                    gate.parse_child(result(**changes))
+
+    def test_boolean_types_and_raw_control_chars_rejected(self):
+        for changes in (dict(temporary_closed=1), dict(known_content=0),
+                        dict(originals_preserved="yes"), dict(unique_pin=None)):
+            with self.subTest(changes=changes):
+                with self.assertRaises(RuntimeError):
+                    gate.parse_child(result(**changes))
+        with self.assertRaises(RuntimeError):
+            gate.parse_child(result() + "\nPRIVATE SECOND LINE")
+
+    def test_child_never_clicks_or_types_in_owner_browser(self):
+        self.assertNotIn(".click(", gate.CHILD)
+        self.assertNotIn(".fill(", gate.CHILD)
+        self.assertNotIn(".press(", gate.CHILD)
+        self.assertNotIn(".keyboard", gate.CHILD)
+        self.assertNotIn(".screenshot", gate.CHILD)
+        self.assertNotIn("send_control", gate.CHILD)
+        self.assertIn("temp.close(run_before_unload=False)", gate.CHILD)
+        self.assertIn("crypto.subtle.digest('SHA-256'", gate.CHILD)
+
+    def test_same_chat_redirect_is_pinned_to_uuid_and_project(self):
+        tree = ast.parse(gate.CHILD)
+        route = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                     and node.name == "same_chat")
+        uuid_re = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\Z")
+        namespace = {"urlsplit": urlsplit, "UUID": uuid_re,
+                     "PROJECT": "g-p-6afb16c6a7e4819188b93bda33bccf59"}
+        exec(compile(ast.Module(body=[route], type_ignores=[]), "<read-only-route>",
+                     "exec"), namespace)
+        check = namespace["same_chat"]
+        chat = "345a2333-4444-4444-4444-454545454545"
+        base = f"https://chatgpt.com/g/{namespace['PROJECT']}/c/{chat}"
+        self.assertTrue(check(base, base))
+        self.assertTrue(check(base.replace("/c/", "-project-name/c/"), base))
+        self.assertFalse(check(f"https://chatgpt.com/c/{chat}", base))
+        for bad in (base + "?p=1", base + "#section", base.replace(
+                    "chatgpt.com", "evil.example"), base.replace(
+                    chat, "aaaaaaaa-4444-4444-4444-454545454545"),
+                    base.replace(namespace["PROJECT"], "g-p-other"),
+                    f"https://chatgpt.com/g/{namespace['PROJECT']}"):
+            with self.subTest(bad=bad):
+                self.assertFalse(check(bad, base))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,25 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**Текущая работа WEB-18, 22.11.2026 — native AX/DOM Netcup read-only gate, SOURCE ONLY / LIVE PENDING.**
+Новый независимый `ops/admin-scripts/web18_temporal_ax_readonly.py` через
+существующий immutable owner-admin workflow прикрепляется к уже работающему
+owner Chromium, требует ровно две исходные вкладки с неизменяемыми черновиками,
+находит только прежний SHA-закреплённый `Exact Token Reply`, открывает одну
+временную вкладку того же chat UUID/проекта, снимает два native Playwright
+AX/DOM bracket и закрывает её. Канонический redirect с тем же chat UUID и
+project slug разрешён внутри приватного процесса; смена проекта/UUID/домена,
+несогласованные DOM и ошибки AX → HOLD. Ни raw текста, URL,
+секретов и editor drafts, ни ложной атрибуции GPT/TaskInbox ACK в логах.
+9 новых offline-тестов проверяют строгий JSON-контракт, отказ на подмену,
+redirect и отсутствие отправки. Полный regression **1672 OK (4 skipped) /
+70.841s**, Python compile, public-source/workflow-boundaries и diff-check PASS.
+**Owner Netcup run ещё не выполнялся**;
+никакого нового Send, production deploy или SQLite изменений.
+Следующий шаг: один pinned request отдельным commit, затем прочитать фактический
+owner-admin result, оформить решение WEB-18 и отметить CI.
+WEB-18 `[ ] PARTIAL`; последний известный production `0.3.11a0`, rollback
+release `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
+
 **WEB-18 native Playwright accessibility correlation, 22.11.2026 — SOURCE ONLY.**
 После `ec4aa055` добавлен `chatgpt_web_temporal_ax.py`:
 `capture_temporal_ax_bracket` на уже выделенной Playwright Page выполняет
