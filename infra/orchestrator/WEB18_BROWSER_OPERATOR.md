@@ -1,5 +1,59 @@
 # WEB-18: универсальный браузерный оператор (source-only, 22.11.2026)
 
+## Продолжение 22.11.2026: прямые инструменты ChatGPT через MCP (source-only)
+
+Вместо установки дополнительной локальной AI-модели добавлен **другой,
+опциональный путь**: `ai_agent_engine/browser_chatgpt_mcp.py` превращает
+существующий `TaskBrowserTools` в **17 инструментов MCP** для обычного чата
+ChatGPT (custom MCP plugin). Это **не** программный вызов GPT/Responses API,
+не браузерная автоматизация самого ChatGPT Web и не постоянный цикл агента.
+По документации OpenAI custom MCP plugin работает через web UI ChatGPT с
+read/write tools; это конкретный, официальный путь *дать модели инструменты*,
+без самостоятельного платного inference API. Источник:
+https://developers.openai.com/api/docs/guides/custom-mcp-server
+
+Обязательная опциональная зависимость `ai-agent-engine[chatgpt-mcp]`:
+Python MCP SDK `mcp>=2.3,<3`. `create_browser_chatgpt_mcp(factory)` принимает
+**только доверенную server-side** фабрику контекстного менеджера уже
+разрешённой RUNNING `TaskBrowserTools` с owner/project/task/worker scope,
+durable SQLite `EXECUTE_TOOL` и `EXTERNAL_REQUEST` grants, exact HTTPS URL
+prefix и общей 0700 browser-profile lease. Инструменты регистрируются без
+входа в браузер; фактический Playwright context создаётся и используется
+**в одном отдельном потоке**. Все MCP calls к этому браузеру строго
+сериализованы. Если ответ HTTP/MCP отменён посреди вызова, исход действия
+может остаться неизвестным: сервис блокирует последующие вызовы до
+пересоздания доверенной сессии, не повторяет действие автоматически.
+
+15 существующих text-инструментов экспортируются с точными typed schemas,
+`browser_observe` возвращает настоящий MCP `image/png` + untrusted AX/tabs,
+`browser_visual_click(x,y)` использует только одноразовый screenshot token,
+недоступный модели. Перед передачей screenshot **в чат ChatGPT** обязательно
+дополнительное durable `EXTERNAL_REQUEST`, даже после разрешённого чтения.
+Изменение страницы требует собственного nested `EXTERNAL_REQUEST`.
+Результаты кликов не являются проверкой отправки или TaskInbox ACK.
+Инструменты не открывают доступ к cookies, storage, произвольному JS,
+shell, паролям или приватным URL за пределами owner-approved scope.
+
+**Интеграция на сервере не включена.** Доверенный администратор должен
+создать один конкретный task/workspace и гранты, предоставить фабрику
+`scoped_task_browser_tools(...)`, привязать её к безопасному lifecycle,
+а затем отдельно организовать аутентифицированный MCP endpoint или
+Secure MCP Tunnel. `MCPServer.run(transport="streamable-http", host="127.0.0.1",
+port=...)` — только пример будущего запуска; этот коммит **не** поднимает
+слушатель или публичный URL. Нельзя выставлять браузерный MCP наружу без
+OAuth/проверки личности и разделения MCP клиентов. Установка plugin в личном
+ChatGPT web UI и разрешённая реальная CDP-сессия остаются отдельной живой
+приёмкой. Никаких ChatGPT Send, модели на Netcup, production deployment,
+изменений пользовательских вкладок, новых расходов и TaskInbox ACK.
+
+Тесты `tests/test_browser_chatgpt_mcp.py` используют **настоящий Python
+MCP v2 client protocol**, fake browser и реальные SQLite/grants; дополнительно
+`tests/test_browser_operator_chromium.py` имеет opt-in real disposable
+Chromium → MCP PNG → CSS-coordinate click → DOM result → original draft
+preservation. В GitHub CI оба теста включены в Ubuntu `package-build` job,
+сам SDK тестируется только как необязательная зависимость. WEB-18 всё ещё
+`[ ] PARTIAL`, независимый ChatGPT Web `POLICY_HOLD` не изменён.
+
 ## Продолжение 22.11.2026: подключение локальной image-capable модели
 
 **Предыдущее доказательство теперь реально получено:** [GitHub CI
