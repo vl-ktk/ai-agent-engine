@@ -247,6 +247,7 @@ class StructuralRoleMatcherTests(unittest.TestCase):
         self.assertEqual(result["reply_branch_depth"], 2)
         self.assertEqual(set(result), {
             "boundary_safely_observed", "boundary_proven", "branches_separate",
+            "semantic_label_pair", "prompt_accessible_label", "reply_accessible_label",
             "boundary_reason", "common_tag", "prompt_branch_tag",
             "reply_branch_tag", "common_child_count",
             "prompt_branch_depth", "reply_branch_depth"})
@@ -281,6 +282,54 @@ class StructuralRoleMatcherTests(unittest.TestCase):
         result = self.observe(body, mod.BOUNDARY_PROBE_JS)
         self.assertNotIn("PRIVATE_SECRET_42", str(result))
         self.assertFalse(result["boundary_proven"])
+
+    def test_accessibility_headings_supply_semantic_pair_but_not_role_proof(self):
+        body = ('<section><h5 class="sr-only">You said:</h5><p>' + PROMPT + '</p></section>'
+                '<section><h5 class="sr-only">ChatGPT said:</h5><p>' + TOKEN + '</p></section>')
+        record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(record["boundary_reason"], "TOPOLOGY_ONLY")
+        self.assertTrue(record["semantic_label_pair"])
+        self.assertEqual(record["prompt_accessible_label"], "user")
+        self.assertEqual(record["reply_accessible_label"], "assistant")
+        self.assertFalse(record["boundary_proven"])
+
+    def test_visible_or_quoted_headings_do_not_supply_author_hint(self):
+        for extra in (
+            '<h5>ChatGPT said:</h5>',
+            '<blockquote><h5 class="sr-only">ChatGPT said:</h5></blockquote>',
+        ):
+            with self.subTest(extra=extra):
+                body = ('<section><h5 class="sr-only">You said:</h5><p>' + PROMPT + '</p></section>'
+                        '<section>' + extra + '<p>' + TOKEN + '</p></section>')
+                record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+                self.assertEqual(record["reply_accessible_label"], "none")
+                self.assertFalse(record["semantic_label_pair"])
+                self.assertFalse(record["boundary_proven"])
+
+    def test_duplicate_accessible_headings_are_ambiguous(self):
+        body = ('<section><h5 class="sr-only">You said:</h5><p>' + PROMPT + '</p></section>'
+                '<section><h5 class="sr-only">ChatGPT said:</h5>'
+                '<h5 class="sr-only">ChatGPT said:</h5><p>' + TOKEN + '</p></section>')
+        record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(record["reply_accessible_label"], "ambiguous")
+        self.assertFalse(record["semantic_label_pair"])
+        self.assertFalse(record["boundary_proven"])
+
+    def test_swapped_accessible_roles_do_not_make_pair(self):
+        body = ('<section><h5 class="sr-only">ChatGPT said:</h5><p>' + PROMPT + '</p></section>'
+                '<section><h5 class="sr-only">You said:</h5><p>' + TOKEN + '</p></section>')
+        record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertEqual(record["prompt_accessible_label"], "assistant")
+        self.assertEqual(record["reply_accessible_label"], "user")
+        self.assertFalse(record["semantic_label_pair"])
+        self.assertFalse(record["boundary_proven"])
+
+    def test_localized_accessible_headings_are_still_hints_only(self):
+        body = ('<section><h5 class="sr-only">Вы сказали:</h5><p>' + PROMPT + '</p></section>'
+                '<section><h5 class="sr-only">ChatGPT ответил:</h5><p>' + TOKEN + '</p></section>')
+        record = self.observe(body, mod.BOUNDARY_PROBE_JS)
+        self.assertTrue(record["semantic_label_pair"])
+        self.assertFalse(record["boundary_proven"])
 
 
 if __name__ == "__main__":

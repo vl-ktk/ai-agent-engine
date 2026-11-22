@@ -361,3 +361,16 @@ URL pin и сохранение исходных вкладок/черновик
 Сценарий двух разных `<p>` внутри *одного* message container специально
 доказывает недостаточность topology для авторства: нельзя повышать статус
 пока не найден независимый семантический message boundary contract.
+
+### Accessibility-label probe (source-only follow-up)
+
+Подтверждённые live ветви DOM (`div/div`, depth 9/9) дополнены узким
+поиском exact `h4/h5/h6.sr-only` accessible speaker headings на каждой
+ветви. Сравнение с фиксированными en/ru/uk фразами — только внутри
+Chromium; выводом служат enum `user/assistant/none/ambiguous` и
+`semantic_label_pair`. Никакой произвольный `aria-label`, DOM text,
+сырое имя класса или URL наружу не выходит; quote/code, отсутствующие,
+дублированные и переставленные headings не удостоверяют пару.
+Даже при `semantic_label_pair=true` это **не** разрешение устанавливать
+`boundary_proven`, sender `VERIFIED` либо TaskInbox ACK. Перед решением
+нужны live результат и независимая проверка полноты сообщения.

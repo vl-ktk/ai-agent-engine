@@ -1,5 +1,19 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**WEB-18 accessibility semantic-label hypothesis, SOURCE ONLY, 22.11.2026.**
+В том же strict topology `BOUNDARY_PROBE_JS` добавлена внутренняя проверка
+ограниченного числа `h4/h5/h6.sr-only` с точными известными accessibility
+заголовками (en/ru/uk); наружу возвращаются только `user/assistant/none/
+ambiguous` и bool `semantic_label_pair`. Quote/code, visible headings,
+неизвестные/дублирующиеся подсказки не проходят. Ни сырой heading, ни
+другие тексты/DOM-атрибуты не экспортируются. **Даже пара user/assistant
+не даёт `boundary_proven` или `message_pair_verified`**: это независимая
+семантическая подсказка, ещё не испытанная на живом UI. 6 новых
+offline negative tests PASS, полный regression **1632 OK (3 skipped) / 63.777s**.
+Следующий отдельный шаг — source-pinned owner-admin read-only на Netcup,
+Send запрещён; active `0.3.11a0`, rollback release
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`, рабочую SQLite не трогать.
+
 **WEB-18 live boundary topology, 22.11.2026 — READ-ONLY SUCCESS / ROLE HOLD.**
 Однократная owner-admin проверка [#45038172111](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45038172111)
 закончилась SUCCESS для закреплённых source `717bd048ec0fda39a2ec8f2a0f8b1408b20b0110`,

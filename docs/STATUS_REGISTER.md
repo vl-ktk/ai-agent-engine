@@ -1,5 +1,13 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — accessibility-label source-only:** в bounded
+DOM topology probe добавлены точные `sr-only` heading hints для `user` и
+`assistant` (en/ru/uk). Вывод только fixed enum/boolean, не текст; visible,
+quoted, duplicate/unknown → нет пары. Даже корректная пара —
+`semantic_label_pair`, но `boundary_proven=false`, нет `ACK`. 6 новых mock
+tests PASS, полный regression **1632 OK (3 skipped) / 63.777s**. Реальный Chrome
+ещё не проверен этим исходником; WEB-18 `[ ] PARTIAL`.
+
 **WEB-18, 22.11.2026 — Netcup structural boundary live:**
 [owner-admin #45038172111](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45038172111)
 SUCCESS; два эксклюзивных `div` под одним `div` с двумя детьми, depth 9/9,

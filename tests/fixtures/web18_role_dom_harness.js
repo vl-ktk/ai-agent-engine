@@ -16,6 +16,10 @@ class Element {
     elements.push(this);
   }
   get tagName() { return this.tag.toUpperCase(); }
+  get textContent() {
+    return this.children.map(child => child instanceof TextNode ? child.nodeValue
+      : child.textContent).join('');
+  }
   get childElementCount() {
     return this.children.filter(child => child instanceof Element).length;
   }
@@ -57,10 +61,11 @@ class Element {
   }
   querySelectorAll(selector) {
     const result = [];
+    const options = selector.split(',');
     const visit = el => {
       for (const child of el.children) {
         if (child instanceof Element) {
-          if (child.matches(selector)) result.push(child);
+          if (options.some(s => child.matches(s))) result.push(child);
           visit(child);
         }
       }

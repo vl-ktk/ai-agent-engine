@@ -116,6 +116,9 @@ class TempPage:
                         "boundary_proven": True, "raw_text": "secret"}
             return {"boundary_safely_observed": True,
                     "boundary_proven": False, "branches_separate": True,
+                    "semantic_label_pair": False,
+                    "prompt_accessible_label": "none",
+                    "reply_accessible_label": "none",
                     "boundary_reason": "TOPOLOGY_ONLY", "common_tag": "main",
                     "prompt_branch_tag": "section",
                     "reply_branch_tag": "section", "common_child_count": 2,
@@ -298,6 +301,9 @@ class PinnedAckTests(unittest.TestCase):
         self.assertTrue(record["boundary_safely_observed"])
         self.assertTrue(record["branches_separate"])
         self.assertFalse(record["boundary_proven"])
+        self.assertFalse(record["semantic_label_pair"])
+        self.assertEqual(record["prompt_accessible_label"], "none")
+        self.assertEqual(record["reply_accessible_label"], "none")
         self.assertEqual(record["boundary_reason"], "TOPOLOGY_ONLY")
         self.assertEqual(record["prompt_semantic"][0]["control_hints"], ["edit"])
         self.assertEqual(record["reply_semantic"][0]["control_hints"], ["copy", "good"])
@@ -384,12 +390,25 @@ class PinnedAckTests(unittest.TestCase):
             {"common_tag": "private-class"},
             {"common_child_count": 100},
             {"branches_separate": False},
+            {"semantic_label_pair": True},
+            {"prompt_accessible_label": "https://private.example"},
             {"boundary_safely_observed": True, "boundary_reason": "SAME_BRANCH"},
         ):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps({
                     **record, **change,
                 }))
+
+    def test_parent_accepts_only_hint_pair_without_elevating_role(self):
+        record, _ = probe([(CHAT, "Exact Token Reply")])
+        candidate = {**record, "semantic_label_pair": True,
+                     "prompt_accessible_label": "user",
+                     "reply_accessible_label": "assistant"}
+        parsed = mod.parse_child("WEB18_PINNED_ACK_CHILD " + json.dumps(candidate))
+        self.assertTrue(parsed["semantic_label_pair"])
+        self.assertFalse(parsed["boundary_proven"])
+        self.assertFalse(parsed["message_pair_verified"])
+        self.assertEqual(parsed["role_match_reason"], "NO_AUTHOR")
 
     def test_parent_parser_rejects_forged_verified_role_flags(self):
         record, _context = probe([(CHAT, "Exact Token Reply")])
