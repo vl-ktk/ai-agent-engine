@@ -1,5 +1,33 @@
 # HANDOFF — 2026-11-22 — WEB-18 / модель и уровень рассуждений
 
+**WEB-18 live region-exclusivity falsification, 22.11.2026 — READ-ONLY SUCCESS / HOLD.**
+Однократный source-pinned owner-admin
+[#45040991809](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45040991809)
+по source `f19793d97006231bf05f6eeb8402802019f4c154` и отдельному request
+`eb0cc38f473be9a36706856fc409305f60357cf0` завершился SUCCESS,
+`OWNER_ADMIN_TESTS_PASS`. В том же ChatGPT разговоре и URL:
+`boundary_safely_observed=true`, две `div`-ветви одного `div`, ровно два
+прямых ребёнка, depth=9/9. Однако **`region_exclusive_candidate=false`,
+`region_candidate_reason=EXTRA_VISIBLE_TEXT`**: хотя известные prompt и
+ACK отделены структурно, хотя бы в одной ветви найден посторонний видимый
+текстовый узел. Его содержимое не читалось наружу и не записывалось;
+это не доказательство второго сообщения или его отсутствия. `sr-only`
+меток автора по-прежнему `none/none`, `semantic_label_pair=false`,
+`TOPOLOGY_ONLY`/`NO_TURN`, `boundary_proven=false`,
+`message_pair_verified=false`, `PINNED_ACK_HOLD`. Same-chat и URL стабильны;
+временная вкладка закрыта, оба оригинальных URL, вкладки и черновики
+сохранены, `browser_send=false`, production `0.3.11a0`/SQLite v14
+неизменны. Request CI
+[#45040991680](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45040991680):
+Ubuntu 3.11/3.12/3.13 и wheel PASS, Windows общий FAIL (`CI-WIN-001`).
+Source full regression **1637 OK (3 skipped)**. **Следующий WEB-18:**
+отдельный source-only анализ причин extra visible leaf **категориями без
+сырых текстов**, вместе с контрпримерами toolbar/quote/nested/двух div,
+либо независимое доказательство message identity; до него никаких
+`boundary_proven`, `ACK`, `TECH_GO`, повторного Send или CDP production.
+Rollback действующего release:
+`0e04af007375d82daf8f7d3b36c71abb0c784e0b`. WEB-18 `[ ] PARTIAL`.
+
 **WEB-18 region-exclusivity falsification, 22.11.2026 — SOURCE ONLY.**
 В том же read-only `BOUNDARY_PROBE_JS` добавлен необходимый, **не
 достаточный** gate для полноты отдельных DOM-ветвей: общий предок не `main`,

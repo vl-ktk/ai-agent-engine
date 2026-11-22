@@ -1,5 +1,23 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18, 22.11.2026 — Netcup region exclusivity live:**
+[owner-admin #45040991809](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45040991809)
+SUCCESS, source `f19793d` / owner request `eb0cc38`,
+`OWNER_ADMIN_TESTS_PASS`. Прежняя топология двух `div`-ветвей подтверждена,
+но `region_exclusive_candidate=false`,
+`region_candidate_reason=EXTRA_VISIBLE_TEXT`: в одной или обеих ветвях
+есть дополнительный видимый text-node, сырой текст не экспортировался.
+Нет доказательства полного message container или роли;
+`TOPOLOGY_ONLY`/`NO_TURN`, `boundary_proven=false`,
+`message_pair_verified=false`, `PINNED_ACK_HOLD`. Тот же чат и URL,
+обе исходные вкладки/URL/черновики сохранены, временная вкладка закрыта,
+Send=false, production `0.3.11a0` и task SQLite v14 неизменны.
+[CI #45040991680](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45040991680):
+Linux 3.11/3.12/3.13 + wheel PASS, Windows CI-WIN-001 FAIL; исходник
+1637 regression OK (3 skipped). WEB-18 `[ ] PARTIAL`, дальше — source-only
+классификация extra text в фиксированные категории или иной независимый
+message identity proof, не отправка заново.
+
 **WEB-18, 22.11.2026 — region-exclusivity source-only:** расширен
 read-only topology probe необходимыми проверками двух ветвей: известный
 целевой текст должен быть единственным видимым текстовым узлом в каждой;
