@@ -38,6 +38,11 @@ _ASSISTANT_SELECTOR = '[data-message-author-role="assistant"]'
 _STOP_SELECTOR = 'button[data-testid="stop-button"]'
 _PORT = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})\Z")
 _EXTERNAL_PROJECT = re.compile(r"g-p-[A-Za-z0-9-]{8,100}\Z")
+_MODEL_TRIGGER = 'button[aria-label="Select ChatGPT model"]'
+_PICKER_ROOT = '[role="menu"],[role="listbox"]'
+_THINKING_SLIDER = ('[role="menu"] [role="slider"],'
+                    '[role="listbox"] [role="slider"]')
+_GPT6_THINKING = {"Instant": "0", "Medium": "1", "High": "2"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +62,7 @@ class CDPBrowserConfig:
     effort_label: str
     timeout_seconds: int = 90
     settle_ms: int = 1200
+    evidence_mode: str = "static_distinct"
 
     def __post_init__(self) -> None:
         port = _PORT.fullmatch(self.cdp_endpoint)
@@ -90,6 +96,17 @@ class CDPBrowserConfig:
                 raise ValueError("exact trusted browser evidence required")
         if self.model_label_selector == self.effort_label_selector:
             raise ValueError("model and effort need distinct evidence selectors")
+        if self.evidence_mode not in ("static_distinct", "gpt6_thinking_picker"):
+            raise ValueError("unsupported UI evidence mode")
+        if self.model_id == "gpt-6" and self.evidence_mode != "gpt6_thinking_picker":
+            raise ValueError("GPT-6 must use independently verified picker evidence")
+        if self.evidence_mode == "gpt6_thinking_picker" and (
+                self.model_id != "gpt-6" or self.model_label != "GPT-6"
+                or self.reasoning_effort not in _GPT6_THINKING
+                or self.effort_label != self.reasoning_effort
+                or self.model_label_selector != _MODEL_TRIGGER
+                or self.effort_label_selector != _THINKING_SLIDER):
+            raise ValueError("GPT-6 picker requires exact owner-verified UI pins")
         if (type(self.timeout_seconds) is not int
                 or not 10 <= self.timeout_seconds <= 180
                 or type(self.settle_ms) is not int
@@ -167,9 +184,103 @@ class CDPBrowserPort:
         except Exception:
             raise WebPortFault(WebFaultCode.UI_DRIFT) from None
 
+    @staticmethod
+    def _visible_picker(page):
+        """Select exactly one visible picker, rejecting ambiguous overlays."""
+        try:
+            roots = page.locator(_PICKER_ROOT)
+            count = roots.count()
+            if count > 8:
+                raise WebPortFault(WebFaultCode.UI_DRIFT)
+            visible = [roots.nth(index) for index in range(count)
+                       if roots.nth(index).is_visible()]
+            if len(visible) > 1:
+                raise WebPortFault(WebFaultCode.UI_DRIFT)
+            return visible[0] if visible else None
+        except WebPortFault:
+            raise
+        except Exception:
+            raise WebPortFault(WebFaultCode.UI_DRIFT) from None
+
+    def _assert_gpt6_picker(self, page) -> None:
+        """Independently prove checked model radio and the Thinking slider.
+
+        Only opens the existing picker and closes it with Escape. Never
+        selects an option or moves the slider. This proves *UI selection*,
+        not the hidden provider execution mode or permission to send.
+        """
+        expected = self._config.reasoning_effort
+        trigger = self._one_visible(page, _MODEL_TRIGGER)
+        try:
+            if trigger.inner_text(timeout=1500).strip() != expected:
+                raise WebPortFault(WebFaultCode.WRONG_MODEL)
+            if (trigger.get_attribute("aria-haspopup") not in ("menu", "listbox", "true")
+                    or trigger.get_attribute("aria-expanded") not in (None, "false")
+                    or self._visible_picker(page) is not None):
+                raise WebPortFault(WebFaultCode.UI_DRIFT)
+        except WebPortFault:
+            raise
+        except Exception:
+            raise WebPortFault(WebFaultCode.UI_DRIFT) from None
+
+        opened = False
+        try:
+            trigger.click(timeout=3500)
+            opened = True
+            popup = self._visible_picker(page)
+            if popup is None:
+                raise WebPortFault(WebFaultCode.UI_DRIFT)
+            radios = popup.locator('[role="menuitemradio"]')
+            if not 1 <= radios.count() <= 8:
+                raise WebPortFault(WebFaultCode.UI_DRIFT)
+            selected = [radios.nth(index) for index in range(radios.count())
+                        if radios.nth(index).is_visible()
+                        and radios.nth(index).get_attribute("aria-checked") == "true"]
+            if len(selected) != 1:
+                raise WebPortFault(WebFaultCode.WRONG_MODEL)
+            if selected[0].inner_text(timeout=1500).strip() != "GPT-6":
+                raise WebPortFault(WebFaultCode.WRONG_MODEL)
+            slider = self._one_visible(page, _THINKING_SLIDER)
+            if (slider.get_attribute("aria-valuemin") != "0"
+                    or slider.get_attribute("aria-valuemax") != "2"
+                    or slider.get_attribute("aria-valuenow") != _GPT6_THINKING[expected]
+                    or slider.get_attribute("aria-orientation") != "horizontal"):
+                raise WebPortFault(WebFaultCode.WRONG_MODEL)
+        except WebPortFault:
+            raise
+        except Exception:
+            raise WebPortFault(WebFaultCode.UI_DRIFT) from None
+        finally:
+            if opened:
+                try:
+                    page.keyboard.press("Escape")
+                    if (self._visible_picker(page) is not None
+                            or page.url != self._config.conversation_url
+                            or trigger.inner_text(timeout=1500).strip() != expected
+                            or trigger.get_attribute("aria-expanded") not in (None, "false")):
+                        raise WebPortFault(WebFaultCode.UI_DRIFT)
+                except WebPortFault:
+                    raise
+                except Exception:
+                    raise WebPortFault(WebFaultCode.UI_DRIFT) from None
+
     def _assert_page(self, page, model_id: str) -> None:
         if page.url != self._config.conversation_url:
             raise WebPortFault(WebFaultCode.WRONG_PROJECT)
+        if model_id != self._config.model_id:
+            raise WebPortFault(WebFaultCode.WRONG_MODEL)
+        try:
+            project_label = self._one_visible(
+                page, self._config.project_label_selector).inner_text(timeout=1500).strip()
+        except WebPortFault:
+            raise
+        except Exception:
+            raise WebPortFault(WebFaultCode.WRONG_PROJECT) from None
+        if project_label != self._config.project_label:
+            raise WebPortFault(WebFaultCode.WRONG_PROJECT)
+        if self._config.evidence_mode == "gpt6_thinking_picker":
+            self._assert_gpt6_picker(page)
+            return
         # Two selectors can resolve to *one* DOM button, as the ChatGPT
         # unified Instant/Medium/High picker does. Never count it as two
         # independent attestations of model identity and reasoning effort.
@@ -269,6 +380,14 @@ class CDPBrowserPort:
                 assistant = page.locator(_ASSISTANT_SELECTOR)
                 before = assistant.count()
                 composer = self._composer(page)
+                # Never overwrite a draft left in this exact conversation.
+                try:
+                    if composer.inner_text(timeout=1500).strip():
+                        raise WebPortFault(WebFaultCode.UI_DRIFT)
+                except WebPortFault:
+                    raise
+                except Exception:
+                    raise WebPortFault(WebFaultCode.UI_DRIFT) from None
                 # Recent ChatGPT UI renders/enables send only *after* typing.
                 # A pre-send failure is safe to classify as UI_DRIFT, and any
                 # unsubmitted draft is cleared before returning HOLD.
