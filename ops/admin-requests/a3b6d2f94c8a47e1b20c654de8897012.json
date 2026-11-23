@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "a3b6d2f94c8a47e1b20c654de8897012",
+  "source_sha": "c19f7a83cfbed81594131cb27384860199581526",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_guarded_restart_acceptance.py",
+  "script_sha256": "54d7d7532994407b05c6b27ffe65143c56b7800920d7fe375b633cc45c038da9"
+}
