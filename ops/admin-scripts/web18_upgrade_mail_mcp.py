@@ -109,6 +109,7 @@ def main():
             except OSError: pass
             time.sleep(.5)
         raise RuntimeError("MAIL_AUTH_HEALTH_FAILED")
+    tunnel_active=subprocess.run(["systemctl","is-active","--quiet","ae-web18-tunnel.service"]).returncode==0
     # Only switch an idle runtime. Never open a second SQLite writer.
     run(["systemctl","stop",UNIT])
     backup=Path(os.environ["AE_EVIDENCE"])/"tasks-backup.sqlite"
@@ -131,10 +132,12 @@ def main():
         run(["systemctl","restart",UNIT])
         healthy()
         client("verify")
+        if tunnel_active: run(["systemctl","start","ae-web18-tunnel.service"])
         print("MAIL_ADDON_DEPLOY "+json.dumps({"source":source,"previous":PREVIOUS,"core":expected,"db_preserved":True,"unauthenticated_401":True,"tools":27}))
     except BaseException:
         run(["systemctl","stop",UNIT])
         switch(PREVIOUS)
         run(["systemctl","start",UNIT])
+        if tunnel_active: run(["systemctl","start","ae-web18-tunnel.service"])
         raise
 if __name__=="__main__": main()
