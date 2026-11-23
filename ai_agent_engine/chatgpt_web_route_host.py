@@ -16,7 +16,7 @@ from .browser_runtime import OwnerBrowserRuntime, private_file
 from .chatgpt_web_route_capture import (
     BrowserRouteCaptureHold, BrowserVerifiedRouteCapture, PinnedProjectChat,
 )
-from .chatgpt_web_routes import ChatGPTProjectRouteRegistry, ChatRoute
+from .chatgpt_web_routes import ChatGPTProjectRouteRegistry, ChatRoute, ChatRouteHold
 from .task_assignment import WorkspaceBusy
 
 
@@ -91,7 +91,7 @@ def bind_existing_owner_project_chat(
                     allowed_agents=frozenset(("gpt1", "gpt2")),
                 )
                 return BrowserVerifiedRouteCapture(routes, browser).bind_initial(pin)
-        except BrowserRouteCaptureHold:
+        except ChatRouteHold:
             raise
         except Exception:
             raise BrowserRouteCaptureHold("ROUTE_BIND_UNAVAILABLE") from None
