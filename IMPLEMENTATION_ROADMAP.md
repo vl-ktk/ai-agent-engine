@@ -1,5 +1,7 @@
 # AI Agent Engine — единый план реализации
 
+**WEB-18, 23.11.2026 — source-only stdio/Tunnel candidate 0.3.49a0:** выбран официально поддерживаемый Secure MCP Tunnel, а не новый публичный HTTP/OAuth сервер. Добавлен приватный `run_private_browser_mcp_stdio(factory)`, реальный MCP stdio subprocess smoke с синтетическим RUNNING task / SQLite / PNG / click / replay-HOLD и отдельный CI шаг. Сведения об OpenAI Platform `tunnel_id`, runtime API key и workspace permissions в `infra/orchestrator/WEB18_PRIVATE_MCP_TUNNEL.md`. Ключ только для транспорта, inference API не вызывается. Это не работа настоящего ChatGPT, не готовый owner factory и не production. WEB-18 `[ ] PARTIAL`, consumer ChatGPT Web `POLICY_HOLD`.
+
 **WEB-18, 23.11.2026 — candidate 0.3.48a0 (source-only, branch test):** MCP bridge дополнен независимым durable `EXTERNAL_REQUEST` перед выдачей AX page snapshot в модель и fail-closed fencing любых неопределённых browser effects, включая неизвестное исключение при mutating call. Четыре дополнительных протокольных теста; CI ещё не подтверждён, основная `main` не менялась на момент записи. Мост пока НЕ подключён к authenticated listener, пользовательскому ChatGPT plugin и реальному CDP. WEB-18 `[ ] PARTIAL`, ChatGPT Web `POLICY_HOLD`. 
 
 **WEB-18, 22.11.2026 — этап source-only `Agent → Browser` внутри 7.11.**
