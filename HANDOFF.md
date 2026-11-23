@@ -1,53 +1,18 @@
-# HANDOFF — 2026-11-23 — WEB-18 live transport acceptance
+# HANDOFF — 23.11.2026 — WEB-18 / ChatGPT ↔ MCP ↔ браузер
 
-Owner authorizes complete WEB-18 under issue #113, including access/setup/deploy
-inside AI Agent Engine; no paid inference or new paid resources. Remain on WEB-18.
+## Проверенное текущее состояние
+- **Source:** `vl-ktk/ai-agent-engine` `main`, проектная версия `0.3.52a0`. Исходная точка диагностики `3af1ebc8d9bf7a9b725a6ca69acc8d920aebe925`. Код PR #117 объединён в `a4377bad706a49e0f63369acc3c60d262dc0148d`; следующие коммиты были строго одними owner-admin JSON requests.
+- **Live core rollback:** прежний `0e04af007375d82daf8f7d3b36c71abb0c784e0b`, версия core `0.3.11a0`; без замены. **Live MCP addon:** `0.3.52a0`, release `27fade1999fb2fd7591df6e307f40a6aee3f8932`, `ae-web18-browser.service` активен, HTTP MCP 22 tools авторизован, база `/var/lib/ai-agent-engine/web18-mcp/tasks.sqlite` 0600. Rollback addon: `systemctl disable --now ae-web18-browser.service`; не перезаписывать DB.
+- Live read-only инвентаризация [GitHub Actions #45157017565](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45157017565): controller/backup/browser service active, core release прежний, CDP 9222 содержит две исходные вкладки, tunnel unit до попытки inactive.
+- Проверенный официальный Tunnel Client v0.0.21 установлен [GitHub Actions #45157368924](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45157368924): релизный архив SHA256 `9e91a539e3ae1c436d499f216a1d7514b3c86cc7779032f41b2a05821d74b03a`, `--version`, quickstart и doctor help PASS. Ни ключ, ни daemon этим шагом не создавались.
+- **Живой MCP ↔ Chromium E2E PASS** [GitHub Actions #45157715402](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45157715402): real HTTP MCP, 4 настоящих PNG, ссылка Issues, переходы между вкладками, навигация, durable task `succeeded`, обе исходные вкладки и draft-хеши неизменны; одна тестовая public вкладка оставлена. **Это НЕ ChatGPT MCP вызов.**
+- Частный плагин `ai-agent-engine-browser` `0.1.0` создан с USER PRIVATE scope, URL https://chatgpt.com/plugins/plugins_6b04176f42ac81919d5f98da3b022b8b . Не объявлять установленным/подключённым до действия владельца и живого вызова.
+- **Живая попытка Tunnel connect** [GitHub Actions #45158073573](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45158073573): `doctor --json` вернул PASS по control-plane key, tunnel_id, config, MCP reachability, UI и health listener; после запуска `/readyz` не стал HTTP 200 за 60 s: `WEB18_TUNNEL_READINESS_HOLD`. Скрипт в аварийном обработчике отключил/остановил `ae-web18-tunnel.service`. Он сохранил приватный runtime key и config в owner-only каталоге; **не выводить содержимое**. Повтор исходного установщика без разбора состояния небезопасен (O_EXCL).
+- Codex/настоящий ChatGPT пока не выполнил ни одной подтверждённой команды из этого плагина. WEB-18 `[ ] PARTIAL`; consumer ChatGPT Web автоматический Send/ACK остаётся `POLICY_HOLD`.
 
-## Confirmed deployed runtime
-- PR #115 source `27fade1999fb2fd7591df6e307f40a6aee3f8932`, 0.3.52a0.
-- LIVE Actions [45148181004](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45148181004):
-  authenticated HTTP MCP, 22 tools, status call PASS; systemd
-  `ae-web18-browser.service` enabled, bound to 127.0.0.1:9381.
-- Addon current: /opt/ai-agent-engine/web18-mcp/releases/27fade1999fb2fd7591df6e307f40a6aee3f8932.
-  Persistent owner TaskInbox/SQLite is /var/lib/ai-agent-engine/web18-mcp, one
-  writer. Fixed owner/project/worker authority, grants expiry, durable operation
-  intent/receipt, UNKNOWN/restart HOLD, verified page-text completion.
-- Existing core remains `0e04af007375d82daf8f7d3b36c71abb0c784e0b` (0.3.11a0).
-  Controller/backup remain active; original two browser pages untouched by install.
-- Runtime rollback: `systemctl disable --now ae-web18-browser.service`.
-  Preserve state; restart produces HOLD for interrupted tasks, never replay.
+## Активный шаг
+После разрешённой владельцем передачи с лимитов Codex диагностика готовится в изолированной ветке `web18/diagnose-tunnel-readiness-0.3.52a0`: `ops/admin-scripts/web18_tunnel_readiness_probe.py` временно включает уже установленный **отключённый** tunnel unit, читает только whitelisted health enums (`status`, `state`, `reason_code`) и гарантированно останавливает unit, без доступа к browser/TaskInbox и без вывода токенов. Тесты `tests/test_web18_tunnel_readiness_probe.py`. Ветка и CI ещё не приняты на момент этой записи.
+После CI и синхронизации `main` выполнить отдельный owner-admin read-only probe; по его результату безопасно устранить реальную причину not-ready, обеспечить recovery/idempotency ключа без его утечки, проверить /readyz, затем установить/подключить private ChatGPT plugin и **реально вызвать инструмент из ChatGPT**. Только после live-call закрывать WEB-18.
 
-## Current transport work
-- PR #116 merged `562ea60b03c014c2dbf1b35de10bb696e51fe12e`.
-  CI 45151841284: Ubuntu 3.11/3.12/3.13 and package PASS; Windows known POSIX FAIL.
-- Owner created private Platform tunnel `tunnel_6b040df11c508191936117f9eac0d6d2`
-  and runtime key restricted to Tunnels Read+Use (expires 23 December 2026).
-  Actual key encrypted into repository Actions secret AE_WEB18_TUNNEL_RUNTIME_KEY;
-  local one-use form confirmed success. No plaintext key in source, logs or chat.
-- Live browser acceptance 45152450081 stopped BEFORE any browser MCP call:
-  cleaned PATH could not locate runuser. Fix uses /usr/sbin/runuser.
-  No task/action was admitted by that attempt.
-- Tunnel client archive v0.0.21 verified against official SHA-256
-  9e91a539e3ae1c436d499f216a1d7514b3c86cc7779032f41b2a05821d74b03a.
-  Actions 45154529063 extracted binaries but failed CLI inspection because the
-  official Cobra CLI uses --version, not a version subcommand. No daemon/key
-  installed by this job. The installer now accepts existing binaries only after
-  byte-for-byte comparison against the freshly verified official archive.
-- Prepared connect installer: fixed private tunnel, file-referenced runtime
-  key and upstream bearer, non-root isolated systemd, loopback health, doctor,
-  readiness, rollback `systemctl disable --now ae-web18-tunnel.service`.
-  Key delivery is isolated from build steps; staging copies removed after secure
-  install. This installer is NOT yet live verified.
-- Prepared private plugin package plugins/ai-agent-engine-browser (0.1.0);
-  not yet created/installed or verified from ChatGPT.
-- New portable local tests confirm invalid input cannot access GitHub auth and
-  GitHub receives sealed ciphertext only (2 PASS, real synthetic PyNaCl decrypt).
-
-WEB-18 remains [ ] PARTIAL: real browser HTTP E2E and real ChatGPT invocation
-still pending. Consumer ChatGPT Web auto-Send remains POLICY_HOLD.
-Do not call source-only/HTTP smoke a ChatGPT acceptance.
-
-Next: publish checked fixes, inspect/reuse official client, run live browser
-acceptance, connect tunnel with readiness evidence, create/install private
-plugin and confirm a real ChatGPT browser task. Update this handoff and the
-single IMPLEMENTATION_ROADMAP with actual commits/results before closure.
+## Границы и откат
+Владелец разрешил полную техническую интеграцию WEB-18 в Issue #113; дополнительные расходы не одобрены. Нет платного inference. До изменения production прочитать live release, учесть `SQLiteTaskStore.flock`. Не выполнять чужих задач, не трогать реальные исходные вкладки и личные секреты. Важные инструкции: `AGENTS.md`, `IMPLEMENTATION_ROADMAP.md`, `infra/orchestrator/WEB18_OWNER_RUNTIME.md`.
