@@ -1,0 +1,36 @@
+"""WEB-18 private log classifier returns bounded categories only."""
+import importlib.util
+import json
+from pathlib import Path
+import unittest
+
+FILE = Path(__file__).resolve().parent.parent / "ops/admin-scripts/web18_tunnel_private_log.py"
+spec = importlib.util.spec_from_file_location("web18_tunnel_private_log", FILE)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+class TunnelRuntimeLogTests(unittest.TestCase):
+    def test_secrets_and_paths_never_leave_categorizer(self):
+        lines = [
+            json.dumps({"level": "error", "msg": "cloudflared failed to start",
+                        "key": "sk-SENTINEL", "path": "/private/secret"}),
+            json.dumps({"level": "error", "msg": "permission denied",
+                        "token": "sk-SENTINEL"}),
+            json.dumps({"level": "warn", "msg": "control-plane disconnected",
+                        "header": "Bearer SENTINEL"}),
+        ]
+        result = module.categorize(lines)
+        self.assertEqual(result["category_counts"],
+                         {"CLOUDFLARED": 1, "FILE_ACCESS": 1,
+                          "TUNNEL_CONTROL_PLANE": 1})
+        self.assertEqual(result["level_counts"], {"error": 2, "warn": 1})
+        self.assertNotIn("SENTINEL", repr(result))
+        self.assertNotIn("/private", repr(result))
+        self.assertFalse(any(isinstance(v, list) for v in result.values()))
+
+    def test_tolerates_malformed_log_without_leaking_text(self):
+        result = module.categorize(["garbage sk-SENTINEL", "not json"])
+        self.assertEqual(result["lines_sampled"], 2)
+        self.assertEqual(result["category_counts"], {})
+        self.assertNotIn("SENTINEL", repr(result))
