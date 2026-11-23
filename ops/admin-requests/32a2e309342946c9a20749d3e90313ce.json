@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "32a2e309342946c9a20749d3e90313ce",
+  "source_sha": "6de308261748448fc38cbb4a0378e2fd6543803b",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_upgrade_mail_mcp.py",
+  "script_sha256": "93b6678d1c2b80a549307fc428ba7e43d687a41400890230c529c624f7c5225c"
+}
