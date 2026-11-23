@@ -22,8 +22,6 @@ def main():
     if (os.geteuid()!=0 or platform.machine()!="x86_64"
             or os.readlink(ROOT/"current")!="releases/"+os.environ["AE_EXPECTED_CURRENT"]):
         raise RuntimeError("WEB18_TUNNEL_BASELINE_HOLD")
-    if TOOLS.exists() or TOOLS.is_symlink():
-        raise RuntimeError("WEB18_TUNNEL_BINARY_ALREADY_PRESENT")
     req=urllib.request.Request("https://api.github.com/repos/openai/tunnel-client/releases/latest",
                               headers={"User-Agent":"ai-agent-engine-web18"})
     with urllib.request.urlopen(req,timeout=30) as response:
@@ -52,16 +50,28 @@ def main():
         raise RuntimeError("WEB18_TUNNEL_ARCHIVE_BINARIES_MISSING")
     TOOLS.parent.mkdir(mode=0o755,exist_ok=True)
     TOOLS.parent.chmod(0o755)
-    TOOLS.mkdir(mode=0o755)
+    if TOOLS.exists():
+        if (TOOLS.is_symlink() or not TOOLS.is_dir()
+                or set(p.name for p in TOOLS.iterdir())!=set(binaries)):
+            raise RuntimeError("WEB18_EXISTING_CLIENT_NOT_IDENTICAL")
+        for name,data in binaries.items():
+            existing=TOOLS/name
+            info=existing.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022
+                    or existing.read_bytes()!=data):
+                raise RuntimeError("WEB18_EXISTING_CLIENT_NOT_IDENTICAL")
+    else:
+        TOOLS.mkdir(mode=0o755)
     TOOLS.chmod(0o755)
     hashes={}
     for name,data in binaries.items():
         path=TOOLS/name
-        path.write_bytes(data)
-        path.chmod(0o755)
+        if not path.exists():
+            path.write_bytes(data)
+            path.chmod(0o755)
         hashes[name]=hashlib.sha256(data).hexdigest()
     binary=str(TOOLS/"tunnel-client")
-    for label,args in (("version",["version"]),("quickstart",["help","quickstart"]),
+    for label,args in (("version",["--version"]),("quickstart",["help","quickstart"]),
                        ("doctor",["help","doctor"])):
         result=subprocess.run([binary]+args,capture_output=True,timeout=20)
         (Path(os.environ["AE_EVIDENCE"])/("tunnel-"+label+".txt")).write_bytes(
