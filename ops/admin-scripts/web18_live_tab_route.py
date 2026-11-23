@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 HERE = Path(__file__).resolve().parent
 EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 PROJECT_ID = "g-p-6afb16c6a7e4819188b93bda33bccf59"
-CHAT_PATH = re.compile(r"/c/[0-9a-f-]{32,36}/?\\Z")
+CHAT_PATH = re.compile(r"/c/[0-9a-f-]{32,36}/?\Z")
 # SHA-256 of the owner-supplied concrete chat UUID. No private URL/ID
 # is committed to the public source or emitted by the server.
 TARGET_CHAT_ID_SHA256 = "fd2b8aaee4ed61c175d8e63cccead00ed6874353d5caaa0ec192640f41ac2128"
@@ -98,7 +98,7 @@ def target_chat_url(url: str) -> bool:
         p = urlsplit(url)
     except (TypeError, ValueError):
         return False
-    m = re.search(r"/c/([0-9a-f-]{36})\\Z", p.path)
+    m = re.search(r"/c/([0-9a-f-]{36})\Z", p.path)
     return bool(m and p.scheme == "https" and p.netloc == "chatgpt.com"
                 and not p.query and not p.fragment
                 and sha256(m[1].encode("ascii")).hexdigest()
