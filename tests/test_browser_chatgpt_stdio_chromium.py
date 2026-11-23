@@ -15,6 +15,20 @@ except ImportError:
     ImageContent = None
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"),
+                     "the isolated pilot explicitly requires POSIX flock")
+class PilotCLIRequiresOptIn(unittest.TestCase):
+    def test_without_explicit_synthetic_flag_refuses_to_start(self):
+        import subprocess
+        result = subprocess.run(
+            [sys.executable, "-m", "ai_agent_engine.browser_mcp_pilot"],
+            cwd=Path(__file__).resolve().parent.parent,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--confirm-synthetic-only", result.stderr)
+
+
 @unittest.skipUnless(os.environ.get("AE_WEB18_CHROMIUM_SMOKE") == "1",
                      "real Chromium stdio smoke requires an isolated runner")
 @unittest.skipUnless(Client is not None, "MCP SDK v2 required for isolated smoke")
@@ -22,9 +36,10 @@ class RealChromiumStdioMCPTests(unittest.IsolatedAsyncioTestCase):
     async def test_subprocess_actual_chromium_png_click_and_original_draft(self):
         child = StdioServerParameters(
             command=sys.executable,
-            args=["-m", "tests.web18_mcp_stdio_chromium_fixture"],
+            args=["-m", "ai_agent_engine.browser_mcp_pilot",
+                  "--confirm-synthetic-only"],
             cwd=Path(__file__).resolve().parent.parent,
-            env={"AE_WEB18_TEST_STDIO_CHROMIUM": "1"})
+            env={})
         async with Client(child) as client:
             inventory = await client.list_tools()
             self.assertEqual(len(inventory.tools), 17)
