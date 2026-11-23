@@ -87,6 +87,10 @@ class OwnerBrowserRuntime:
                     payload_sha TEXT NOT NULL, outcome TEXT NOT NULL
                     CHECK(outcome IN ('unknown','returned','rejected')),
                     receipt TEXT, PRIMARY KEY(task_id,operation_id))""")
+                db.execute("""CREATE TABLE IF NOT EXISTS web18_results (
+                    task_id TEXT PRIMARY KEY REFERENCES tasks(task_id),
+                    summary TEXT NOT NULL, expected_sha TEXT NOT NULL,
+                    snapshot_sha TEXT NOT NULL, verified_at REAL NOT NULL)""")
                 # A fresh browser connection has different tab IDs and loses
                 # one-shot frames. Every formerly active session needs an explicit
                 # end/new-task decision. Even a clean restart never replays it.
@@ -252,6 +256,59 @@ class OwnerBrowserRuntime:
         finally:
             self._busy = False
 
+    async def finish(self, expected_text, summary):
+        """Complete only after a fresh exact text predicate on the live page."""
+        if (type(expected_text) is not str or not expected_text.strip()
+                or len(expected_text)>1000 or "\x00" in expected_text
+                or type(summary) is not str or not summary.strip()
+                or len(summary)>4000 or "\x00" in summary):
+            raise BrowserHold("INVALID_VERIFICATION")
+        if self._busy:
+            raise BrowserHold("BROWSER_BUSY")
+        self._busy=True
+        try:
+            status=self.status()
+            if status["status"]!="RUNNING":
+                raise BrowserHold("BROWSER_TASK_HOLD")
+            raw=await self.bridge.invoke("browser_snapshot")
+            snapshot=json.loads(raw)
+            text=snapshot.get("untrusted_accessibility")
+            if type(text) is not str or expected_text not in text:
+                raise BrowserHold("RESULT_NOT_VERIFIED")
+            await self.bridge.aclose()
+            task_id=status["task_id"]
+            with self.inbox._lock:
+                db=self.inbox._store._db()
+                with db:
+                    db.execute("INSERT INTO web18_results VALUES(?,?,?,?,?)",
+                               (task_id,summary,digest(expected_text),digest(snapshot),time.time()))
+            self.inbox.transition_state(task_id,TaskState.SUCCEEDED,self.scope,
+                                        actor_id=self.worker_id)
+            with self.inbox._lock:
+                db=self.inbox._store._db()
+                with db:
+                    db.execute("UPDATE web18_sessions SET state='ended' WHERE task_id=?",
+                               (task_id,))
+            self.bridge=BrowserMCPBridge(self._session)
+            return self.result(task_id)
+        finally:
+            self._busy=False
+
+    def result(self, task_id):
+        with self.inbox._lock:
+            self.inbox._scoped_record(task_id,self.scope)
+            row=self.inbox._store._db().execute(
+                "SELECT summary,expected_sha,snapshot_sha,verified_at FROM web18_results WHERE task_id=?",
+                (task_id,)).fetchone()
+            state=self.inbox.state(task_id,self.scope)
+        return {"task_id":task_id,"task_state":state.value,
+                "verification":"EXACT_PAGE_TEXT" if row else "NONE",
+                "model_report":row[0] if row else None,
+                "expected_sha256":row[1] if row else None,
+                "snapshot_sha256":row[2] if row else None,
+                "verified_at":row[3] if row else None,
+                "completion_ack":False}
+
     async def end(self):
         if self._busy:
             raise BrowserHold("BROWSER_BUSY")
@@ -332,6 +389,18 @@ def create_owner_runtime_mcp(runtime):
     async def browser_task_status():
         """Inspect durable task state, grant expiry and unknown operation count."""
         return await invoke(runtime.status)
+
+    @server.tool()
+    async def browser_task_finish(expected_text: str, summary: str):
+        """Verify exact text in a fresh live page snapshot, then finish the task.
+        This proves observed page text. Summary remains a private model report.
+        """
+        return await invoke(runtime.finish, expected_text, summary)
+
+    @server.tool()
+    async def browser_task_result(task_id: str):
+        """Read scoped durable result and page-text evidence after restart."""
+        return await invoke(runtime.result, task_id)
 
     @server.tool()
     async def browser_task_end():
