@@ -61,6 +61,44 @@ owner-only ingress и тестов, здесь **не реализован**.
 Никаких попыток перехватить `flock`, открыть live DB параллельно,
 перезапустить работающий controller или мигрировать рабочие данные.
 
+## Следующий уровень теста: исполняемый disposable Chromium pilot (0.3.50a0)
+
+В package есть отдельный **демонстрационный** MCP-сервер:
+
+```bash
+python -m ai_agent_engine.browser_mcp_pilot --confirm-synthetic-only
+```
+
+Ему нужны Linux, установленный Chromium или Google Chrome, а также
+опциональные Python-пакеты `ai-agent-engine[chatgpt-mcp,web]`.
+Без явного `--confirm-synthetic-only` CLI отказывает в запуске.
+Этот модуль не запрашивает реальные owner credentials/task IDs,
+не открывает реальный Chrome CDP, не принимает путь до рабочей БД.
+При старте **внутри одного процесса** создаются исключительно
+временная `TaskInbox` с SQLite, `OwnerScope("synthetic-owner")`,
+синтетическая RUNNING задача, конкретные `ActionGrant`, отдельный
+приватный browser lease и новый headless Chromium. Весь HTTP(S)-трафик
+страниц Chromium через Playwright `context.route("**/*")` либо
+отдаёт **только** две фиксированные HTML-страницы
+`https://example.com/project-a/{original,new}`, либо запрещается.
+Нет доступа к рабочим сайтам/сессиям и автоматической отправки ChatGPT.
+
+Полный CI сценарий `tests.test_browser_chatgpt_stdio_chromium` запускает
+именно этот CLI в **дочернем процессе через настоящий MCP stdio**,
+проверяет 17 tools, защиту оригинальной вкладки, запрет других URL,
+настоящий PNG из Chromium, визуальный клик, повторный HOLD,
+DOM-result `Clicked once`, закрытие только управляемой вкладки
+и сохранение исходной. Внутри пилота дополнительно проверяются
+сохранность исходного черновика, единственный оставшийся оригинал
+и отсутствие TaskInbox ACK. Сценарий opt-in только на disposable
+Linux CI runner с `AE_WEB18_CHROMIUM_SMOKE=1`.
+
+Такой CLI подходит для **первой ограниченной проверки OpenAI Tunnel ↔
+реальный ChatGPT ↔ MCP ↔ Chromium**, но это всё ещё *синтетические данные*.
+Он не является реальным owner-specific factory, не интегрирован в работающий
+controller и не доказывает наличие доступа/прав OpenAI Platform. Привязку
+к рабочим аккаунтам не делать до отдельной review/authorisation.
+
 ## Дальнейшая настоящая настройка (не выполнена)
 
 1. На правильном *личном Platform organization / ChatGPT workspace* проверить разрешения `Tunnels Read+Manage` на создание и `Tunnels Read+Use` на запуск. Проверить, доступна ли вкладка `Add custom MCP server → Tunnel`.
