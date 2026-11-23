@@ -80,6 +80,14 @@ def read_ui(helper_module, verifier, page):
                  )))
         return {
             "ready": bool(ready),
+            "origin_valid": ui["valid_origin"],
+            "project_route": ui["project_route"],
+            "app_root_present": ui["app_root_present"],
+            "editor_visible": bool(ui["generic_editor_visible"]
+                                   or ui["composer_visible"]),
+            "login_detected": bool(ui["login_button_visible"] or ui["auth_route"]),
+            "challenge_detected": bool(ui["title_challenge"]
+                                       or ui["challenge_marker_present"]),
             "named_new_chat_controls": min(int(ui.get("new_chat_named_controls", 0)), 99),
             "testid_new_chat_controls": min(int(ui.get("new_chat_testid_controls", 0)), 99),
             "project_new_chat_links": min(int(ui.get("project_new_chat_links", 0)), 99),
@@ -141,6 +149,12 @@ def main():
                 "testid_new_chat_controls", 0),
             "project_new_chat_links": (known or {}).get(
                 "project_new_chat_links", 0),
+            "origin_valid": (known or {}).get("origin_valid", False),
+            "project_route": (known or {}).get("project_route", False),
+            "app_root_present": (known or {}).get("app_root_present", False),
+            "editor_visible": (known or {}).get("editor_visible", False),
+            "login_detected": (known or {}).get("login_detected", False),
+            "challenge_detected": (known or {}).get("challenge_detected", False),
         }
         receipt.update(browser_send=False, browser_model_invoked=False,
                        sqlite_modified=False, private_urls_exported=False)
@@ -162,7 +176,10 @@ def main():
               "new_tab_created":True, "project_ui_ready":False,
               "original_tabs_preserved":False,
               "named_new_chat_controls":0,"testid_new_chat_controls":0,
-              "project_new_chat_links":0}
+              "project_new_chat_links":0,
+              "origin_valid":False,"project_route":False,
+              "app_root_present":False,"editor_visible":False,
+              "login_detected":False,"challenge_detected":False}
     for _ in range(25):
         current_pages = session.local_pages()
         current = {p.get("id"):p for p in current_pages
