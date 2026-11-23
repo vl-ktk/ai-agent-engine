@@ -1,5 +1,7 @@
 # HANDOFF — 23.11.2026 — WEB-18 / ChatGPT ↔ MCP ↔ браузер
 
+**WEB-18, 23.11.2026 — точное расследование cloudflared.** По реально выполненной операции #45162196177 приватный runtime.ndjson содержит 44 строки с упоминаниями cloudflared, но прежний классификатор искал только lowercase severity, тогда как Go slog пишет uppercase. Предыдущий счётчик 0 ошибок **нельзя считать** доказательством отсутствия ошибки. Ветка `web18/diagnose-managed-cloudflared-0.3.52a0` уточняет severity, обрабатывает официальный известный startup отказ `MANAGED_404`, отказ в получении token / child exit / readiness timeout и возвращает только обезличенные коды и фиксированные event types, не сырой журнал. После CI выполнить повторно уже проверенный read-only `web18_tunnel_private_log.py` по точно проверенному current core `0e04af007375d82daf8f7d3b36c71abb0c784e0b`. Не менять Tunnel service пока нет проверенного cause code. WEB-18 PARTIAL.
+
 ## WEB-18, 23.11.2026 — tunnel postmortem, source-only
 
 [GitHub Actions #45161275871](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45161275871) — read-only systemd postmortem PASS on Netcup: tunnel unit inactive/disabled, `ExecMainStatus=0` / `Result=success` **after explicit stop**, but 44 journal entries classified `PROCESS_EXIT`. This does not establish the cause of original startup loop; no true process-exit evidence remains in the summarized systemd state. Existing core `0e04af0` unchanged, no runtime changes.
