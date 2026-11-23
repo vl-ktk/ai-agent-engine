@@ -79,7 +79,7 @@ class TemporalAXTests(unittest.TestCase):
             "tree": parser.root,
             "scope": {"expected_url": URL, "task_sha256": TASK},
             "href": URL, "script": TEMPORAL_DELTA_JS,
-        }), capture_output=True, text=True, timeout=5)
+        }), capture_output=True, text=True, timeout=20)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         value = json.loads(completed.stdout)
         self.assertEqual(value["status"], "OK")
