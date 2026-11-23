@@ -35,17 +35,28 @@ def _id(value: object, *, external: bool = False) -> str:
     return value
 
 
-def _direct_chat_url(value: object, conversation_id: str) -> str:
-    """Allow one private editable conversation URL, never a share snapshot."""
+def _direct_chat_url(value: object, conversation_id: str,
+                     chatgpt_project_id: str) -> str:
+    """Accept private /c/ and Project /g/<project>/c/ URLs, not /share/.
+
+    Project-scoped URLs are bound to the trusted project ID. A bare /c/
+    permalink still requires separate real membership evidence before bind.
+    """
     if type(value) is not str or not 1 <= len(value) <= 240:
         raise ChatRouteHold("INVALID_CHAT_URL")
     try:
         parts = urlsplit(value)
         if (parts.scheme != "https" or parts.netloc != "chatgpt.com"
                 or parts.username is not None or parts.password is not None
-                or parts.query or parts.fragment or parts.path !=
-                "/c/" + conversation_id):
+                or parts.query or parts.fragment):
             raise ChatRouteHold("INVALID_CHAT_URL")
+        if parts.path != "/c/" + conversation_id:
+            pieces = parts.path.split("/")
+            if (len(pieces) != 5 or pieces[0] != "" or pieces[1] != "g"
+                    or pieces[3] != "c" or pieces[4] != conversation_id
+                    or not (pieces[2] == chatgpt_project_id or
+                            pieces[2].startswith(chatgpt_project_id + "-"))):
+                raise ChatRouteHold("INVALID_CHAT_URL")
     except ValueError:
         raise ChatRouteHold("INVALID_CHAT_URL") from None
     return value
@@ -157,7 +168,8 @@ class ChatGPTProjectRouteRegistry:
                 or observation.project_membership_verified is not True):
             raise ChatRouteHold("CHAT_PROJECT_UNVERIFIED")
         conversation = _chat_id(observation.conversation_id)
-        url = _direct_chat_url(observation.direct_url, conversation)
+        url = _direct_chat_url(observation.direct_url, conversation,
+                               observation.chatgpt_project_id)
         return conversation, url
 
     def _latest(self, agent_id: str):
