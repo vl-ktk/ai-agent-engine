@@ -35,25 +35,64 @@ PATTERNS = (
 )
 
 
+_CLOUDFLARED_FAILURE = re.compile(
+    r"cloudflared.{0,160}(?:fail|error|denied|invalid|unable|panic)"
+    r"|(?:fail|error|denied|invalid|unable).{0,160}cloudflared", re.I)
+_CLOUDFLARED_EXIT = re.compile(
+    r"cloudflared.{0,160}(?:exit|stop|terminat|crash|killed|signal)"
+    r"|(?:exit|stop|terminat|crash|killed).{0,160}cloudflared", re.I)
+_CLOUDFLARED_START = re.compile(
+    r"cloudflared.{0,160}(?:start|spawn|launch)"
+    r"|(?:start|spawn|launch).{0,160}cloudflared", re.I)
+
+
 def categorize(lines: list[str]) -> dict:
     hits: dict[str, int] = {}
-    levels = {"error": 0, "warn": 0}
+    levels = {"error": 0, "warn": 0, "info": 0}
+    companion = {"failure": 0, "exit": 0, "start": 0,
+                 "other": 0}
+    structured_records = 0
+    structured_with_level = 0
     for line in lines[-500:]:
         try:
             record = json.loads(line)
         except (ValueError, TypeError):
             record = {}
         if isinstance(record, dict):
-            level = record.get("level")
-            if level in ("error", "warn"):
-                levels[level] += 1
+            structured_records += 1
+            raw_level = next((record[key] for key in
+                              ("level", "severity", "lvl")
+                              if key in record and
+                              isinstance(record[key], str)), None)
+            if raw_level is not None:
+                structured_with_level += 1
+                norm = raw_level.lower().strip()
+                if norm in ("error", "err", "fatal"):
+                    levels["error"] += 1
+                elif norm in ("warning", "warn"):
+                    levels["warn"] += 1
+                elif norm in ("information", "info", "debug"):
+                    levels["info"] += 1
+        lower = line.lower()
+        if "cloudflared" in lower:
+            if _CLOUDFLARED_FAILURE.search(line):
+                companion["failure"] += 1
+            elif _CLOUDFLARED_EXIT.search(line):
+                companion["exit"] += 1
+            elif _CLOUDFLARED_START.search(line):
+                companion["start"] += 1
+            else:
+                companion["other"] += 1
         for code, pattern in PATTERNS:
             if pattern.search(line):
                 hits[code] = min(500, hits.get(code, 0) + 1)
                 break
     return {
         "lines_sampled": min(len(lines), 500),
+        "json_records": structured_records,
+        "recognized_level_fields": structured_with_level,
         "level_counts": levels,
+        "cloudflared_event_counts": companion,
         "category_counts": hits,
         "other_error_levels": max(0, levels["error"] - sum(hits.values())),
     }
