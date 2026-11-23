@@ -65,7 +65,7 @@ class BrowserChatGPTMCPTests(unittest.IsolatedAsyncioTestCase):
         self.connections += 1
         yield BrowserOperator(self.context, policy, **kwargs)
 
-    def make_server(self):
+    def make_factory(self):
         gate = TaskPermissionGate(self.inbox, grants=tuple(
             ActionGrant(self.task_id, "worker-a", action) for action in self.grants))
 
@@ -76,6 +76,10 @@ class BrowserChatGPTMCPTests(unittest.IsolatedAsyncioTestCase):
                 browser_lock_root=WorkspaceRoot(self.profile_dir),
                 browser_lock_name="owner-chrome", connect=self.fake_connect)
 
+        return factory, gate
+
+    def make_server(self):
+        factory, gate = self.make_factory()
         return create_browser_chatgpt_mcp(factory), gate
 
     async def test_real_mcp_protocol_tool_listing_and_lazy_session(self):
