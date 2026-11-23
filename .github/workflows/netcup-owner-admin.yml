@@ -48,6 +48,8 @@ jobs:
       - name: Prepare immutable source and wheel on GitHub hosted runner
         env:
           SOURCE_SHA: ${{ steps.request.outputs.source_sha }}
+          ADMIN_SCRIPT: ${{ steps.request.outputs.script }}
+          WEB18_RUNTIME_KEY: ${{ secrets.AE_WEB18_TUNNEL_RUNTIME_KEY }}
         run: |
           set -Eeuo pipefail
           mkdir -p "$RUNNER_TEMP/payload/bundle"
@@ -56,6 +58,16 @@ jobs:
           wheel=("$RUNNER_TEMP"/payload/bundle/*.whl)
           test "${#wheel[@]}" -eq 1
           python3 -m scripts.release_preflight manifest --release-dir "$RUNNER_TEMP/payload/bundle" --wheel "${wheel[0]}" --commit "$SOURCE_SHA" --selected-ref "$SOURCE_SHA" --expected-main "$GITHUB_SHA"
+          # Only the exact reviewed WEB-18 connect job receives this key.
+          # The file travels inside the private pinned-SSH payload, never Git,
+          # command arguments, public logs or uploaded workflow artifacts.
+          if [[ "$ADMIN_SCRIPT" == 'ops/admin-scripts/web18_connect_tunnel.py' ]]; then
+            test -n "$WEB18_RUNTIME_KEY"
+            umask 077
+            printf '%s' "$WEB18_RUNTIME_KEY" > "$RUNNER_TEMP/payload/.web18-runtime-key"
+            chmod 600 "$RUNNER_TEMP/payload/.web18-runtime-key"
+          fi
+          unset WEB18_RUNTIME_KEY
           tar -cf "$RUNNER_TEMP/payload.tar" -C "$RUNNER_TEMP/payload" .
       - name: Recheck main, pinned SSH identity and run exact reviewed job
         env:
