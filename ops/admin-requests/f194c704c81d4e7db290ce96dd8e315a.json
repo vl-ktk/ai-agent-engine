@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "f194c704c81d4e7db290ce96dd8e315a",
+  "source_sha": "a1590e7073fd5b142536a73ba20daa83fa7479ae",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_verify_browser_session.py",
+  "script_sha256": "118275ec341e57eaca9217b9659b08a9cc88aabd95b55752d942c5063e66292f"
+}
