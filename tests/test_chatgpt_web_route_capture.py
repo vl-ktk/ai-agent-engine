@@ -35,18 +35,29 @@ class FakeLocator:
 
 class FakePage:
     def __init__(self, url, *, main=True, editor=True, login=False,
-                 challenge=False, editors=1):
+                 challenge=False, editors=1, root_override=None,
+                 special_editors=None, generic_editors=None):
         self.url = url
         self.main, self.editor = main, editor
         self.login, self.challenge, self.editors = login, challenge, editors
+        self.root_override = root_override
+        self.special_editors = special_editors
+        self.generic_editors = generic_editors
         self.read_calls = 0
 
     def locator(self, selector):
         self.read_calls += 1
         if selector == "main":
             return FakeLocator([self.main])
+        if selector == "#__next, #root, #app":
+            root = self.main if self.root_override is None else self.root_override
+            return FakeLocator([True] if root else [])
         if selector.startswith("#prompt-textarea"):
-            return FakeLocator([self.editor] * self.editors)
+            count = self.editors if self.special_editors is None else self.special_editors
+            return FakeLocator([self.editor] * count)
+        if selector.startswith('[contenteditable="true"]'):
+            count = self.editors if self.generic_editors is None else self.generic_editors
+            return FakeLocator([self.editor] * count)
         if selector.startswith("#challenge-running"):
             return FakeLocator([self.login, self.challenge])
         raise AssertionError("unexpected browser selector")
@@ -102,6 +113,33 @@ class LiveCaptureTests(unittest.TestCase):
         self.assertEqual(self.capture.bind_initial(self.pin), result)
         self.assertGreater(self.project.read_calls, 0)
         self.assertGreater(self.chat.read_calls, 0)
+
+    def test_visible_app_root_without_unique_main_is_accepted(self):
+        self.project.main = False
+        self.project.root_override = True
+        result = self.capture.bind_initial(self.pin)
+        self.assertEqual(result.revision, 1)
+
+    def test_single_generic_editor_without_legacy_prompt_selector(self):
+        self.chat.special_editors = 0
+        self.chat.generic_editors = 1
+        result = self.capture.bind_initial(self.pin)
+        self.assertEqual(result.revision, 1)
+
+    def test_generic_editor_ambiguity_or_missing_app_root_holds(self):
+        self.chat.special_editors = 0
+        self.chat.generic_editors = 2
+        with self.assertRaisesRegex(BrowserRouteCaptureHold,
+                                    "PROJECT_CHAT_EDITOR_UNVERIFIED"):
+            self.capture.bind_initial(self.pin)
+        self.assert_no_binding()
+        self.chat.generic_editors = 1
+        self.chat.main = False
+        self.chat.root_override = False
+        with self.assertRaisesRegex(BrowserRouteCaptureHold,
+                                    "PROJECT_CHAT_EDITOR_UNVERIFIED"):
+            self.capture.bind_initial(self.pin)
+        self.assert_no_binding()
 
     def test_project_root_route_supported(self):
         self.project.url = "https://chatgpt.com/g/" + SLUG
