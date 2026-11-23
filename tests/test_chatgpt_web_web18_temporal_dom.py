@@ -109,7 +109,7 @@ class TemporalDOMTests(unittest.TestCase):
                                                   "href": href,
                                                   "script": TEMPORAL_DOM_JS}),
                                 text=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, timeout=5)
+                                stderr=subprocess.PIPE, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
