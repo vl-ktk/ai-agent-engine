@@ -57,7 +57,7 @@ def categorize(lines: list[str]) -> dict:
         try:
             record = json.loads(line)
         except (ValueError, TypeError):
-            record = {}
+            record = None
         if isinstance(record, dict):
             structured_records += 1
             raw_level = next((record[key] for key in
