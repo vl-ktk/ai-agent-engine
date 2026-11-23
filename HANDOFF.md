@@ -1,5 +1,11 @@
 # HANDOFF — 23.11.2026 — WEB-18 / ChatGPT ↔ MCP ↔ браузер
 
+## 23.11.2026 — live tunnel private log, next diagnostic
+
+- GitHub [#45162196177](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45162196177) — private `runtime.ndjson` exists, 44 sampled lines all matched **broad CLOUDFLARED** category, but zero `level=error`/`warn` in first classifier; that category included benign `start` and therefore does **not** prove the child process failed. No log text or credential exported; server not changed.
+- Source-only branch `web18/tunnel-cloudflared-cause-0.3.52a0` refines the classifier into fixed `start`, `exit`, `failure`, `other` categories, normalizes structured severity `level/severity/lvl`, and counts JSON shape. New test ensures the raw secret/path never appears. CI + PR + owner-admin re-run remain pending as of this handoff update.
+- After one live classified read, investigate only confirmed cause. Existing `ae-web18-tunnel.service` remains disabled/inactive, core `0e04af0`, MCP addon `27fade1` active, ChatGPT plugin created but not installed/connected. WEB-18 PARTIAL and no consumer ChatGPT Web Send.
+
 ## WEB-18, 23.11.2026 — tunnel postmortem, source-only
 
 [GitHub Actions #45161275871](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45161275871) — read-only systemd postmortem PASS on Netcup: tunnel unit inactive/disabled, `ExecMainStatus=0` / `Result=success` **after explicit stop**, but 44 journal entries classified `PROCESS_EXIT`. This does not establish the cause of original startup loop; no true process-exit evidence remains in the summarized systemd state. Existing core `0e04af0` unchanged, no runtime changes.
