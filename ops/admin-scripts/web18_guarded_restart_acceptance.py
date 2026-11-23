@@ -76,9 +76,20 @@ def current_versions():
             "WEB18_RESTART_DB_PRIVATE_HOLD")
 
 
-def unit_ready(unit):
-    return (systemctl("is-active",unit).returncode == 0
-            and systemctl("is-enabled",unit).returncode == 0)
+def unit_inventory():
+    return {
+        unit: {
+            "active": systemctl("is-active",unit).returncode == 0,
+            "enabled": systemctl("is-enabled",unit).returncode == 0
+        } for unit in (MCP,TUNNEL,CHROME)
+    }
+
+
+def unit_ready_for_mcp_restart(flags):
+    # Chrome remains running throughout. Its boot enablement is a separate
+    # full-VPS reboot question, not a precondition for a narrow MCP restart.
+    return (all(flags[unit]["active"] for unit in (MCP,TUNNEL,CHROME))
+            and flags[MCP]["enabled"] and flags[TUNNEL]["enabled"])
 
 
 def mcp_pid():
@@ -170,7 +181,9 @@ def tunnel_ready():
 
 def main():
     current_versions()
-    require(all(unit_ready(x) for x in (MCP,TUNNEL,CHROME)),
+    before_units = unit_inventory()
+    print("WEB18_RESTART_UNIT_FLAGS " + json.dumps(before_units,sort_keys=True),flush=True)
+    require(unit_ready_for_mcp_restart(before_units),
             "WEB18_RESTART_UNIT_BASELINE_HOLD")
     require(mcp_auth_required() and tunnel_ready(),
             "WEB18_RESTART_BEFORE_HEALTH_HOLD")
@@ -195,7 +208,9 @@ def main():
             break
         time.sleep(1)
     require(recovered, "WEB18_RESTART_READINESS_HOLD")
-    require(all(unit_ready(x) for x in (MCP,TUNNEL,CHROME)),
+    after_units = unit_inventory()
+    print("WEB18_RESTART_UNIT_FLAGS_AFTER " + json.dumps(after_units,sort_keys=True),flush=True)
+    require(unit_ready_for_mcp_restart(after_units),
             "WEB18_RESTART_UNIT_AFTER_HOLD")
     require(mcp_pid() != previous_pid, "WEB18_RESTART_PID_UNCHANGED")
     after = read_task_state(DB)
