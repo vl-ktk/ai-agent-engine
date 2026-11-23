@@ -1,6 +1,7 @@
 """WEB-18 in-process owner host route capture: offline Linux fixtures only."""
 from contextlib import contextmanager
 from dataclasses import replace
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -11,7 +12,9 @@ LINUX = sys.platform.startswith("linux")
 if LINUX:
     from ai_agent_engine.browser_runtime import OwnerBrowserRuntime
     from ai_agent_engine.browser_operator import BrowserPolicy
-    from ai_agent_engine.chatgpt_web_route_host import bind_existing_owner_project_chat
+    from ai_agent_engine.chatgpt_web_route_host import (
+        bind_existing_owner_project_chat, bind_private_owner_project_chat,
+    )
     from ai_agent_engine.chatgpt_web_route_capture import (
         BrowserRouteCaptureHold, PinnedProjectChat,
     )
@@ -150,6 +153,38 @@ class HostRouteBindingTests(unittest.IsolatedAsyncioTestCase):
             bind_existing_owner_project_chat(
                 self.runtime, other, connect=self.connect)
         self.assertEqual(self.active(), original)
+
+    async def test_private_pin_file_scoped_to_owner_runtime(self):
+        path = self.root / "owner-route.json"
+        path.write_text(json.dumps({
+            "agent_id": "gpt1",
+            "chatgpt_project_id": PROJECT,
+            "direct_url": self.pin.direct_url,
+        }), encoding="utf-8")
+        path.chmod(0o600)
+        result = bind_private_owner_project_chat(
+            self.runtime, path, connect=self.connect)
+        self.assertEqual(result.agent_id, "gpt1")
+        self.assertEqual(self.active(), result)
+        self.assertEqual(self.connect_calls, 1)
+
+    async def test_invalid_or_public_pin_file_is_a_hold(self):
+        path = self.root / "owner-route.json"
+        path.write_text(json.dumps({
+            "agent_id": "gpt1", "chatgpt_project_id": PROJECT,
+            "direct_url": self.pin.direct_url, "owner_id": "foreign"
+        }), encoding="utf-8")
+        path.chmod(0o600)
+        with self.assertRaisesRegex(BrowserRouteCaptureHold,
+                                    "PRIVATE_ROUTE_PIN_INVALID"):
+            bind_private_owner_project_chat(
+                self.runtime, path, connect=self.connect)
+        path.chmod(0o644)
+        with self.assertRaisesRegex(BrowserRouteCaptureHold,
+                                    "PRIVATE_ROUTE_PIN_INVALID"):
+            bind_private_owner_project_chat(
+                self.runtime, path, connect=self.connect)
+        self.assertEqual(self.connect_calls, 0)
 
     async def test_connection_failure_sanitized_and_no_binding(self):
         @contextmanager
