@@ -208,8 +208,8 @@ def main():
         "mcp_unit_enabled":True, "tunnel_unit_enabled":True,
         "browser_unit_active":True, "test_session_held":True,
         "expires_unchanged":True, "command_journal_unchanged":True,
-        "same_browser_tab_ids":True, "runtime_changed":False,
-        "browser_actions_replayed":False, "credentials_exported":False,
+        "same_browser_tab_ids":True, "configuration_unchanged":True,
+        "new_browser_commands_recorded":False, "credentials_exported":False,
         "full_vps_reboot_tested":False},sort_keys=True),flush=True)
 
 
