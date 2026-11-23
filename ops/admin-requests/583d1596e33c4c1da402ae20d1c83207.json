@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "583d1596e33c4c1da402ae20d1c83207",
+  "source_sha": "e68d35f9e61a57b7380295e8945e0f83c3f6ea2f",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_open_owner_project_safely.py",
+  "script_sha256": "3558d0bef8f21ad3eedea615724449371561783d654b5af5a733c97ca6ff9b50"
+}
