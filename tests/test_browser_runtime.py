@@ -1,0 +1,230 @@
+"""WEB-18 real SQLite runtime, crash fence and optional MCP protocol."""
+import asyncio
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+LINUX = sys.platform.startswith("linux")
+if LINUX:
+    from ai_agent_engine.browser_runtime import (
+        OwnerBrowserRuntime, OwnerBearerASGI, create_owner_runtime_mcp)
+    from ai_agent_engine.browser_operator import BrowserHold, BrowserOperator, BrowserPolicy
+    from ai_agent_engine.task_api import OwnerScope, TaskInbox
+    from ai_agent_engine.task_assignment import WorkspaceRoot
+    from ai_agent_engine.task_state import TaskState
+    from ai_agent_engine.task_storage import SQLiteTaskStore, StorageUnavailable
+    from tests.test_browser_operator import FakeContext, FakePage
+try:
+    from mcp import Client
+except ImportError:
+    Client = None
+
+
+def fixture(root):
+    for name in ("db", "tasks", "leases"):
+        (root/name).mkdir(mode=0o700, exist_ok=True)
+    for name in ("tasks", "leases"):
+        (root/name/"web18").mkdir(mode=0o700, exist_ok=True)
+    inbox = TaskInbox(store=SQLiteTaskStore(root/"db"/"tasks.sqlite"),
+                      workspace_root=WorkspaceRoot(root/"tasks"))
+    context = FakeContext(FakePage("https://example.com/project/original"))
+    @contextmanager
+    def connect(policy, **kwargs):
+        yield BrowserOperator(context, policy, **kwargs)
+    runtime = OwnerBrowserRuntime(
+        inbox, OwnerScope("owner", frozenset({"project"})), project_id="project",
+        worker_id="browser-worker",
+        policy=BrowserPolicy(("example.com",), allowed_url_prefixes=(
+            "https://example.com/project",)),
+        browser_lock_root=WorkspaceRoot(root/"leases"), browser_lock_name="web18",
+        connect=connect)
+    return runtime, context
+
+
+@unittest.skipUnless(LINUX, "Linux task runtime requires POSIX flock and private modes")
+class RuntimeTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.runtime, self.context = fixture(self.root)
+
+    async def asyncTearDown(self):
+        await self.runtime.aclose()
+        self.temp.cleanup()
+
+    def start(self, key="request_0001"):
+        return self.runtime.start(key, "Browser task", "Inspect approved pages")
+
+    async def test_admission_idempotency_and_fixed_scope(self):
+        first = self.start()
+        self.assertEqual(first["status"], "RUNNING")
+        self.assertEqual(self.start()["task_id"], first["task_id"])
+        with self.assertRaises(BrowserHold):
+            self.start("request_0002")
+        self.assertEqual(len(self.runtime.inbox._by_id), 1)
+        record = self.runtime.inbox._by_id[first["task_id"]]
+        self.assertEqual((record.owner_id,record.project_id), ("owner","project"))
+        self.assertIsNone(self.runtime.bridge._tools)  # lazy CDP
+
+    async def test_exclusive_writer_and_restart_never_extends_grants(self):
+        first = self.start()
+        with self.assertRaises(StorageUnavailable):
+            SQLiteTaskStore(self.root/"db"/"tasks.sqlite")
+        await self.runtime.aclose()
+        self.runtime, self.context = fixture(self.root)
+        status = self.runtime.status()
+        self.assertEqual(status["status"], "HOLD")
+        self.assertEqual(status["expires_at"], first["expires_at"])
+        self.assertEqual(status["task_id"], first["task_id"])
+        self.assertEqual(self.start()["status"], "HOLD")
+        await self.runtime.end()
+        self.assertEqual(self.start("request_0002")["status"], "RUNNING")
+
+    async def test_journal_crash_window_is_sticky_and_deduplicated(self):
+        task_id = self.start()["task_id"]
+        self.runtime._begin_command(task_id,"operation_1","browser_click",{"name":"Open"})
+        await self.runtime.aclose()
+        self.runtime, self.context = fixture(self.root)
+        self.assertEqual(self.runtime.status()["unknown_operations"],1)
+        with self.assertRaisesRegex(BrowserHold,"BROWSER_OUTCOME_UNCERTAIN"):
+            self.runtime._begin_command(task_id,"operation_1","browser_click",{"name":"Open"})
+        with self.assertRaisesRegex(BrowserHold,"OPERATION_ID_CONFLICT"):
+            self.runtime._begin_command(task_id,"operation_1","browser_click",{"name":"Other"})
+        self.assertFalse(self.context.pages[0].is_closed())
+
+    async def test_sigkill_after_journal_commit_survives_cold_restart(self):
+        await self.runtime.aclose()
+        script = """import os,signal,sys
+from pathlib import Path
+from tests.test_browser_runtime import fixture
+runtime,_=fixture(Path(sys.argv[1]))
+task=runtime.start('request_kill','Crash test','No browser side effect')['task_id']
+runtime._begin_command(task,'operation_kill','browser_click',{'name':'Open'})
+os.kill(os.getpid(),signal.SIGKILL)
+"""
+        result = subprocess.run([sys.executable,"-c",script,str(self.root)],
+                                capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, -9, result.stderr.decode())
+        self.runtime, self.context = fixture(self.root)
+        self.assertEqual(self.runtime.status()["status"],"HOLD")
+        self.assertEqual(self.runtime.status()["unknown_operations"],1)
+        self.assertIsNone(self.runtime.bridge._tools)
+
+    async def test_expired_grants_and_authority_drift_hold(self):
+        first = self.start()
+        with patch("ai_agent_engine.browser_runtime.time.time",
+                   return_value=first["expires_at"]+1):
+            self.assertEqual(self.runtime.status()["status"],"HOLD")
+        self.runtime.authority = "changed"
+        self.assertEqual(self.runtime.status()["status"],"HOLD")
+
+    async def test_mid_admission_failure_is_recoverable_hold(self):
+        with patch.object(self.runtime.inbox,"claim_task",side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.start()
+        self.assertEqual(self.runtime.status()["status"], "HOLD")
+        await self.runtime.end()
+        self.assertEqual(self.start("request_0002")["status"], "RUNNING")
+
+
+@unittest.skipUnless(LINUX and Client is not None, "optional MCP v2 on Linux")
+class RuntimeProtocolTests(RuntimeTests):
+    # The parent lifecycle tests are intentionally inherited under real MCP too.
+    async def test_protocol_tasks_real_grants_image_dedupe_and_original_safety(self):
+        server = create_owner_runtime_mcp(self.runtime)
+        async with Client(server) as client:
+            tools = await client.list_tools()
+            self.assertEqual(len(tools.tools),22)
+            self.assertTrue((await client.call_tool("browser_tabs")).is_error)
+            result = await client.call_tool("browser_task_start",{
+                "request_id":"request_0001","title":"MCP task","prompt":"Inspect permitted pages"})
+            self.assertFalse(result.is_error, str(result))
+            result = await client.call_tool("browser_open_tab",{
+                "url":"https://example.com/project/new","operation_id":"operation_1"})
+            self.assertFalse(result.is_error, str(result))
+            self.assertEqual(len(self.context.pages),2)
+            replay = await client.call_tool("browser_open_tab",{
+                "url":"https://example.com/project/new","operation_id":"operation_1"})
+            self.assertFalse(replay.is_error)
+            self.assertIn("ALREADY_RECORDED",str(replay))
+            self.assertEqual(len(self.context.pages),2)
+            clicked = await client.call_tool("browser_click",{
+                "role":"button","name":"Open","operation_id":"text_click_1"})
+            self.assertFalse(clicked.is_error, str(clicked))
+            self.assertEqual(self.context.pages[1]._locator.actions,[("click",)])
+            shot = await client.call_tool("browser_observe")
+            self.assertFalse(shot.is_error)
+            self.assertTrue(any(x.type=="image" for x in shot.content))
+            click = await client.call_tool("browser_visual_click",{
+                "x":10,"y":20,"operation_id":"operation_2"})
+            self.assertFalse(click.is_error)
+            self.assertEqual(self.context.pages[1].mouse.actions,[("click",10,20)])
+            audit = self.runtime.bridge._tools._gate.audit_history(
+                self.runtime.status()["task_id"],self.runtime.scope)
+            self.assertTrue(audit)
+            ended = await client.call_tool("browser_task_end")
+            self.assertFalse(ended.is_error)
+            self.assertFalse(self.context.pages[0].is_closed())
+
+    async def test_unknown_effect_blocks_fresh_ids_and_concurrent_calls(self):
+        self.start()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        async def uncertain(command,**values):
+            entered.set()
+            await release.wait()
+            raise BrowserHold("ACTION_UNCERTAIN")
+        with patch.object(self.runtime.bridge,"invoke",side_effect=uncertain):
+            task = asyncio.create_task(self.runtime.invoke(
+                "browser_click",operation_id="operation_1",role="button",name="Open"))
+            await entered.wait()
+            with self.assertRaisesRegex(BrowserHold,"BROWSER_BUSY"):
+                await self.runtime.invoke("browser_click",operation_id="operation_2")
+            release.set()
+            with self.assertRaisesRegex(BrowserHold,"ACTION_UNCERTAIN"):
+                await task
+        self.assertEqual(self.runtime.status()["status"],"HOLD")
+        with self.assertRaisesRegex(BrowserHold,"BROWSER_TASK_HOLD"):
+            await self.runtime.invoke("browser_click",operation_id="operation_3")
+
+    async def test_finish_requires_fresh_page_proof_and_survives_restart(self):
+        task_id=self.start()["task_id"]
+        await self.runtime.invoke("browser_open_tab",url="https://example.com/project/new",
+                                  operation_id="operation_1")
+        with self.assertRaisesRegex(BrowserHold,"RESULT_NOT_VERIFIED"):
+            await self.runtime.finish("missing result","unverified claim")
+        self.assertEqual(self.runtime.status()["status"],"RUNNING")
+        result=await self.runtime.finish("Open","Verified observed control")
+        self.assertEqual(result["task_state"],"succeeded")
+        self.assertEqual(result["verification"],"EXACT_PAGE_TEXT")
+        await self.runtime.aclose()
+        self.runtime,self.context=fixture(self.root)
+        self.assertEqual(self.runtime.status()["status"],"IDLE")
+        self.assertEqual(self.runtime.result(task_id),result)
+        with self.assertRaises(Exception):
+            self.runtime.result("task_"+"f"*32)
+
+    async def test_bearer_blocks_missing_wrong_duplicate_before_dispatch(self):
+        seen=[]
+        async def app(scope,receive,send):
+            seen.append(scope)
+        wrapper=OwnerBearerASGI(app,"test-token-with-at-least-forty-three-characters")
+        for headers in ([],[(b"authorization",b"Bearer wrong")],
+                        [(b"authorization",wrapper.expected)]*2):
+            messages=[]
+            async def send(message):
+                messages.append(message)
+            async def receive():
+                return {"type":"http.request","body":b""}
+            await wrapper({"type":"http","headers":headers},receive,send)
+            self.assertEqual(messages[0]["status"],401)
+        self.assertFalse(seen)
+        await wrapper({"type":"http","headers":[(b"authorization",wrapper.expected)]},
+                      receive,send)
+        self.assertEqual(len(seen),1)
