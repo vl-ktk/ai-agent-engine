@@ -135,7 +135,7 @@ def main():
     env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","HOME":str(STATE),
          "WEB18_ACCEPTANCE_DIR":str(folder),"WEB18_ACCEPTANCE_REQUEST":request,
          "WEB18_ACCEPTANCE_SOURCE":os.readlink(ROOT/"web18-mcp/current").split("/")[-1]}
-    result=subprocess.run(["runuser","-u","ae-runtime","--",str(RUNTIME),"-I","-c",CHILD],
+    result=subprocess.run(["/usr/sbin/runuser","-u","ae-runtime","--",str(RUNTIME),"-I","-c",CHILD],
                           env=env,capture_output=True,timeout=180)
     # Never forward raw child stderr containing any browser page data.
     (Path(os.environ["AE_EVIDENCE"])/"browser-child-stderr").write_bytes(result.stderr)

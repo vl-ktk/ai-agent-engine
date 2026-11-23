@@ -1,38 +1,53 @@
-# HANDOFF — 2026-11-23 — WEB-18 live integration in progress
+# HANDOFF — 2026-11-23 — WEB-18 live transport acceptance
 
-Owner authorizes full WEB-18 completion under issue #113, including technical
-setup and production deployment, without paid inference or new paid resources.
-Remain on WEB-18; do not start another roadmap item.
+Owner authorizes complete WEB-18 under issue #113, including access/setup/deploy
+inside AI Agent Engine; no paid inference or new paid resources. Remain on WEB-18.
 
-- Candidate source 0.3.52a0, PR #115; tested code
-  4fe29630918d9cd10b49599fe74aad059a73aa24.
-- CI 45147334020: Linux 3.11/3.12/3.13 and isolated wheel PASS;
-  1781 core tests on 3.12 (31 optional skips); 32 mandatory MCP/runtime/HTTP
-  checks plus stdio and disposable Chromium PASS. Windows still fails the
-  prior POSIX-specific suite; see WEB18_OWNER_RUNTIME.md.
-- Long-lived authenticated loopback MCP runtime now implemented:
-  one SQLite writer, fixed host authority, durable task admission/grants expiry,
-  operation-id journal, UNKNOWN/restart HOLD, no automatic repeat, verified
-  page-text completion and scoped persistent result. Guarded systemd installer
-  prepared, not yet executed.
-- Live baseline confirmed by Actions 45144905563:
-  existing core release 0e04af007375d82daf8f7d3b36c71abb0c784e0b,
-  controller/backup active; CDP has two pages. No browser MCP/Tunnel active.
-  That core release is the rollback baseline and is not replaced by the addon.
-- OpenAI Platform personal organization login succeeded using alternate MFA.
-  No existing tunnels or runtime keys were found. Tunnel creation form and
-  key form (Restricted: Tunnels Read+Use only, 30 days) are prepared in Chrome.
-  A browser security-policy confirmation for creating the tunnel is pending.
-  No key was generated or exported.
-- Existing personal plugins were inspected by metadata only; no AI Agent Engine
-  plugin found. Do not touch Qwen or social MCP plugins.
-- WEB-18 remains [ ] PARTIAL. No real ChatGPT MCP tool call or live browser
-  acceptance yet; no deployment result may be inferred from source tests.
-  Consumer ChatGPT Web Send/ACK remains POLICY_HOLD.
+## Confirmed deployed runtime
+- PR #115 source `27fade1999fb2fd7591df6e307f40a6aee3f8932`, 0.3.52a0.
+- LIVE Actions [45148181004](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45148181004):
+  authenticated HTTP MCP, 22 tools, status call PASS; systemd
+  `ae-web18-browser.service` enabled, bound to 127.0.0.1:9381.
+- Addon current: /opt/ai-agent-engine/web18-mcp/releases/27fade1999fb2fd7591df6e307f40a6aee3f8932.
+  Persistent owner TaskInbox/SQLite is /var/lib/ai-agent-engine/web18-mcp, one
+  writer. Fixed owner/project/worker authority, grants expiry, durable operation
+  intent/receipt, UNKNOWN/restart HOLD, verified page-text completion.
+- Existing core remains `0e04af007375d82daf8f7d3b36c71abb0c784e0b` (0.3.11a0).
+  Controller/backup remain active; original two browser pages untouched by install.
+- Runtime rollback: `systemctl disable --now ae-web18-browser.service`.
+  Preserve state; restart produces HOLD for interrupted tasks, never replay.
 
-Next: deploy the checked owner MCP service with its rollback; real authorized
-HTTP/browser E2E on allowed pages; configure Tunnel/runtime key securely;
-create/install the private plugin and verify a real ChatGPT call. Then update
-this handoff and the single IMPLEMENTATION_ROADMAP with actual evidence.
+## Current transport work
+- PR #116 merged `562ea60b03c014c2dbf1b35de10bb696e51fe12e`.
+  CI 45151841284: Ubuntu 3.11/3.12/3.13 and package PASS; Windows known POSIX FAIL.
+- Owner created private Platform tunnel `tunnel_6b040df11c508191936117f9eac0d6d2`
+  and runtime key restricted to Tunnels Read+Use (expires 23 December 2026).
+  Actual key encrypted into repository Actions secret AE_WEB18_TUNNEL_RUNTIME_KEY;
+  local one-use form confirmed success. No plaintext key in source, logs or chat.
+- Live browser acceptance 45152450081 stopped BEFORE any browser MCP call:
+  cleaned PATH could not locate runuser. Fix uses /usr/sbin/runuser.
+  No task/action was admitted by that attempt.
+- Tunnel client archive v0.0.21 verified against official SHA-256
+  9e91a539e3ae1c436d499f216a1d7514b3c86cc7779032f41b2a05821d74b03a.
+  Actions 45154529063 extracted binaries but failed CLI inspection because the
+  official Cobra CLI uses --version, not a version subcommand. No daemon/key
+  installed by this job. The installer now accepts existing binaries only after
+  byte-for-byte comparison against the freshly verified official archive.
+- Prepared connect installer: fixed private tunnel, file-referenced runtime
+  key and upstream bearer, non-root isolated systemd, loopback health, doctor,
+  readiness, rollback `systemctl disable --now ae-web18-tunnel.service`.
+  Key delivery is isolated from build steps; staging copies removed after secure
+  install. This installer is NOT yet live verified.
+- Prepared private plugin package plugins/ai-agent-engine-browser (0.1.0);
+  not yet created/installed or verified from ChatGPT.
+- New portable local tests confirm invalid input cannot access GitHub auth and
+  GitHub receives sealed ciphertext only (2 PASS, real synthetic PyNaCl decrypt).
 
-[Runbook](./infra/orchestrator/WEB18_OWNER_RUNTIME.md).
+WEB-18 remains [ ] PARTIAL: real browser HTTP E2E and real ChatGPT invocation
+still pending. Consumer ChatGPT Web auto-Send remains POLICY_HOLD.
+Do not call source-only/HTTP smoke a ChatGPT acceptance.
+
+Next: publish checked fixes, inspect/reuse official client, run live browser
+acceptance, connect tunnel with readiness evidence, create/install private
+plugin and confirm a real ChatGPT browser task. Update this handoff and the
+single IMPLEMENTATION_ROADMAP with actual commits/results before closure.

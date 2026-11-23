@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "owner-browser": {
+      "type": "streamable-http",
+      "extensions": {
+        "com.openai": {
+          "tunnelId": "tunnel_6b040df11c508191936117f9eac0d6d2",
+          "auth": {
+            "type": "none"
+          }
+        }
+      }
+    }
+  }
+}
