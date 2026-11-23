@@ -141,7 +141,7 @@ class BrowserMCPBridge:
                     self._uncertain = True
             raise
 
-    async def invoke(self, name: str, **values):
+    async def invoke(self, name: str, /, **values):
         values.pop("operation_id", None)  # durable runtime consumes this before delegation
         # Exactly ONE pending command, including across concurrent MCP
         # clients. Never queue a second potentially mutating operation while
@@ -223,7 +223,7 @@ def create_browser_chatgpt_mcp(
             "TaskInbox ACK. Never assume permission or retry an unknown effect. In the owner runtime, start with browser_task_start and give every mutating tool a unique operation_id; reuse the same ID only to inspect a retried receipt."),
     )
 
-    async def action(name: str, **params):
+    async def action(name: str, /, **params):
         try:
             return await bridge.invoke(name, **params)
         except BrowserHold as exc:

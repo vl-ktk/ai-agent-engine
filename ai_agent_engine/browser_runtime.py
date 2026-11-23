@@ -166,10 +166,15 @@ class OwnerBrowserRuntime:
 
     @contextmanager
     def _session(self):
-        status = self.status()
-        if status["status"] != "RUNNING":
+        # invoke() checked the durable fence before committing its current
+        # UNKNOWN intent. That very intent must not prevent lazy connection.
+        row = self._row()
+        if (not self._busy or row is None or row[3] != "active"
+                or row[1] != self.authority or time.time() >= row[2]
+                or self.inbox.state(row[0], self.scope) is not TaskState.RUNNING):
             raise BrowserHold("BROWSER_TASK_HOLD")
-        task_id = status["task_id"]
+        task_id = row[0]
+        status = {"expires_at": row[2]}
         # The immutable authority and absolute expiry are durable. A restart
         # never extends grants. Revocations/emergency holds are checked by gate.
         grants = tuple(ActionGrant(task_id, self.worker_id, action,
@@ -214,7 +219,7 @@ class OwnerBrowserRuntime:
                     WHERE task_id=? AND operation_id=? AND outcome='unknown'""",
                            (outcome, receipt, task_id, operation_id))
 
-    async def invoke(self, name, **values):
+    async def invoke(self, name, /, **values):
         if self._busy:
             raise BrowserHold("BROWSER_BUSY")
         self._busy = True
