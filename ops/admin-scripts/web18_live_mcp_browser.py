@@ -37,7 +37,7 @@ async def originals():
    target=(await session.send("Target.getTargetInfo"))["targetInfo"]["targetId"]
    await session.detach()
    draft=await page.evaluate("""() => Array.from(document.querySelectorAll(
-      'textarea,input:not([type=password]),[contenteditable=true]')).slice(0,100)
+      'textarea,[contenteditable=true],input[type=text],input[type=search],input:not([type])')).filter(e => e.getClientRects().length).slice(0,100)
       .map(e => e.tagName==='INPUT'||e.tagName==='TEXTAREA'?e.value:e.textContent)""")
    out[target]=digest({"url":page.url,"draft":draft})
   return out
