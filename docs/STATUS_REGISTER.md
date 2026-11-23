@@ -1,5 +1,8 @@
 # AI Agent Engine — реестр фактических статусов
 
+**WEB-18 23.11.2026 — 7.11 FIRST POINT / URL-FIRST REGISTER, SOURCE ONLY:** PR #150 из ветки `feat/web18-project-chat-url-registry-20261123`: новый `ChatGPTProjectRouteRegistry` на существующем единственном TaskInbox SQLite writer, привязка приватных direct URL к owner/project/agent, CAS ротация и неизменяемая история, тесты синтетических ChatGPT-проектов/чистов и MessageBus. **Фактическая авторизация Netcup Chromium и browser-capture реальной ссылки ещё НЕ проверены, автоматический чат→чат НЕ работает**. Live addon `58fb7bfd780040ed4448f668a3c45f48f46da2c4` без изменений; rollback `6de308261748448fc38cbb4a0378e2fd6543803b`. Пункт 7.11 открыт.
+
+
 **WEB-18 / 7.11 — 23.11.2026 — ACTIVE NEXT: Netcup Chromium browser dispatcher to ordinary ChatGPT:** владелец прямо назначил приоритет непосредственной разработки browser Send/Receive для GPT1→MCP→MessageBus→Chromium→обычный ChatGPT GPT2→ответ→browser→обычный GPT1. Единственная текущая задача внутри существующего 7.11, без Work/Sites/Dots или нового платного API. Требования и проверки в [CHATGPT_WEB_FIRST_GATE.md](../infra/orchestrator/CHATGPT_WEB_FIRST_GATE.md). Статус: **NOT IMPLEMENTED / E2E NOT TESTED**, не отмечать 7.11 выполненным. Последний подтверждённый live browser MCP addon `58fb7bfd780040ed4448f668a3c45f48f46da2c4`, rollback `6de308261748448fc38cbb4a0378e2fd6543803b`, core `0e04af007375d82daf8f7d3b36c71abb0c784e0b`. Запись документационная, без live-переключения.
 
 **WEB-18, 22.11.2026 — local multimodal model protocol, SOURCE ONLY:**
