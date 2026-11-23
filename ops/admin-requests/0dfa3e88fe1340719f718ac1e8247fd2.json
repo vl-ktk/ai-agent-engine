@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "0dfa3e88fe1340719f718ac1e8247fd2",
+  "source_sha": "ae96e329f8c77945e915c78cbb044269c8a49655",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_verify_owner_chat_url.py",
+  "script_sha256": "d61ec191f2efd5290e5ec27bab6bce923e4ef9bd47f6f17cd63607b4a2779fe4"
+}
