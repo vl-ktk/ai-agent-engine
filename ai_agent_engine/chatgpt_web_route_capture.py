@@ -93,15 +93,28 @@ def _visible_once(page: object, selector: str) -> bool:
 
 
 def _page_ui_ready(page: object) -> bool:
-    """Only structural UI booleans, no text selectors, DOM dumps or cookies."""
+    """Match the already-live-proven CDP structural editor contract.
+
+    Some ordinary ChatGPT Project screens have a visible app root without a
+    unique `main`, or use a ProseMirror/textbox editor rather than the legacy
+    prompt-textarea selectors. In every branch require exactly ONE visible
+    editor; never use text/content as evidence, and retain auth/challenge HOLD.
+    """
     try:
-        if not _visible_once(page, "main"):
+        if not (_visible_once(page, "main")
+                or _visible_once(page, "#__next, #root, #app")):
             return False
         editor = page.locator(
             '#prompt-textarea, [data-testid="prompt-textarea"], '
             'div[contenteditable="true"][data-lexical-editor="true"]'
         )
-        if editor.count() != 1 or not editor.is_visible():
+        recognized = editor.count() == 1 and editor.is_visible()
+        if not recognized:
+            generic = page.locator(
+                '[contenteditable="true"], textarea, [role="textbox"]'
+            )
+            recognized = generic.count() == 1 and generic.is_visible()
+        if not recognized:
             return False
         forbidden = page.locator(
             '#challenge-running, #cf-challenge-running, [id^="cf-chl"], '
