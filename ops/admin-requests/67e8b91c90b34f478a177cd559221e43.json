@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "67e8b91c90b34f478a177cd559221e43",
+  "source_sha": "16355a2c0c325b4d0d47311e77be7071ba6cc55b",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_gpt2_sidebar_shape.py",
+  "script_sha256": "58aca48730f996689f54310bc065cc38eafe036bd4158498bf463b6214acd586"
+}
