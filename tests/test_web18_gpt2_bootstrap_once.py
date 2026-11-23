@@ -98,7 +98,8 @@ class OwnerGPT2BootstrapTests(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(intent.stat().st_mode),0o600)
                 self.assertEqual(json.loads(intent.read_text())
                                  ["request_id"],"f"*32)
-                with self.assertRaises(FileExistsError):
+                with self.assertRaisesRegex(RuntimeError,
+                                            "GPT2_ONE_SHOT_ALREADY_CLAIMED"):
                     module.create_durable_intent(
                         "f"*32,"https://chatgpt.com/g/project")
 
