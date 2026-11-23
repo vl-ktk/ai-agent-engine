@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 EXPECTED = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 ROOT = Path("/opt/ai-agent-engine")
 PORT = 9222
+PERSISTENT_UNIT = "ae-web18-chromium.service"
 GUI_UNITS = (
     "aeweb18-cde71037-xorg.service",
     "aeweb18-cde71037-openbox.service",
@@ -273,8 +274,13 @@ def probe_ui(websocket_url: str) -> dict:
 
 def main() -> None:
     baseline()
-    running = all(command(["/usr/bin/systemctl", "is-active", "--quiet", unit])
-                  for unit in GUI_UNITS)
+    # The original time-limited GUI units were later superseded by the
+    # owner-authenticated persistent systemd Chromium. Read-only inspect both.
+    persistent_running = command(["/usr/bin/systemctl", "is-active",
+                                  "--quiet", PERSISTENT_UNIT])
+    temporary_running = all(command(["/usr/bin/systemctl", "is-active",
+                                     "--quiet", unit]) for unit in GUI_UNITS)
+    running = persistent_running or temporary_running
     pages = local_pages() if running else []
     targets = [target for page in pages if (target := safe_target(page))]
     evidence = None
@@ -291,6 +297,7 @@ def main() -> None:
                    and not evidence["login_button_visible"] else
                    "LOGIN_NOT_VERIFIED"),
         "chromium_running": running,
+        "persistent_browser_active": persistent_running,
         "chatgpt_tabs": len(targets),
         "ui": evidence,
         "production_unchanged": True,

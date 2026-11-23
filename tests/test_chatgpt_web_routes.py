@@ -83,6 +83,37 @@ class ChatRoutesTests(unittest.TestCase):
             self.routes.bind_initial(agent_id="gpt2", observation=alias)
         self.assertEqual(self.routes.history(agent_id="gpt2"), ())
 
+    def test_project_scoped_direct_permalink_and_rotation_are_supported(self):
+        chat_id = self.one.conversation_id
+        direct = "https://chatgpt.com/g/g-p-example/c/" + chat_id
+        owner = replace(self.one, direct_url=direct)
+        old = self.routes.bind_initial(agent_id="gpt1", observation=owner)
+        self.assertEqual(old.direct_url, direct)
+        self.assertEqual(old.chatgpt_project_id, "g-p-example")
+        next_chat = self.observed("gpt1")
+        next_project_url = ("https://chatgpt.com/g/g-p-example-project-slug/c/"
+                            + next_chat.conversation_id)
+        next_chat = replace(next_chat, direct_url=next_project_url)
+        newer = self.routes.rotate(
+            agent_id="gpt1", observation=next_chat,
+            expected_conversation_id=chat_id, expected_revision=1,
+            rotation_key="rotation_project_00001")
+        self.assertEqual(newer.direct_url, next_project_url)
+        self.assertEqual(self.routes.history(agent_id="gpt1"), (old, newer))
+        self.restart()
+        self.assertEqual(self.routes.active(agent_id="gpt1"), newer)
+
+    def test_project_permalink_cannot_claim_another_project_or_share(self):
+        wrong = "https://chatgpt.com/g/g-p-foreign/c/" + self.one.conversation_id
+        for candidate in (wrong, wrong + "?source=agent",
+                          "https://chatgpt.com/g/g-p-example/c/"
+                          + self.one.conversation_id + "/"):
+            with self.subTest(candidate=candidate):
+                with self.assertRaisesRegex(ChatRouteHold, "INVALID_CHAT_URL"):
+                    self.routes.bind_initial(
+                        agent_id="gpt1",
+                        observation=replace(self.one, direct_url=candidate))
+
     def test_rotation_atomic_historical_and_restart_safe(self):
         old = self.routes.bind_initial(agent_id="gpt1", observation=self.one)
         new = self.observed("gpt1")
@@ -173,7 +204,7 @@ class ChatRoutesTests(unittest.TestCase):
             "https://chatgpt.com/c/" + self.one.conversation_id + "#fragment",
             "https://chatgpt.com/c/" + self.one.conversation_id + "/",
             "https://chatgpt.com/%63/" + self.one.conversation_id,
-            "https://chatgpt.com/g/g-p-example/c/" + self.one.conversation_id,
+            "https://chatgpt.com/g/g-p-foreign/c/" + self.one.conversation_id,
         ]
         for url in bad_urls:
             with self.subTest(url=url):
