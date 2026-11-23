@@ -146,6 +146,13 @@ def candidate_status(facts):
     result=schema(facts)
     if result["owner_project_link_count"]!=1:
         return "OWNER_PROJECT_ROW_AMBIGUOUS"
+    # Accept only controls in the immediate Project navigation row, never
+    # global sidebar buttons several ancestor levels away.
+    if (result["nearest_depths"]!=[1] and
+            result["nearest_depths"]!=[2]) or (
+            result["row_candidate_counts"] and
+            result["row_candidate_counts"][0]>3):
+        return "OWNER_PROJECT_NEW_CHAT_CONTROL_NOT_VERIFIED"
     candidates=[
         item for item in result["controls"]
         if item["button"] and not item["disabled"]
