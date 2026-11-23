@@ -1,3 +1,16 @@
+## Mail deployment 45191576983 — rollback, not accepted
+PR #141 merged e2101d8a723043f618a2881cde5f593984d23ae0; CI 45191049061
+Linux 3.11/3.12/3.13 + wheel PASS, Windows legacy FAIL (4 failures/66 errors;
+fcntl/pwd/geteuid). Live upgrade sent a synthetic message and checked same-ID
+replay, then failed receive after first service restart. Script rolled addon
+back to 27fade1999fb2fd7591df6e307f40a6aee3f8932 and restored tunnel; Cloud
+browser_task_status returned IDLE afterward. Database preserved; synthetic
+unacked message may remain until expiry, never replay its side effects.
+Real local MCP SDK reproduction: list output becomes per-item content blocks,
+not one JSON list. Fix wraps receive/list as {messages:[...]}; true SDK test
+covers empty/nonempty/ACK. This is now mandatory in package CI. Repeat live
+acceptance pending. No two-chat mailbox completion claimed.
+
 # Текущее продолжение GPT ↔ GPT — 23.11.2026
 
 В этом чате реально вызван Cloud MCP browser_task_result для

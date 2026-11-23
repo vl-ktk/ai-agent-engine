@@ -50,7 +50,7 @@ async def main():
     evidence.write_text(json.dumps({"first":sent["message_id"]}))
    elif stage=="receive":
     ids=json.loads(evidence.read_text())
-    messages=await call("message_receive",agent_id="gpt2")
+    messages=(await call("message_receive",agent_id="gpt2"))["messages"]
     assert next(m for m in messages if m["message_id"]==ids["first"])["body"]=="Netcup durable mail acceptance"
     await call("message_ack",agent_id="gpt2",message_id=ids["first"])
     reply=await call("message_send",agent_id="gpt2",recipient_id="gpt1",body="Netcup durable mail reply",request_id="netcup_reply_"+os.environ["MAIL_REQUEST"],in_reply_to=ids["first"])
@@ -59,11 +59,11 @@ async def main():
    else:
     ids=json.loads(evidence.read_text())
     assert (await call("message_status",agent_id="gpt1",message_id=ids["first"]))["status"]=="ACKED"
-    messages=await call("message_receive",agent_id="gpt1")
+    messages=(await call("message_receive",agent_id="gpt1"))["messages"]
     assert next(m for m in messages if m["message_id"]==ids["reply"])["body"]=="Netcup durable mail reply"
     await call("message_ack",agent_id="gpt1",message_id=ids["reply"])
     assert (await call("message_ack",agent_id="gpt1",message_id=ids["reply"]))["status"]=="ALREADY_ACKED"
-    assert not any(m["message_id"]==ids["reply"] for m in await call("message_list",agent_id="gpt1"))
+    assert not any(m["message_id"]==ids["reply"] for m in (await call("message_list",agent_id="gpt1"))["messages"])
     print("MAIL_NETCUP_ACCEPTANCE "+json.dumps(dict(ids,service_restart_persistence=True,idempotency=True,recipient_ack=True,chatgpt_two_chat_test=False)))
 asyncio.run(main())
 """
