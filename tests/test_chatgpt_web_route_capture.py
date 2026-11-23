@@ -50,8 +50,8 @@ class FakePage:
         if selector == "main":
             return FakeLocator([self.main])
         if selector == "#__next, #root, #app":
-            return FakeLocator([self.main if self.root_override is None
-                                else self.root_override])
+            root = self.main if self.root_override is None else self.root_override
+            return FakeLocator([True] if root else [])
         if selector.startswith("#prompt-textarea"):
             count = self.editors if self.special_editors is None else self.special_editors
             return FakeLocator([self.editor] * count)
