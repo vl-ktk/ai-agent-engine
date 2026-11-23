@@ -140,7 +140,7 @@ class RuntimeProtocolTests(RuntimeTests):
         server = create_owner_runtime_mcp(self.runtime)
         async with Client(server) as client:
             tools = await client.list_tools()
-            self.assertEqual(len(tools.tools),22)
+            self.assertEqual(len(tools.tools),27)
             self.assertTrue((await client.call_tool("browser_tabs")).is_error)
             result = await client.call_tool("browser_task_start",{
                 "request_id":"request_0001","title":"MCP task","prompt":"Inspect permitted pages"})
