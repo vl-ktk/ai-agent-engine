@@ -1,5 +1,7 @@
 # AI Agent Engine — единый план реализации
 
+**WEB-18, 23.11.2026 — candidate 0.3.48a0 (source-only, branch test):** MCP bridge дополнен независимым durable `EXTERNAL_REQUEST` перед выдачей AX page snapshot в модель и fail-closed fencing любых неопределённых browser effects, включая неизвестное исключение при mutating call. Четыре дополнительных протокольных теста; CI ещё не подтверждён, основная `main` не менялась на момент записи. Мост пока НЕ подключён к authenticated listener, пользовательскому ChatGPT plugin и реальному CDP. WEB-18 `[ ] PARTIAL`, ChatGPT Web `POLICY_HOLD`. 
+
 **WEB-18, 22.11.2026 — этап source-only `Agent → Browser` внутри 7.11.**
 К уже опубликованным 17 Playwright browser tools добавлены точные
 per-project URL prefixes и scoped `TaskBrowserTools` → существующий
