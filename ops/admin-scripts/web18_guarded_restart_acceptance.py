@@ -218,5 +218,6 @@ if __name__ == "__main__":
         main()
     except BaseException as exc:
         # Never print subprocess output, DB records, URLs or private configuration.
-        print("WEB18_RESTART_LIVE_HOLD " + type(exc).__name__, flush=True)
+        code = str(exc) if re.fullmatch(r"WEB18_RESTART_[A-Z_]+", str(exc)) else type(exc).__name__
+        print("WEB18_RESTART_LIVE_HOLD " + code, flush=True)
         raise SystemExit(1)
