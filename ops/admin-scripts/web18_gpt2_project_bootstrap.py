@@ -118,24 +118,35 @@ def main():
             summary["unregistered_project_chat_tabs"]):
         raise RuntimeError("OWNER_GPT2_ROUTE_BASELINE_HOLD")
 
-    existing = [p for p in pages if p["url"] == project]
+    # A Project tab can have a changed UTM query or canonical URL. The
+    # verified route binder requires exactly ONE Project tab: never create
+    # a duplicate simply because the old one lacks a visible editor.
+    route = helper("web18_live_tab_route")
+    existing = [p for p in pages
+                if route.target_project_url(p["url"])]
     if len(existing) > 1:
         raise RuntimeError("OWNER_PROJECT_TAB_AMBIGUOUS_HOLD")
     if existing:
         known = read_ui(session, verification, existing[0])
-        if known and known["ready"]:
-            receipt = {
-                "status": "PROJECT_TAB_ALREADY_READY",
-                "new_tab_created": False,
-                "project_ui_ready": True,
-                "original_tabs_preserved": True,
-                **{k:v for k,v in known.items() if k != "ready"},
-            }
-            receipt.update(browser_send=False, browser_model_invoked=False,
-                           sqlite_modified=False, private_urls_exported=False)
-            print("WEB18_GPT2_PROJECT_BOOTSTRAP "+json.dumps(
-                receipt, sort_keys=True, separators=(",", ":")), flush=True)
-            return
+        ready = bool(known and known["ready"])
+        receipt = {
+            "status": ("PROJECT_TAB_ALREADY_READY" if ready
+                       else "EXISTING_PROJECT_UI_HOLD_NO_NEW_TAB"),
+            "new_tab_created": False,
+            "project_ui_ready": ready,
+            "original_tabs_preserved": True,
+            "named_new_chat_controls": (known or {}).get(
+                "named_new_chat_controls", 0),
+            "testid_new_chat_controls": (known or {}).get(
+                "testid_new_chat_controls", 0),
+            "project_new_chat_links": (known or {}).get(
+                "project_new_chat_links", 0),
+        }
+        receipt.update(browser_send=False, browser_model_invoked=False,
+                       sqlite_modified=False, private_urls_exported=False)
+        print("WEB18_GPT2_PROJECT_BOOTSTRAP "+json.dumps(
+            receipt, sort_keys=True, separators=(",", ":")), flush=True)
+        return
 
     baseline()
     if inventory(session.local_pages()) != original:
