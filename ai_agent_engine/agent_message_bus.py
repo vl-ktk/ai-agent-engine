@@ -17,9 +17,9 @@ from typing import Callable
 from uuid import uuid4
 
 
-_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\\Z")
-_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}\\Z")
-_MSG_ID = re.compile(r"msg_[0-9a-f]{32}\\Z")
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
+_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}\Z")
+_MSG_ID = re.compile(r"msg_[0-9a-f]{32}\Z")
 _KINDS = frozenset({"task", "question", "result", "defect",
                     "help", "approval", "notice"})
 _MAX_BODY = 8192
@@ -128,7 +128,7 @@ class AgentMessageBus:
         if type(kind) is not str or kind not in _KINDS:
             raise MailboxError("INVALID_MESSAGE_KIND")
         if (type(body) is not str or not body.strip()
-                or len(body) > _MAX_BODY or "\\x00" in body):
+                or len(body) > _MAX_BODY or "\x00" in body):
             raise MailboxError("INVALID_MESSAGE_BODY")
         try:
             body.encode("utf-8", "strict")
