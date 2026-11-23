@@ -1,5 +1,11 @@
 # HANDOFF — 2026-11-22 — WEB-18 / временная корреляция
 
+**WEB-18, 23.11.2026 — candidate `0.3.48a0`, отдельная ветка `web18/mcp-failclosed-0.3.48a0`, SOURCE ONLY / CI PENDING.**
+Исходный `main` до работы `50978db9ca361e02d50c9bd298ef1993ec8b366c`; проверен код MCP browser bridge.
+Исправления: `browser_snapshot` отдаёт приватный AX-текст модели только после отдельного durable `EXTERNAL_REQUEST` (помимо `EXECUTE_TOOL`); после `ACTION_UNCERTAIN`/`NAVIGATION_UNCERTAIN`/`CLOSE_UNCERTAIN` MCP session получает `BROWSER_OUTCOME_UNCERTAIN` и не допускает повторной команды; неожиданные исключения при mutating tools также блокируют сессию, без раскрытия деталей. Добавлены четыре MCP regression tests (2 на выдачу AX-текста, 2 на неопределённые исходы).
+Первый полный GitHub CI кандидата [#45131153105](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45131153105): MCP SDK 11/11 PASS, реальный Chromium 2/2 PASS, wheel PASS, Linux 3.11/3.12/3.13 PASS; Windows FAIL по старым POSIX-only тестам, в том числе import fcntl. После исправления тестовой фикстуры и уточнения документации итоговый commit branch ещё должен пройти CI; в main пока не переносили. Ни локальный реальный MCP listener, ни OAuth/tunnel, ни пользовательский Chrome/CDP, ни ChatGPT custom plugin не подключены; WEB-18 по-прежнему PARTIAL, consumer ChatGPT Web Send — POLICY_HOLD.
+До merge сверить main, проверить CI, не публиковать на Netcup. Последняя подтверждённая live версия из предыдущего handoff `0.3.11a0`, rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`; production не менялся.
+
 **WEB-18, 22.11.2026 — ChatGPT MCP browser bridge, SOURCE ONLY.**
 После сверки GitHub main baseline `3561a76acb85a25ef21467dd65e136b43a0bc149`
 и [CI #45066660140](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45066660140)
