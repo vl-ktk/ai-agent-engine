@@ -1,5 +1,11 @@
 # HANDOFF — 23.11.2026 — WEB-18 / ChatGPT ↔ MCP ↔ браузер
 
+## WEB-18, 23.11.2026 — tunnel postmortem, source-only
+
+[GitHub Actions #45161275871](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45161275871) — read-only systemd postmortem PASS on Netcup: tunnel unit inactive/disabled, `ExecMainStatus=0` / `Result=success` **after explicit stop**, but 44 journal entries classified `PROCESS_EXIT`. This does not establish the cause of original startup loop; no true process-exit evidence remains in the summarized systemd state. Existing core `0e04af0` unchanged, no runtime changes.
+The follow-on diagnostic `ops/admin-scripts/web18_tunnel_private_log.py` (branch `web18/private-tunnel-log-classifier-0.3.52a0`) reads only the dedicated protected `runtime.ndjson` **if it exists** and returns whitelist error categories, level counts and presence. It does not expose raw logs, secrets, browser/TaskInbox, alter services, or attempt another reconnect. Source-only, CI pending. If file absent/empty, need a further safe live process capture, not blind restarts.
+Previous verified browser HTTP MCP/Chromium: #45157715402 PASS; official Tunnel Client v0.0.21 installed; user-private ChatGPT plugin created but not confirmed installed/connected. WEB-18 remains PARTIAL. Do not assume doctor PASS implies readiness. Live tunnel unit remains disabled.
+
 ## Latest 2026-11-23 WEB-18 probe outcome and next step
 
 - Bounded tunnel health probe **succeeded** on Netcup [GitHub Actions #45160119363](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45160119363) after an unrelated owner-admin test timed out on first attempt [#45159236720](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45159236720). Output: `health_received:false`, `ready:false`, `components:{}`, `unit_stopped:true`, no secret/browser access. This rules out a merely degraded readiness report: the local HTTP health endpoint did not answer during the probe.
