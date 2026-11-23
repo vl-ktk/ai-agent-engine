@@ -427,6 +427,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Private owner-scoped WEB-18 MCP runtime")
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--token-file", type=Path, required=True)
+    parser.add_argument("--owner-pinned-chat-file", type=Path, default=None)
     args = parser.parse_args(argv)
     config = json.loads(private_file(args.config))
     if set(config) != {"database", "workspaces", "browser_leases", "owner_id",
@@ -447,6 +448,14 @@ def main(argv=None):
         inbox, scope, project_id=config["project_id"], worker_id=config["worker_id"],
         policy=policy, browser_lock_root=WorkspaceRoot(Path(config["browser_leases"])),
         browser_lock_name="web18", grant_seconds=config["grant_seconds"])
+    if args.owner_pinned_chat_file is not None:
+        # Explicit owner-host startup opt-in, never a public MCP tool argument.
+        from .chatgpt_web_route_host import bind_private_owner_project_chat
+        from .chatgpt_web_routes import ChatRouteHold
+        try:
+            bind_private_owner_project_chat(runtime, args.owner_pinned_chat_file)
+        except ChatRouteHold:
+            raise SystemExit("OWNER_ROUTE_BIND_HOLD") from None
     server = create_owner_runtime_mcp(runtime)
     app = server.streamable_http_app(stateless_http=True, json_response=True)
     import uvicorn
