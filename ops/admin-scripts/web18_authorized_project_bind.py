@@ -188,11 +188,14 @@ def scoped_config(config, chat_url):
            "allowed_url_prefixes": [
                *config["allowed_url_prefixes"], PROJECT_PREFIX,
            ]}
-    from ai_agent_engine.browser_operator import BrowserPolicy
-    # The script checkout uses a verified source tree; no host permissions here.
-    BrowserPolicy(tuple(new["allowed_hosts"]),
-                  allowed_url_prefixes=tuple(new["allowed_url_prefixes"]),
-                  cdp_endpoint=new["cdp_endpoint"])
+    # This administrative Python runs with -I (source tree excluded from
+    # sys.path). The upgraded *installed* runtime validates BrowserPolicy
+    # again on startup; here only verify the exact approved delta.
+    if (new["allowed_hosts"][:-1] != config["allowed_hosts"]
+            or new["allowed_url_prefixes"][:-1] != config["allowed_url_prefixes"]
+            or new["allowed_url_prefixes"][-1] != PROJECT_PREFIX
+            or new["allowed_hosts"][-1] != "chatgpt.com"):
+        raise RuntimeError("OWNER_POLICY_DELTA_HOLD")
     return new
 
 
