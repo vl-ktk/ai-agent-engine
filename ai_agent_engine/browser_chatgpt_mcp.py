@@ -22,6 +22,14 @@ from typing import Callable, ContextManager
 from .browser_operator import BrowserHold
 from .task_browser_tools import TaskBrowserTools, VisualObservation
 
+# An uncertain browser side effect must never be silently retried by an MCP client.
+_UNCERTAIN_ACTION_CODES = frozenset({
+    "ACTION_UNCERTAIN", "NAVIGATION_UNCERTAIN", "CLOSE_UNCERTAIN",
+})
+_READ_ONLY_COMMANDS = frozenset({
+    "browser_tabs", "browser_snapshot", "browser_observe", "browser_wait",
+})
+
 
 class BrowserMCPBridge:
     """Serialize all MCP tool requests onto one leased browser worker."""
@@ -93,7 +101,12 @@ class BrowserMCPBridge:
                 self._last_frame = None
             text_values = {key: (str(value).lower() if type(value) is bool
                                  else str(value)) for key, value in values.items()}
-            return tools._invoke(name, text_values)
+            response = tools._invoke(name, text_values)
+            if name == "browser_snapshot":
+                # A readable page can contain owner-private text. Treat its
+                # transfer to ChatGPT as a separately authorized disclosure.
+                return tools.authorized_text_export(response)
+            return response
         return json.dumps({"status": "ATTEMPTED_NOT_ACKNOWLEDGED",
                            "result": result}, ensure_ascii=False,
                           separators=(",", ":"))
@@ -114,6 +127,18 @@ class BrowserMCPBridge:
             # executed. Never allow a second call after an unknown result.
             with self._state_lock:
                 self._uncertain = True
+            raise
+        except BrowserHold as exc:
+            if exc.code in _UNCERTAIN_ACTION_CODES:
+                with self._state_lock:
+                    self._uncertain = True
+            raise
+        except Exception:
+            # A failed effect can still have occurred before an unexpected
+            # exception. Read-only denials do not poison the task lease.
+            if name not in _READ_ONLY_COMMANDS:
+                with self._state_lock:
+                    self._uncertain = True
             raise
 
     def _end_session(self):
