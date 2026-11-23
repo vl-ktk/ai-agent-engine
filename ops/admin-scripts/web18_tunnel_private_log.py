@@ -35,27 +35,71 @@ PATTERNS = (
 )
 
 
+# The official client uses slog JSON with uppercase level names. Inspect
+# known, token-free diagnostic substrings only; never print arbitrary fields.
+CAUSES = (
+    ("MANAGED_404", re.compile(r"managed runtime credentials request returned HTTP 404", re.I)),
+    ("MANAGED_FETCH_FAILED", re.compile(r"fetch managed runtime credentials failed", re.I)),
+    ("MANAGED_TOKEN_MISSING", re.compile(r"managed runtime token is unavailable", re.I)),
+    ("CLOUDFLARED_EXIT", re.compile(r"cloudflared.{0,70}(?:process exited|exited unexpectedly|exited before readiness)", re.I)),
+    ("CLOUDFLARED_READY_TIMEOUT", re.compile(r"cloudflared.{0,80}readiness did not succeed", re.I)),
+    ("CLOUDFLARED_START_FAILED", re.compile(r"cloudflared.{0,80}(?:failed to start|start bundled executable)", re.I)),
+    ("FX_STARTUP_HOOK_FAILED", re.compile(r"(?:OnStart hook failed|failed to start application|start failed)", re.I)),
+    ("CLOUDFLARED_RUN_FAILED", re.compile(r"cloudflared.{0,80}(?:error|fail)", re.I)),
+    ("CONTROL_PLANE_401", re.compile(r"(?:control plane|control-plane).{0,80}(?:401|unauthorized)", re.I)),
+    ("CONTROL_PLANE_403", re.compile(r"(?:control plane|control-plane).{0,80}(?:403|forbidden)", re.I)),
+    ("CONTROL_PLANE_404", re.compile(r"(?:control plane|control-plane).{0,80}(?:404|not found)", re.I)),
+    ("CHILD_PERMISSION", re.compile(r"permission denied|operation not permitted", re.I)),
+    ("PORT_IN_USE", re.compile(r"address already in use|bind:.*in use", re.I)),
+    ("CONFIG_REJECTED", re.compile(r"invalid.*config|config.*invalid|yaml:.*error", re.I)),
+    ("NETWORK_ERROR", re.compile(r"connection refused|no such host|network is unreachable|tls handshake", re.I)),
+    ("PROCESS_STOP", re.compile(r"bundled cloudflared stopped|tunnel-client.*shutdown", re.I)),
+)
+EVENTS = {
+    "bundled cloudflared started": "CHILD_STARTED",
+    "bundled cloudflared ready": "CHILD_READY",
+    "bundled cloudflared stopped": "CHILD_STOPPED",
+    "bundled cloudflared exited unexpectedly": "CHILD_EXIT_UNEXPECTED",
+    "cloudflared output": "CHILD_STDOUT_LOGGED",
+    "tunnel-client process started": "CLIENT_STARTED",
+}
+
+
 def categorize(lines: list[str]) -> dict:
     hits: dict[str, int] = {}
-    levels = {"error": 0, "warn": 0}
+    causes: dict[str, int] = {}
+    levels = {"error": 0, "warn": 0, "info": 0, "debug": 0}
+    parseable = 0
+    events: list[str] = []
     for line in lines[-500:]:
         try:
             record = json.loads(line)
         except (ValueError, TypeError):
             record = {}
         if isinstance(record, dict):
+            parseable += 1
             level = record.get("level")
-            if level in ("error", "warn"):
-                levels[level] += 1
+            if isinstance(level, str) and level.lower() in levels:
+                levels[level.lower()] += 1
+            event = record.get("msg")
+            if isinstance(event, str) and event in EVENTS:
+                events.append(EVENTS[event])
+        for code, pattern in CAUSES:
+            if pattern.search(line):
+                causes[code] = min(500, causes.get(code, 0) + 1)
+                break
         for code, pattern in PATTERNS:
             if pattern.search(line):
                 hits[code] = min(500, hits.get(code, 0) + 1)
                 break
     return {
         "lines_sampled": min(len(lines), 500),
+        "json_lines": parseable,
         "level_counts": levels,
         "category_counts": hits,
-        "other_error_levels": max(0, levels["error"] - sum(hits.values())),
+        "cause_codes": causes,
+        "recent_event_codes": events[-20:],
+        "other_error_levels": max(0, levels["error"] - sum(causes.values())),
     }
 
 
