@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "d8b129ffade94b43b517a049ef1c31bc",
+  "source_sha": "e4fb7d73d281b22bccad64854a8c031770e71125",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_chromium_recovery_readonly.py",
+  "script_sha256": "65f159f32d422fa6c865b026a9fdd1fec9ef461f905dbbe596c011ca84c672ef"
+}
