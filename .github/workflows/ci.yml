@@ -73,6 +73,10 @@ jobs:
         env:
           AE_WEB18_CHROMIUM_SMOKE: '1'
         run: python -m unittest tests.test_browser_operator_chromium -v
+      - name: Run private MCP stdio subprocess against real disposable Chromium
+        env:
+          AE_WEB18_CHROMIUM_SMOKE: '1'
+        run: python -m unittest tests.test_browser_chatgpt_stdio_chromium -v
       - name: Build wheel with the pinned pyproject build backend
         run: python -m pip wheel --no-deps --wheel-dir "${{ runner.temp }}/wheels" .
       - name: Install only the locally built wheel
