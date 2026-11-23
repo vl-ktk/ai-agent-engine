@@ -1,5 +1,31 @@
 # WEB-18: приватный MCP stdio и Secure MCP Tunnel — source-only pilot
 
+## Продолжение WEB-18, 23.11.2026: owner TaskInbox binding / 0.3.51a0
+
+`ai_agent_engine/browser_owner_mcp.py` добавляет
+`create_inprocess_owner_browser_mcp(inbox, scope, ..., permission_gate, policy,
+browser_lock_root, browser_lock_name)` для **уже открытой** доверенным
+исполнителем `TaskInbox` / `SQLiteTaskStore`. Не создаёт вторую SQLite DB,
+не мигрирует её, не выдаёт разрешения и не открывает порт. Сразу проверяет
+конкретного RUNNING task, worker, scope, существующий gate и приватный lease;
+при каждом фактическом MCP вызове повторно проверяет состояние задания и
+гранты. Реальный browser connect ленивый, исключительно в доверенном
+потоке рабочего MCP bridge.
+
+Этот метод предназначен для **in-process** владельца единственного
+SQLite writer. Он не делает `controller.py` владельцем TaskInbox:
+`controller.py` в исходнике пока только heartbeat. Нельзя подменить это
+запуском второго SQL writer из `tunnel-client --mcp-command`. Для live
+требуется отдельно спроектированный аутентифицированный owner-only ingress
+в процесс, владеющий DB. Никакой consumer ChatGPT Web Send.
+
+Защита MCP bridge: параллельные запросы не ставятся в очередь до
+подтверждения предыдущего результата; во время выполнения второй получает
+`BROWSER_BUSY`. При неопределённом эффекте рабочий поток немедленно
+устанавливает `BROWSER_OUTCOME_UNCERTAIN` до следующего запроса, включая
+гонку отмены. Новый тест проверяет, что второй клик не исполнился.
+Не считать это доказательством реального Tunnel/owner-CDP.
+
 Версия исходников: `0.3.49a0`. Этот документ **не является отчётом о реальной связке** ChatGPT/Chrome, не разрешает обращение к consumer ChatGPT Web и не включает production.
 
 ## Решение

@@ -18,13 +18,16 @@ except ImportError:  # The core intentionally has no MCP runtime dependency.
     MCPServer = None
 
 from ai_agent_engine.browser_chatgpt_mcp import create_browser_chatgpt_mcp
+from ai_agent_engine.browser_owner_mcp import (
+    bind_owner_browser_session, create_inprocess_owner_browser_mcp,
+)
 from ai_agent_engine.browser_operator import BrowserHold, BrowserOperator, BrowserPolicy
 from ai_agent_engine.task_api import OwnerScope, TaskInbox, parse_submission
 from ai_agent_engine.task_assignment import WorkspaceRoot
 from ai_agent_engine.task_browser_tools import scoped_task_browser_tools
 from ai_agent_engine.task_permissions import ActionGrant, ProtectedAction, TaskPermissionGate
 from ai_agent_engine.task_state import TaskState
-from ai_agent_engine.task_storage import SQLiteTaskStore
+from ai_agent_engine.task_storage import SQLiteTaskStore, StorageUnavailable
 from tests.test_browser_operator import FakeContext, FakePage
 
 
@@ -243,6 +246,103 @@ class BrowserChatGPTMCPTests(unittest.IsolatedAsyncioTestCase):
             denied = await client.call_tool("browser_tabs")
             self.assertTrue(denied.is_error)
             self.assertIn("TASK_NOT_RUNNING", denied.content[0].text)
+
+    async def test_parallel_mcp_calls_cannot_queue_behind_unknown_mutation(self):
+        entered, release = Event(), Event()
+        attempts = []
+
+        @contextmanager
+        def connect_uncertain_slow(policy, **kwargs):
+            class SlowMutation(BrowserOperator):
+                def tool_call(self, name, arguments):
+                    if name == "browser_open_tab":
+                        attempts.append(name)
+                        entered.set()
+                        release.wait(timeout=3)
+                        raise BrowserHold("ACTION_UNCERTAIN")
+                    return super().tool_call(name, arguments)
+            yield SlowMutation(self.context, policy, **kwargs)
+
+        self.fake_connect = connect_uncertain_slow
+        server, _ = self.make_server()
+        async with Client(server) as client:
+            ongoing = asyncio.create_task(client.call_tool("browser_open_tab", {
+                "url": "https://example.com/project-a/new"}))
+            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+            # A second call must NOT enter a queued threadpool task.
+            blocked = await asyncio.wait_for(client.call_tool(
+                "browser_open_tab", {
+                    "url": "https://example.com/project-a/new"}), timeout=2)
+            self.assertTrue(blocked.is_error)
+            self.assertIn("BROWSER_BUSY", blocked.content[0].text)
+            release.set()
+            first = await ongoing
+            self.assertTrue(first.is_error)
+            self.assertIn("ACTION_UNCERTAIN", first.content[0].text)
+            self.assertEqual(attempts, ["browser_open_tab"])
+            later = await client.call_tool("browser_tabs")
+            self.assertTrue(later.is_error)
+            self.assertIn("BROWSER_OUTCOME_UNCERTAIN", later.content[0].text)
+
+    async def test_inprocess_owner_binding_reuses_one_open_task_inbox(self):
+        _, gate = self.make_factory()
+        with self.assertRaises(StorageUnavailable):
+            # A second SQLiteTaskStore on this same DB must remain locked.
+            SQLiteTaskStore(self.inbox._store.path)
+        server = create_inprocess_owner_browser_mcp(
+            self.inbox, self.scope, task_id=self.task_id,
+            worker_id="worker-a", permission_gate=gate, policy=self.policy,
+            browser_lock_root=WorkspaceRoot(self.profile_dir),
+            browser_lock_name="owner-chrome", connect=self.fake_connect)
+        self.assertEqual(self.connections, 0)
+        async with Client(server) as client:
+            tabs = await client.call_tool("browser_tabs")
+            self.assertFalse(tabs.is_error)
+            self.assertEqual(self.connections, 1)
+            allowed = await client.call_tool("browser_open_tab", {
+                "url": "https://example.com/project-a/new"})
+            self.assertFalse(allowed.is_error)
+        self.assertEqual(self.inbox.state(self.task_id, self.scope),
+                         TaskState.RUNNING)
+        self.assertEqual(len(self.context.pages), 2)
+
+    async def test_owner_binding_rejects_wrong_worker_and_ended_task(self):
+        _, gate = self.make_factory()
+        bound = dict(
+            inbox=self.inbox, scope=self.scope, task_id=self.task_id,
+            permission_gate=gate, policy=self.policy,
+            browser_lock_root=WorkspaceRoot(self.profile_dir),
+            browser_lock_name="owner-chrome", connect=self.fake_connect)
+        with self.assertRaises(BrowserHold) as err:
+            bind_owner_browser_session(worker_id="other-worker", **bound)
+        self.assertEqual(err.exception.code, "TASK_NOT_RUNNING")
+        server = create_inprocess_owner_browser_mcp(
+            worker_id="worker-a", **bound)
+        self.inbox.transition_state(self.task_id, TaskState.FAILED,
+                                    self.scope, actor_id="worker-a")
+        async with Client(server) as client:
+            denied = await client.call_tool("browser_tabs")
+            self.assertTrue(denied.is_error)
+            self.assertIn("TASK_NOT_RUNNING", denied.content[0].text)
+        self.assertEqual(self.connections, 0)
+
+    async def test_owner_binding_does_not_mint_revoked_grants(self):
+        _, gate = self.make_factory()
+        server = create_inprocess_owner_browser_mcp(
+            self.inbox, self.scope, task_id=self.task_id,
+            worker_id="worker-a", permission_gate=gate,
+            policy=self.policy,
+            browser_lock_root=WorkspaceRoot(self.profile_dir),
+            browser_lock_name="owner-chrome", connect=self.fake_connect)
+        gate.revoke(self.scope, ActionGrant(
+            self.task_id, "worker-a", ProtectedAction.EXECUTE_TOOL))
+        async with Client(server) as client:
+            denied = await client.call_tool("browser_open_tab", {
+                "url": "https://example.com/project-a/new"})
+            self.assertTrue(denied.is_error)
+        self.assertEqual(len(self.context.pages), 1)
+        self.assertEqual([event.allowed for event in gate.audit_history(
+            self.task_id, self.scope)], [False])
 
     async def test_cancelled_unknown_operation_freezes_session_no_replay(self):
         entered, release = Event(), Event()
