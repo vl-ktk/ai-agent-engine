@@ -145,6 +145,7 @@ try:
      output["status"]="ORIGINAL_OWNER_TAB_CHANGED_NO_SEND"
     else:
      editor.fill(msg,timeout=3500)
+     new.wait_for_timeout(400)
      button=send_button(new)
      if button is None or not unchanged(before,context):
       output["status"]="SUBMIT_CONTROL_UNVERIFIED_NO_SEND"
@@ -165,12 +166,13 @@ try:
          output["new_chat_url_verified"]=True
          break
         new.wait_for_timeout(500)
-    # If no Send was even attempted, the temporary draft belongs entirely
-    # to this job and may be safely closed. The owner's original tabs stay.
+   finally:
+    # Even after a pre-click exception the temporary tab belongs solely to
+    # this job. Clean it up if no Send was attempted. Once clicked, do NOT
+    # close or resend the uncertain conversation.
     if not output["send_attempted"]:
      try:new.close()
      except Exception:pass
-   finally:
     output["original_tabs_preserved"]=unchanged(before,context)
  except Exception:
   output["status"]="BROWSER_OPERATION_HOLD"
