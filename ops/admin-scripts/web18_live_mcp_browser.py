@@ -68,26 +68,29 @@ async def main():
    _,started=await call("browser_task_start",request_id="acceptance_"+request,
       title="WEB-18 live multi-tab browser acceptance",
       prompt="Inspect public example and the owner's repository; verify result and preserve originals")
-   _,first=await call("browser_open_tab",url="https://example.com/",
-                      operation_id="open_example_01")
+   _,first=await call("browser_open_tab",url="https://github.com/vl-ktk/ai-agent-engine",
+                      operation_id="open_repository_01")
    first_id=first["tab_id"]
-   await shot("example")
-   _,snapshot=await call("browser_snapshot")
-   if "Example Domain" not in snapshot["untrusted_accessibility"]:
-    raise RuntimeError("EXAMPLE_RESULT_MISSING")
-   # Choose the actual visible link label from the current accessibility tree.
-   links=re.findall(r'- link "([^"]+)"',snapshot["untrusted_accessibility"])
-   if len(links)!=1: raise RuntimeError("EXAMPLE_LINK_AMBIGUOUS")
-   await call("browser_click",role="link",name=links[0],operation_id="example_link_01")
-   await call("browser_wait",milliseconds=1000)
-   await shot("iana")
-   _,snapshot=await call("browser_snapshot")
-   if "Example Domains" not in snapshot["untrusted_accessibility"]:
-    raise RuntimeError("IANA_RESULT_MISSING")
-   _,second=await call("browser_open_tab",url="https://github.com/vl-ktk/ai-agent-engine",
-                       operation_id="open_repository_01")
-   second_id=second["tab_id"]
    await shot("repository")
+   _,snapshot=await call("browser_snapshot")
+   if "ai-agent-engine" not in snapshot["untrusted_accessibility"]:
+    raise RuntimeError("REPOSITORY_RESULT_MISSING")
+   # Choose the actual visible link label from the current accessibility tree.
+   links=re.findall(r'- link "(Issues[^"]*)"',snapshot["untrusted_accessibility"])
+   if len(links)!=1: raise RuntimeError("REPOSITORY_ISSUES_LINK_AMBIGUOUS")
+   await call("browser_click",role="link",name=links[0],operation_id="repository_issues_link_01")
+   await call("browser_wait",milliseconds=1000)
+   await shot("issues")
+   _,snapshot=await call("browser_snapshot")
+   if "Issues" not in snapshot["untrusted_accessibility"]:
+    raise RuntimeError("REPOSITORY_ISSUES_RESULT_MISSING")
+   _,second=await call("browser_open_tab",url="https://www.iana.org/help/example-domains",
+                       operation_id="open_iana_01")
+   second_id=second["tab_id"]
+   await shot("iana")
+   _,iana=await call("browser_snapshot")
+   if "Example Domains" not in iana["untrusted_accessibility"]:
+    raise RuntimeError("IANA_RESULT_MISSING")
    await call("browser_select_tab",tab_id=first_id,operation_id="select_first_01")
    await call("browser_select_tab",tab_id=second_id,operation_id="select_second_01")
    await call("browser_navigate",url="https://github.com/vl-ktk/ai-agent-engine/issues/113",
@@ -95,7 +98,7 @@ async def main():
    await shot("issue")
    await call("browser_close_tab",tab_id=first_id,operation_id="close_first_01")
    _,finished=await call("browser_task_finish",expected_text="WEB-18",
-                         summary="Live example/IANA navigation and owner repository tabs verified")
+                         summary="Live owner repository Issues link, IANA and multi-tab navigation verified")
    if finished["task_state"]!="succeeded" or finished["verification"]!="EXACT_PAGE_TEXT":
     raise RuntimeError("LIVE_TASK_VERIFICATION_FAILED")
    _,stored=await call("browser_task_result",task_id=started["task_id"])
@@ -135,7 +138,7 @@ def main():
     env={"PATH":"/usr/bin:/bin","LANG":"C.UTF-8","HOME":str(STATE),
          "WEB18_ACCEPTANCE_DIR":str(folder),"WEB18_ACCEPTANCE_REQUEST":request,
          "WEB18_ACCEPTANCE_SOURCE":os.readlink(ROOT/"web18-mcp/current").split("/")[-1]}
-    result=subprocess.run(["runuser","-u","ae-runtime","--",str(RUNTIME),"-I","-c",CHILD],
+    result=subprocess.run(["/usr/sbin/runuser","-u","ae-runtime","--",str(RUNTIME),"-I","-c",CHILD],
                           env=env,capture_output=True,timeout=180)
     # Never forward raw child stderr containing any browser page data.
     (Path(os.environ["AE_EVIDENCE"])/"browser-child-stderr").write_bytes(result.stderr)

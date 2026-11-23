@@ -93,16 +93,75 @@ def gui():
     app.mainloop()
 
 
+def web():
+    # A one-use loopback form avoids native clipboard/focus failures. Never log POSTs.
+    import html
+    import secrets
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    route="/"+secrets.token_urlsafe(32)
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+        def reply(self,code,body):
+            data=body.encode()
+            self.send_response(code)
+            self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Content-Security-Policy","default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+            self.send_header("X-Content-Type-Options","nosniff")
+            self.send_header("Content-Length",str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        def do_GET(self):
+            if self.path!=route or self.headers.get("Host")!=self.server.authority:
+                return self.reply(404,"Not found")
+            self.reply(200,'<meta charset="utf-8"><title>WEB-18 protected transport</title>'
+                '<h1>WEB-18 protected transport</h1><p>Encrypt for GitHub Actions only. No model API calls.</p>'
+                '<form method="post"><label>Transport key <input name="key" type="password" autocomplete="off" required></label>'
+                '<button>Encrypt and save</button></form>')
+        def do_POST(self):
+            if (self.path!=route or self.headers.get("Host")!=self.server.authority
+                    or self.headers.get("Origin")!="http://"+self.server.authority):
+                return self.reply(403,"Origin rejected")
+            try:
+                size=int(self.headers.get("Content-Length","0"))
+                if not 0<size<=16384:
+                    return self.reply(413,"Input rejected")
+                from urllib.parse import parse_qs
+                form=parse_qs(self.rfile.read(size).decode(),strict_parsing=True)
+                if set(form)!={"key"} or len(form["key"])!=1:
+                    raise ValueError()
+                store_secret(form["key"][0].strip())
+            except urllib.error.HTTPError as exc:
+                return self.reply(502,"GitHub rejected storage: HTTP "+str(exc.code))
+            except Exception as exc:
+                # Type only: exception text can contain credentials or proxy details.
+                return self.reply(500,"Storage failed: "+html.escape(type(exc).__name__))
+            self.reply(200,'<meta charset="utf-8"><title>WEB-18 key saved</title><h1>Encrypted key saved in GitHub Actions</h1><p>You may close this window.</p>')
+            self.server.saved=True
+    with HTTPServer(("127.0.0.1",0),Handler) as server:
+        server.authority="127.0.0.1:"+str(server.server_port)
+        server.saved=False
+        server.timeout=300
+        print("WEB18_PROTECTED_FORM http://"+server.authority+route,flush=True)
+        while not server.saved:
+            server.handle_request()
+        print("WEB18_ENCRYPTED_KEY_SAVED",flush=True)
+
+
 def main():
     parser=argparse.ArgumentParser(description="WEB-18 protected transport-key input")
     parser.add_argument("--check",action="store_true")
     parser.add_argument("--gui",action="store_true")
+    parser.add_argument("--web",action="store_true")
     args=parser.parse_args()
     if args.check:
         public_key(github_auth())
         print("WEB18_GITHUB_SECRET_STORAGE_READY")
     elif args.gui:
         gui()
+    elif args.web:
+        web()
     else:
         parser.error("choose --check or --gui; never pass a secret in arguments")
 
