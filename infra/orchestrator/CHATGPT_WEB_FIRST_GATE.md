@@ -21,6 +21,8 @@
 
 **Текущее состояние на момент фиксации:** MCP → MessageBus и metadata live проверены; адресный browser dispatcher **ещё не реализован**, Browser Send/Receive в GPT2/GPT1 **не проверены**. Последний подтверждённый live browser MCP addon `58fb7bfd780040ed4448f668a3c45f48f46da2c4`, rollback `6de308261748448fc38cbb4a0378e2fd6543803b`; core `0e04af007375d82daf8f7d3b36c71abb0c784e0b`. Этой записью сервер не меняется.
 
+**Пункт 1, текущая реализация 23.11.2026:** `ai_agent_engine/chatgpt_web_routes.py` (offline source) сохраняет проверенный прямой URL обычного ChatGPT в том же приватном SQLite TaskInbox writer, не создаёт отдельный writer, связывает owner/project/agent, запрещает `/share/`, захват чужого conversation и изменения без CAS. При ротации `agent_id` постоянный; новый URL записывается как следующая ревизия, предыдущий остаётся в history. Регистрация допускается только после `BrowserChatObservation` с проверенным проектом и чатом; это строго контракт доверенной проверки, а не доказательство реального браузерного входа. Фактический browser verifier, авто-capture ссылок/создание чатов и live E2E — следующая незакрытая часть работы, **SOURCE ONLY/PARTIAL**, 7.11 [ ].
+
 ## 1. Главный порядок и блокировка зависимых работ
 
 1. **Сейчас: 7.11 / CHATGPT-WEB-FIRST.** Вести только реализацию сменяемого `chatgpt_web` provider adapter и необходимого для него проверочного контура; существующий `gpt_siwc` сохранять без изменений. Допускаются исключительно относящиеся к этому шлюзу регрессионные тесты и исправления обязательных зависимостей (TaskInbox, SharedCapacity, TaskPermissionGate, ChatManager, scoped memory).
