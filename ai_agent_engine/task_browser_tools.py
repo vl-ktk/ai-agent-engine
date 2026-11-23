@@ -235,6 +235,26 @@ class TaskBrowserTools:
         if frame is self._last_visual_observation:
             self._last_visual_observation = None
 
+    def authorized_text_export(self, payload: str) -> str:
+        """Permit disclosure of a bounded page snapshot to an external MCP client.
+
+        EXECUTE_TOOL authorizes reading the page inside the worker, not
+        automatically releasing its private contents to a model provider.
+        """
+        self._assert_running()
+        if (type(payload) is not str
+                or len(payload) > self._browser._policy.max_snapshot_chars + 1500):
+            raise BrowserHold("TOOL_OUTPUT_TOO_LARGE")
+
+        def release():
+            self._assert_running()
+            return payload
+
+        return self._gate.run(self._task_id, self._scope,
+                              actor_id=self._worker_id,
+                              action=ProtectedAction.EXTERNAL_REQUEST,
+                              operation=release)
+
     def authorized_visual_plan(self, frame: VisualObservation, planner: Callable):
         """Durably grant sending an image to an injected inference backend.
 
