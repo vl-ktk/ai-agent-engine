@@ -101,8 +101,11 @@ def _page_ui_ready(page: object) -> bool:
     editor; never use text/content as evidence, and retain auth/challenge HOLD.
     """
     try:
-        if not (_visible_once(page, "main")
-                or _visible_once(page, "#__next, #root, #app")):
+        # The existing Netcup CDP verifier already proved app-root
+        # *presence*, not a CSS rectangle for that wrapper. Root wrappers
+        # can be display:contents even while the editor is visible.
+        root_count = page.locator("#__next, #root, #app").count()
+        if not (_visible_once(page, "main") or 1 <= root_count <= 3):
             return False
         editor = page.locator(
             '#prompt-textarea, [data-testid="prompt-textarea"], '
