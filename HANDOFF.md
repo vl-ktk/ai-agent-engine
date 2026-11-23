@@ -1,5 +1,12 @@
 # HANDOFF — 23.11.2026 — WEB-18 / ChatGPT ↔ MCP ↔ браузер
 
+## WEB-18 2026-11-23: proven managed Cloudflare 404 and direct-poll recovery candidate
+
+- [Live #45164135195](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45164135195): exact known `MANAGED_RUNTIME_HTTP_404` occurred 44 times in 44 private JSON ERROR records, without logging raw messages/secret. Official pinned `openai/tunnel-client v0.0.21` OpenAPI describes GET `/v1/tunnels/{tunnel_id}/cloudflare/runtime` HTTP 404 as **logical tunnel has no managed Cloudflare runtime material**. This is proven for current private tunnel; do not reattempt managed fetch.
+- Official `tunnel-client v0.0.21` supports direct HTTPS control-plane long polling without `cloudflared`: the companion is optional (`cloudflared.managed` default false). Owner's current private tunnel and restricted runtime key can be reused, without a Cloudflare token or new paid API.
+- Branch `web18/direct-poll-recovery-0.3.52a0` includes `ops/admin-scripts/web18_direct_poll_recovery.py`: exact once-only private YAML rewrite `managed:true → false`, one backup in owner-only 0600 directory, preflight current core release + addon + disabled unit, doctor, local `/readyz` and component statuses, enable only after success. Automatic `systemctl disable --now` + exact original-config restore on any error. No TaskInbox/Chrome/SQLite changes; no inference API. Unit tests for exact rewrite / malicious changes / health redaction. **Source only; PR/CI and live acceptance are pending.**
+- Source baseline core `0e04af007375d82daf8f7d3b36c71abb0c784e0b`, MCP addon release `27fade1999fb2fd7591df6e307f40a6aee3f8932`, current tunnel service inactive/disabled. Live rollback: stop unit, restore `config.before-direct-poll.yaml` using reviewed guarded operation; never remove owner token/SQLite state. Private ChatGPT plugin exists but actual installed connection / MCP invocation unverified. WEB-18 PARTIAL.
+
 ## Live 23.11.2026: cloudflared error evidence and fixed-code classifier
 
 - [GitHub Actions #45163200116](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45163200116): private runtime log 44/44 structured JSON events with normalized level `error`, all classified `cloudflared.failure`; zero benign start/exit. Core `0e04af0`, MCP addon `27fade1` unchanged; tunnel remains disabled. This confirms a repeated cloudflared-related error, **not its precise upstream cause**.
