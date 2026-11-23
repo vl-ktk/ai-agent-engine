@@ -18,7 +18,7 @@ except ImportError:  # The core intentionally has no MCP runtime dependency.
     MCPServer = None
 
 from ai_agent_engine.browser_chatgpt_mcp import create_browser_chatgpt_mcp
-from ai_agent_engine.browser_operator import BrowserOperator, BrowserPolicy
+from ai_agent_engine.browser_operator import BrowserHold, BrowserOperator, BrowserPolicy
 from ai_agent_engine.task_api import OwnerScope, TaskInbox, parse_submission
 from ai_agent_engine.task_assignment import WorkspaceRoot
 from ai_agent_engine.task_browser_tools import scoped_task_browser_tools
@@ -152,6 +152,83 @@ class BrowserChatGPTMCPTests(unittest.IsolatedAsyncioTestCase):
                 "url": "https://other.example/project-a"})
             self.assertTrue(result.is_error)
             self.assertEqual(len(self.context.pages), 1)
+
+    async def test_page_snapshot_disclosure_requires_separate_external_grant(self):
+        self.context.pages[0]._locator._tree = "- textbox Owner private note: SECRET_OWNER_NOTE"
+        self.grants = (ProtectedAction.EXECUTE_TOOL,)
+        server, gate = self.make_server()
+        async with Client(server) as client:
+            selected = await client.call_tool("browser_select_tab", {"tab_id": "tab-1"})
+            self.assertFalse(selected.is_error)
+            denied = await client.call_tool("browser_snapshot")
+            self.assertTrue(denied.is_error)
+            self.assertIn("BROWSER_TOOL_UNAVAILABLE", denied.content[0].text)
+            self.assertNotIn("SECRET_OWNER_NOTE", denied.content[0].text)
+        self.assertEqual([e.action for e in gate.audit_history(
+            self.task_id, self.scope)], [
+                ProtectedAction.EXECUTE_TOOL, ProtectedAction.EXECUTE_TOOL,
+                ProtectedAction.EXTERNAL_REQUEST,
+            ])
+
+    async def test_page_snapshot_export_with_both_grants_is_audited(self):
+        self.context.pages[0]._locator._tree = "- textbox Owner approved note"
+        server, gate = self.make_server()
+        async with Client(server) as client:
+            selected = await client.call_tool("browser_select_tab", {"tab_id": "tab-1"})
+            self.assertFalse(selected.is_error)
+            exported = await client.call_tool("browser_snapshot")
+            self.assertFalse(exported.is_error)
+            self.assertIn("Owner approved note", exported.content[0].text)
+        self.assertEqual([e.action for e in gate.audit_history(
+            self.task_id, self.scope)], [
+                ProtectedAction.EXECUTE_TOOL, ProtectedAction.EXECUTE_TOOL,
+                ProtectedAction.EXTERNAL_REQUEST,
+            ])
+
+    async def test_uncertain_browser_effect_fences_followup_without_replay(self):
+        @contextmanager
+        def connect_uncertain(policy, **kwargs):
+            class UncertainBrowser(BrowserOperator):
+                def tool_call(self, name, arguments):
+                    if name == "browser_open_tab":
+                        raise BrowserHold("NAVIGATION_UNCERTAIN")
+                    return super().tool_call(name, arguments)
+
+            yield UncertainBrowser(self.context, policy, **kwargs)
+
+        self.fake_connect = connect_uncertain
+        server, _ = self.make_server()
+        async with Client(server) as client:
+            uncertain = await client.call_tool("browser_open_tab", {
+                "url": "https://example.com/project-a/new"})
+            self.assertTrue(uncertain.is_error)
+            self.assertIn("NAVIGATION_UNCERTAIN", uncertain.content[0].text)
+            blocked = await client.call_tool("browser_tabs")
+            self.assertTrue(blocked.is_error)
+            self.assertIn("BROWSER_OUTCOME_UNCERTAIN", blocked.content[0].text)
+
+    async def test_unknown_mutation_exception_fences_followup_without_details(self):
+        @contextmanager
+        def connect_broken(policy, **kwargs):
+            class BrokenBrowser(BrowserOperator):
+                def tool_call(self, name, arguments):
+                    if name == "browser_open_tab":
+                        raise RuntimeError("private browser session details")
+                    return super().tool_call(name, arguments)
+
+            yield BrokenBrowser(self.context, policy, **kwargs)
+
+        self.fake_connect = connect_broken
+        server, _ = self.make_server()
+        async with Client(server) as client:
+            failed = await client.call_tool("browser_open_tab", {
+                "url": "https://example.com/project-a/new"})
+            self.assertTrue(failed.is_error)
+            self.assertIn("BROWSER_TOOL_UNAVAILABLE", failed.content[0].text)
+            self.assertNotIn("private browser", failed.content[0].text)
+            blocked = await client.call_tool("browser_tabs")
+            self.assertTrue(blocked.is_error)
+            self.assertIn("BROWSER_OUTCOME_UNCERTAIN", blocked.content[0].text)
 
     async def test_task_end_revokes_mcp_access_without_ack(self):
         server, _ = self.make_server()
