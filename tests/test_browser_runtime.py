@@ -202,7 +202,7 @@ class RuntimeProtocolTests(RuntimeTests):
         self.assertEqual(self.runtime.status()["status"],"RUNNING")
         result=await self.runtime.finish("Open","Verified observed control")
         self.assertEqual(result["task_state"],"succeeded")
-        self.assertEqual(result["verification"],"exact_text_in_fresh_accessibility_snapshot")
+        self.assertEqual(result["verification"],"EXACT_PAGE_TEXT")
         await self.runtime.aclose()
         self.runtime,self.context=fixture(self.root)
         self.assertEqual(self.runtime.status()["status"],"IDLE")

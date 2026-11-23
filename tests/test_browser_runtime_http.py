@@ -14,7 +14,9 @@ try:
     from mcp import Client
     from mcp.client.streamable_http import streamable_http_client
     import httpx
-except ImportError:
+except ImportError as exc:
+    if os.environ.get("AE_WEB18_HTTP_REQUIRED")=="1":
+        raise
     Client=None
 
 @unittest.skipUnless(sys.platform.startswith("linux") and Client is not None,
