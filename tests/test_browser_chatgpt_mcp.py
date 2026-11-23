@@ -154,13 +154,26 @@ class BrowserChatGPTMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(self.context.pages), 1)
 
     async def test_page_snapshot_disclosure_requires_separate_external_grant(self):
+        self.context.pages[0]._locator._tree = "- textbox Owner private note: SECRET_OWNER_NOTE"
         self.grants = (ProtectedAction.EXECUTE_TOOL,)
         server, gate = self.make_server()
         async with Client(server) as client:
             denied = await client.call_tool("browser_snapshot")
             self.assertTrue(denied.is_error)
             self.assertIn("BROWSER_TOOL_UNAVAILABLE", denied.content[0].text)
-            self.assertNotIn("Original draft", denied.content[0].text)
+            self.assertNotIn("SECRET_OWNER_NOTE", denied.content[0].text)
+        self.assertEqual([e.action for e in gate.audit_history(
+            self.task_id, self.scope)], [
+                ProtectedAction.EXECUTE_TOOL, ProtectedAction.EXTERNAL_REQUEST,
+            ])
+
+    async def test_page_snapshot_export_with_both_grants_is_audited(self):
+        self.context.pages[0]._locator._tree = "- textbox Owner approved note"
+        server, gate = self.make_server()
+        async with Client(server) as client:
+            exported = await client.call_tool("browser_snapshot")
+            self.assertFalse(exported.is_error)
+            self.assertIn("Owner approved note", exported.content[0].text)
         self.assertEqual([e.action for e in gate.audit_history(
             self.task_id, self.scope)], [
                 ProtectedAction.EXECUTE_TOOL, ProtectedAction.EXTERNAL_REQUEST,
