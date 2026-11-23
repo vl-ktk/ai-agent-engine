@@ -80,6 +80,47 @@ class BrowserSessionProbeTest(unittest.TestCase):
                           "innerText", "textContent", "document.cookie"):
             self.assertNotIn(forbidden, source)
 
+    def test_persistent_owner_browser_is_inspected_without_legacy_gui(self):
+        import contextlib
+        from io import StringIO
+        import json
+        page = {
+            "url": "https://chatgpt.com/",
+            "webSocketDebuggerUrl":
+                "ws://127.0.0.1:9222/devtools/page/AA012345-abcd",
+        }
+        ui = {"composer_visible": True, "valid_origin": True,
+              "login_button_visible": False}
+        output = StringIO()
+        with (mock.patch.object(mod, "baseline"),
+              mock.patch.object(mod, "command",
+                  side_effect=lambda args: args[-1] == mod.PERSISTENT_UNIT),
+              mock.patch.object(mod, "local_pages", return_value=[page]),
+              mock.patch.object(mod, "probe_ui", return_value=ui),
+              contextlib.redirect_stdout(output)):
+            mod.main()
+        reported = json.loads(output.getvalue().split(" ", 1)[1])
+        self.assertEqual(reported["status"], "CHATGPT_COMPOSER_VISIBLE")
+        self.assertTrue(reported["persistent_browser_active"])
+        self.assertTrue(reported["chromium_running"])
+        self.assertFalse(reported["browser_send"])
+
+    def test_no_browser_does_not_touch_cdp_or_assume_login(self):
+        import contextlib
+        from io import StringIO
+        import json
+        output = StringIO()
+        with (mock.patch.object(mod, "baseline"),
+              mock.patch.object(mod, "command", return_value=False),
+              mock.patch.object(mod, "local_pages") as pages,
+              contextlib.redirect_stdout(output)):
+            mod.main()
+        pages.assert_not_called()
+        reported = json.loads(output.getvalue().split(" ", 1)[1])
+        self.assertEqual(reported["status"], "LOGIN_NOT_VERIFIED")
+        self.assertFalse(reported["chromium_running"])
+        self.assertFalse(reported["persistent_browser_active"])
+
     def test_owner_release_guard_blocks_before_network(self):
         with mock.patch.object(mod.os, "geteuid", return_value=1000):
             with self.assertRaisesRegex(RuntimeError, "owner inspection"):
