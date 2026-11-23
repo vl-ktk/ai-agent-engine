@@ -135,6 +135,9 @@ class RouteClassificationTests(unittest.TestCase):
         with (patch.object(mod, "module", side_effect=module),
               patch.object(mod, "list_pages", return_value=source),
               patch.object(mod, "TARGET_CHAT_ID_SHA256", digest),
+              patch.object(mod.os, "geteuid", return_value=0),
+              patch.dict(mod.os.environ, {"AE_EXPECTED_CURRENT": mod.EXPECTED,
+                                          "AE_REQUEST_ID": "a" * 32}),
               redirect_stdout(StringIO()) as output):
             mod.main()
         data = json.loads(output.getvalue().split(" ", 1)[1])
