@@ -45,6 +45,11 @@ class GPT2ProjectBootstrapTests(unittest.TestCase):
                           probe_ui=lambda v:self.facts())
         d=m.read_ui(h,None,{"id":"new"})
         self.assertTrue(d["ready"])
+        self.assertTrue(d["origin_valid"])
+        self.assertTrue(d["project_route"])
+        self.assertTrue(d["app_root_present"])
+        self.assertTrue(d["editor_visible"])
+        self.assertFalse(d["challenge_detected"])
         self.assertEqual(d["named_new_chat_controls"],1)
         self.assertEqual(d["project_new_chat_links"],1)
 
