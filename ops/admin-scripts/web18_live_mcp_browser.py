@@ -47,7 +47,7 @@ async def main():
  headers={"Authorization":"Bearer "+(state/"owner-token").read_text().strip()}
  async with httpx.AsyncClient(headers=headers,timeout=60) as http:
   async with Client(streamable_http_client("http://127.0.0.1:9381/mcp",http_client=http)) as client:
-   async def call(name,**arguments):
+   async def call(name,/,**arguments):
     result=await client.call_tool(name,arguments)
     if result.is_error:
      # Print no page contents, arguments, token or raw remote error.
@@ -141,7 +141,7 @@ def main():
     (Path(os.environ["AE_EVIDENCE"])/"browser-child-stderr").write_bytes(result.stderr)
     if result.returncode:
         # Report the final fixed error code only, if it came from our own code.
-        codes=re.findall(rb"RuntimeError: ([A-Z_]{5,120})",result.stderr)
+        codes=re.findall(rb"RuntimeError: ([A-Za-z_]{5,120})",result.stderr)
         print("WEB18_LIVE_BROWSER_HOLD "+(codes[-1].decode() if codes else "CHILD_FAILED"))
         raise SystemExit(1)
     line=next((x for x in result.stdout.decode().splitlines()
