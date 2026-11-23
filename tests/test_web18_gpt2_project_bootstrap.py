@@ -4,7 +4,11 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
+import io
+import json
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 
 
 FILE = Path(__file__).resolve().parents[1] / "ops/admin-scripts/web18_gpt2_project_bootstrap.py"
@@ -57,6 +61,53 @@ class GPT2ProjectBootstrapTests(unittest.TestCase):
         h=SimpleNamespace(safe_target=lambda p:"ws",
                           probe_ui=lambda v:facts)
         self.assertFalse(m.read_ui(h,None,{"id":"new"})["ready"])
+
+    def test_existing_project_tab_is_not_duplicated_when_unready(self):
+        project = "https://chatgpt.com/g/g-p-test-project/project"
+        chat = "https://chatgpt.com/g/g-p-test-project/c/1234"
+        pages = [
+            {"id":"project-old","url":project},
+            {"id":"chat-old","url":chat},
+        ]
+        opener = mock.Mock()
+        providers = {
+            "web18_owner_route_preflight": SimpleNamespace(
+                pinned_ack=lambda:(project + "?utm_source=chatgpt.com",chat),
+                owner_config=lambda:{
+                    "owner_id":"vl-ktk","project_id":"ai-agent-engine",
+                    "allowed_url_prefixes":[
+                        "https://chatgpt.com/g/g-p-6afb16c6a7e4819188b93bda33bccf59-ai-agent-engine/"
+                    ],
+                }),
+            "web18_verify_owner_chat_url": SimpleNamespace(
+                ui_ready=lambda _s,_p:True,
+                open_one_chat_tab=opener),
+            "web18_verify_browser_session": SimpleNamespace(
+                local_pages=lambda:pages),
+            "web18_gpt2_candidate_audit": SimpleNamespace(
+                PREFIX="https://chatgpt.com/g/g-p-6afb16c6a7e4819188b93bda33bccf59-ai-agent-engine/",
+                inspect_route_rows=lambda:[],
+                classify=lambda *_args,**_kwargs:{
+                    "registered_owner_routes":1,
+                    "gpt1_route_registered":True,
+                    "gpt2_route_registered":False,
+                    "unregistered_project_chat_tabs":0,
+                }),
+            "web18_live_tab_route": SimpleNamespace(
+                target_project_url=lambda u:u == project),
+        }
+        out = io.StringIO()
+        with (mock.patch.object(m,"baseline"),
+              mock.patch.object(m,"helper",side_effect=providers.get),
+              mock.patch.object(m,"read_ui",return_value={"ready":False}),
+              redirect_stdout(out)):
+            m.main()
+        result=json.loads(out.getvalue().split(" ",1)[1])
+        self.assertEqual(result["status"],
+                         "EXISTING_PROJECT_UI_HOLD_NO_NEW_TAB")
+        self.assertFalse(result["new_tab_created"])
+        self.assertFalse(result["browser_send"])
+        opener.assert_not_called()
 
     def test_incomplete_or_inaccessible_ui_holds(self):
         h=SimpleNamespace(safe_target=lambda p:None,
