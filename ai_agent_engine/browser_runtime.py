@@ -410,6 +410,16 @@ def create_owner_runtime_mcp(runtime):
         """
         return await invoke(runtime.end)
 
+    # Same authenticated owner may address both host-prebound logical agents.
+    # Roles identify mailboxes; they do not prove the originating ChatGPT chat.
+    from .agent_message_bus import AgentMessageBus, MessagePrincipal
+    from .agent_message_mcp import register_message_tools
+    bus = AgentMessageBus(runtime.inbox._store._db(), runtime.inbox._lock,
+                          owner_id=runtime.scope.owner_id, project_id=runtime.project_id)
+    principals = {agent: MessagePrincipal(runtime.scope.owner_id, runtime.project_id,
+                  agent, frozenset({peer})) for agent, peer in
+                  (("gpt1", "gpt2"), ("gpt2", "gpt1"))}
+    register_message_tools(server, bus, principals)
     return server
 
 
