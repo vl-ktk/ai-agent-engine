@@ -140,7 +140,7 @@ class RuntimeProtocolTests(RuntimeTests):
         server = create_owner_runtime_mcp(self.runtime)
         async with Client(server) as client:
             tools = await client.list_tools()
-            self.assertEqual(len(tools.tools),20)
+            self.assertEqual(len(tools.tools),22)
             self.assertTrue((await client.call_tool("browser_tabs")).is_error)
             result = await client.call_tool("browser_task_start",{
                 "request_id":"request_0001","title":"MCP task","prompt":"Inspect permitted pages"})
@@ -192,6 +192,23 @@ class RuntimeProtocolTests(RuntimeTests):
         self.assertEqual(self.runtime.status()["status"],"HOLD")
         with self.assertRaisesRegex(BrowserHold,"BROWSER_TASK_HOLD"):
             await self.runtime.invoke("browser_click",operation_id="operation_3")
+
+    async def test_finish_requires_fresh_page_proof_and_survives_restart(self):
+        task_id=self.start()["task_id"]
+        await self.runtime.invoke("browser_open_tab",url="https://example.com/project/new",
+                                  operation_id="operation_1")
+        with self.assertRaisesRegex(BrowserHold,"RESULT_NOT_VERIFIED"):
+            await self.runtime.finish("missing result","unverified claim")
+        self.assertEqual(self.runtime.status()["status"],"RUNNING")
+        result=await self.runtime.finish("Open","Verified observed control")
+        self.assertEqual(result["task_state"],"succeeded")
+        self.assertEqual(result["verification"],"exact_text_in_fresh_accessibility_snapshot")
+        await self.runtime.aclose()
+        self.runtime,self.context=fixture(self.root)
+        self.assertEqual(self.runtime.status()["status"],"IDLE")
+        self.assertEqual(self.runtime.result(task_id),result)
+        with self.assertRaises(Exception):
+            self.runtime.result("task_"+"f"*32)
 
     async def test_bearer_blocks_missing_wrong_duplicate_before_dispatch(self):
         seen=[]
