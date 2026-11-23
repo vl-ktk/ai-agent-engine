@@ -24,10 +24,25 @@ class TunnelRuntimeLogTests(unittest.TestCase):
         self.assertEqual(result["category_counts"],
                          {"CLOUDFLARED": 1, "FILE_ACCESS": 1,
                           "TUNNEL_CONTROL_PLANE": 1})
-        self.assertEqual(result["level_counts"], {"error": 2, "warn": 1})
+        self.assertEqual(result["level_counts"], {"error": 2, "warn": 1, "info": 0})
         self.assertNotIn("SENTINEL", repr(result))
         self.assertNotIn("/private", repr(result))
         self.assertFalse(any(isinstance(v, list) for v in result.values()))
+
+    def test_cloudflared_start_exit_failure_classified_independently(self):
+        lines = [
+            json.dumps({"severity": "INFO", "message": "starting cloudflared"}),
+            json.dumps({"level": "WARNING", "message": "cloudflared exited unexpectedly"}),
+            json.dumps({"lvl": "ERROR", "message": "failed to start cloudflared",
+                        "config": "/super/private", "key": "sk-SENTINEL"}),
+        ]
+        result = module.categorize(lines)
+        self.assertEqual(result["cloudflared_event_counts"],
+                         {"failure": 1, "exit": 1, "start": 1, "other": 0})
+        self.assertEqual(result["level_counts"], {"error": 1, "warn": 1, "info": 1})
+        self.assertEqual(result["recognized_level_fields"], 3)
+        self.assertNotIn("SENTINEL", repr(result))
+        self.assertNotIn("/super/private", repr(result))
 
     def test_tolerates_malformed_log_without_leaking_text(self):
         result = module.categorize(["garbage sk-SENTINEL", "not json"])
