@@ -362,7 +362,10 @@ class OwnerBearerASGI:
 
 def create_owner_runtime_mcp(runtime):
     from mcp.server.mcpserver.exceptions import ToolError
+    from mcp.server.mcpserver import Context
     server = create_browser_chatgpt_mcp(runtime._session, trusted_bridge=runtime)
+    # Per-process correlation only. Never use client _meta for authorization.
+    session_key = os.urandom(32)
 
     async def invoke(fn, *args):
         try:
@@ -386,9 +389,24 @@ def create_owner_runtime_mcp(runtime):
         return await invoke(runtime.start, request_id, title, prompt)
 
     @server.tool()
-    async def browser_task_status():
-        """Inspect durable task state, grant expiry and unknown operation count."""
-        return await invoke(runtime.status)
+    async def browser_task_status(ctx: Context):
+        """Inspect durable task state and privacy-safe MCP session correlation.
+        `_meta["openai/session"]` is an untrusted hint, not an authenticated agent.
+        """
+        result = await invoke(runtime.status)
+        meta = ctx.request_context.meta
+        session = meta.get("openai/session") if isinstance(meta, dict) else None
+        present = type(session) is str and 1 <= len(session) <= 512
+        correlation = None
+        if present:
+            try:
+                correlation = hmac.new(session_key, session.encode("utf-8"),
+                                       "sha256").hexdigest()[:20]
+            except UnicodeError:
+                present = False
+        return {**result, "session_hint": {
+            "present": present, "correlation": correlation,
+            "authenticated": False, "can_wake_chat": False}}
 
     @server.tool()
     async def browser_task_finish(expected_text: str, summary: str):
