@@ -1,12 +1,18 @@
 # HANDOFF — 2026-11-23 — WEB-18 ChatGPT Cloud MCP ↔ Netcup browser
 
+## Уточнение о разрешении OpenAI, 23.11.2026
+- Владелец **сообщил**, что ранее передал именно **разрешение, полученное от OpenAI**, на обсуждаемый обмен/автоматизацию GPT ↔ GPT через обычные чаты ChatGPT. Это не следует путать с личным разрешением владельца на технические работы по WEB-18.
+- Текст внешнего разрешения и его точные условия отсутствуют в текущих проверенных источниках. Факт получения от OpenAI занесён как прямое утверждение владельца, **не как независимо верифицированный документ**. При обнаружении оригинала необходимо уточнить его точный scope, не додумывая условий.
+- **Общий проектный `POLICY_HOLD` снят по прямому распоряжению владельца.** Не ставить его снова как общий запрет на разработку и MCP-тесты GPT ↔ GPT. Продолжать практические проверки, разделять техническую готовность и документированные ограничения каждого интерфейса; соблюдать реально действующие правила сервиса и ограничения доступа. Никаких дополнительных платных API без согласия владельца.
+- Текущие подтверждённые факты: ChatGPT Cloud MCP ↔ Netcup браузер и multi-tab E2E PASS; автоматический цикл *GPT №1 → GPT №2 → ответ → GPT №1* пока **не проходил живой успешной приёмки**.
+
 ## Состояние и результат, подтверждённые в живом ChatGPT
 - **Связка ChatGPT → подключённый USER Cloud plugin → Secure MCP Tunnel → Netcup owner MCP → реальный Chromium работает.** Ранее созданный desktop-only плагин `ai-agent-engine-browser` сам по себе не был доступен из iPhone; владелец создал отдельное облачное подключение `ai-agent-engine-browser-cloud`, ChatGPT прямо вызвал инструменты `browser_task_status/start/tabs/open_tab/snapshot/observe/click/select_tab/close_tab/finish/result`. Это не изолированный Python MCP клиент.
 - Живой Cloud-запрос `browser_task_status`: `IDLE` (без активной задачи), что подтвердило transport.
 - Первое разрешённое исследование `task_5a7011933640488eb7ac56640cd1efc6`: URL `https://github.com/` отвергнут как `OUT_OF_SCOPE`, последующий read получил `BROWSER_TASK_HOLD`. Задача корректно завершена `ENDED` без автоматического повторения. **Это не отказ туннеля**, а точный URL allowlist.
 - **E2E-1 Cloud:** `task_ed41a2b59e084a5bb0cd799fa7525e02` `succeeded`, проверка `EXACT_PAGE_TEXT` и `browser_task_result` подтвердили durable receipt. Через настоящий браузер открыта управляемая вкладка `https://github.com/vl-ktk/ai-agent-engine`, получены live AX snapshot и PNG `browser_observe`, выполнен клик Issues, новая страница повторно прочитана, проверен текст issue #113. Исходная вкладка не изменялась.
 - **E2E-2 Cloud, многовкладочность:** `task_a7fe290478234cbc872f880ef5bda1c1` `succeeded` и подтверждён повторным `browser_task_result`. Открыты две новые управляемые вкладки `https://example.com/` и `https://github.com/vl-ktk/ai-agent-engine/issues/113`, проверены реальные AX snapshots, получен PNG `browser_observe`, выполнены переключения между вкладками, вспомогательная example.com вкладка закрыта, проверен текст issue #113 через `EXACT_PAGE_TEXT`. Изначальная вкладка `tab-2` оставлена без изменений. Не было отправок сообщений, покупок, публикаций или иных внешних изменений.
-- `completion_ack: false` в обоих успешных тестах: **свидетельствует только о verified task completion, а не consumer ChatGPT Web Send/ACK**. Consumer ChatGPT Web automation отдельно остаётся `POLICY_HOLD`.
+- `completion_ack: false` в обоих успешных тестах: **свидетельствует только о verified task completion, а не consumer ChatGPT Web Send/ACK**. В исторической записи до уточнения владельца был отмечен `POLICY_HOLD`; общий hold снят, доказательство автоматического Send/ACK всё ещё отсутствует.
 
 ## Текущие исходники, production и откат
 - GitHub source перед фиксацией данного отчёта: `main` = `e760315db58b559cad7bfe329056bbd1dfe6fe51`, проектная версия `0.3.52a0`. Никакого redeploy ядра или addon во время этих cloud E2E не делали.
