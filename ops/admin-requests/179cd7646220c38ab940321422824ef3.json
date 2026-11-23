@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "179cd7646220c38ab940321422824ef3",
+  "source_sha": "9439efbee3d300d3acf79095f0c56d342720a04a",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_live_mcp_browser.py",
+  "script_sha256": "38a8fa692d090506908f994c20ef45bade451f8afea0fd617b05c13bb52ecb54"
+}
