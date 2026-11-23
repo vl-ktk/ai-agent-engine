@@ -21,6 +21,12 @@ import stat
 import time
 
 from .browser_chatgpt_mcp import BrowserMCPBridge, create_browser_chatgpt_mcp
+# Optional until the trusted MCP server is instantiated. Keep the type in
+# module globals so SDK get_type_hints resolves postponed annotations.
+try:
+    from mcp.server.mcpserver import Context
+except ImportError:
+    Context = None
 from .browser_operator import BrowserHold, BrowserPolicy, connect_existing_chrome
 from .task_api import OwnerScope, TaskInbox, parse_submission
 from .task_assignment import WorkspaceRoot, validate_worker
@@ -362,7 +368,6 @@ class OwnerBearerASGI:
 
 def create_owner_runtime_mcp(runtime):
     from mcp.server.mcpserver.exceptions import ToolError
-    from mcp.server.mcpserver import Context
     server = create_browser_chatgpt_mcp(runtime._session, trusted_bridge=runtime)
     # Per-process correlation only. Never use client _meta for authorization.
     session_key = os.urandom(32)
