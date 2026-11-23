@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "a9404f58c8164b0a9fedf5d6738ca520",
+  "source_sha": "4decda1127582552dbace9a6e3375cee027756ed",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_gpt2_project_sidebar_icon_audit.py",
+  "script_sha256": "d71eaab99d9c83472206388827b7931ad690314358675e997b5cff17c2d5439c"
+}
