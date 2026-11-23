@@ -114,9 +114,14 @@ def main():
     run(["systemctl","stop",UNIT])
     backup=Path(os.environ["AE_EVIDENCE"])/"tasks-backup.sqlite"
     import sqlite3
-    with sqlite3.connect(STATE/"tasks.sqlite") as db, sqlite3.connect(backup) as target:
-        db.backup(target)
-    backup.chmod(0o600)
+    try:
+        with sqlite3.connect(STATE/"tasks.sqlite") as db, sqlite3.connect(backup) as target:
+            db.backup(target)
+        backup.chmod(0o600)
+    except BaseException:
+        run(["systemctl","start",UNIT])
+        if tunnel_active: run(["systemctl","start","ae-web18-tunnel.service"])
+        raise
     def switch(target):
         link=APP/("next-"+os.environ["AE_REQUEST_ID"])
         os.symlink(target,link)
