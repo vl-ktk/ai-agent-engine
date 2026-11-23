@@ -1,5 +1,12 @@
 # HANDOFF — 23.11.2026 — WEB-18 / ChatGPT ↔ MCP ↔ браузер
 
+## Live 23.11.2026: cloudflared error evidence and fixed-code classifier
+
+- [GitHub Actions #45163200116](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45163200116): private runtime log 44/44 structured JSON events with normalized level `error`, all classified `cloudflared.failure`; zero benign start/exit. Core `0e04af0`, MCP addon `27fade1` unchanged; tunnel remains disabled. This confirms a repeated cloudflared-related error, **not its precise upstream cause**.
+- Consulted official pinned `openai/tunnel-client` v0.0.21 file `pkg/cloudflared/runtime/supervisor.go`: fixed error strings cover managed runtime 404, token fetch failure, binary/pipe/address error, unexpected early exit, readiness timeout.
+- New `web18/cloudflared-specific-rootcause-0.3.52a0` branch adds exact token-free supervisor error-code counts to `web18_tunnel_private_log.py`; CI/PR/live read pending. Never expose raw log, JSON messages, credential or bearer token. If no exact codes match, do not guess.
+- ChatGPT plugin USER PRIVATE created but not installed/verified; genuine ChatGPT MCP tool call absent. WEB-18 PARTIAL; no production config change or new spend. Test source and confirm installed core before new operations.
+
 ## 23.11.2026 — live tunnel private log, next diagnostic
 
 - GitHub [#45162196177](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45162196177) — private `runtime.ndjson` exists, 44 sampled lines all matched **broad CLOUDFLARED** category, but zero `level=error`/`warn` in first classifier; that category included benign `start` and therefore does **not** prove the child process failed. No log text or credential exported; server not changed.

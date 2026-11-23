@@ -35,6 +35,29 @@ PATTERNS = (
 )
 
 
+# Fixed, token-free v0.0.21 supervisor error strings from
+# openai/tunnel-client/pkg/cloudflared/runtime/supervisor.go.
+# Do not retain arbitrary message fragments or export raw log lines.
+_PRECISE_SUPERVISOR_CODES = (
+    ("MANAGED_RUNTIME_HTTP_404", "managed runtime credentials request returned http 404"),
+    ("MANAGED_RUNTIME_FETCH_FAILED", "fetch managed runtime credentials failed"),
+    ("MANAGED_RUNTIME_TOKEN_MISSING", "managed runtime token is unavailable"),
+    ("MANAGED_FETCHER_UNAVAILABLE", "managed runtime fetcher is unavailable"),
+    ("COMPANION_EXEC_FAILED", "start bundled executable:"),
+    ("COMPANION_EXIT_BEFORE_READY", "process exited before readiness:"),
+    ("COMPANION_READINESS_TIMEOUT", "readiness did not succeed before timeout:"),
+    ("COMPANION_READINESS_PROBE_FAILED", "readiness probe failed"),
+    ("COMPANION_ADDRESS_UNAVAILABLE", "readiness address is unavailable"),
+    ("COMPANION_ALREADY_RUNNING", "supervisor already started"),
+    ("COMPANION_STDOUT_PIPE", "cloudflared: stdout pipe:"),
+    ("COMPANION_STDERR_PIPE", "cloudflared: stderr pipe:"),
+    ("COMPANION_RESERVE_ADDRESS", "cloudflared: reserve readiness address:"),
+    ("COMPANION_BINARY_MISSING", "bundled executable not found beside"),
+    ("COMPANION_EXEC_NOT_EXECUTABLE", "is not executable"),
+    ("COMPANION_EXIT_UNEXPECTED", "bundled cloudflared exited unexpectedly"),
+)
+
+
 _CLOUDFLARED_FAILURE = re.compile(
     r"cloudflared.{0,160}(?:fail|error|denied|invalid|unable|panic)"
     r"|(?:fail|error|denied|invalid|unable).{0,160}cloudflared", re.I)
@@ -53,6 +76,7 @@ def categorize(lines: list[str]) -> dict:
                  "other": 0}
     structured_records = 0
     structured_with_level = 0
+    exact_errors: dict[str, int] = {}
     for line in lines[-500:]:
         try:
             record = json.loads(line)
@@ -74,6 +98,10 @@ def categorize(lines: list[str]) -> dict:
                 elif norm in ("information", "info", "debug"):
                     levels["info"] += 1
         lower = line.lower()
+        for code, exact in _PRECISE_SUPERVISOR_CODES:
+            if exact in lower:
+                exact_errors[code] = min(500, exact_errors.get(code, 0) + 1)
+                break
         if "cloudflared" in lower:
             if _CLOUDFLARED_FAILURE.search(line):
                 companion["failure"] += 1
@@ -93,6 +121,7 @@ def categorize(lines: list[str]) -> dict:
         "recognized_level_fields": structured_with_level,
         "level_counts": levels,
         "cloudflared_event_counts": companion,
+        "precise_supervisor_error_codes": exact_errors,
         "category_counts": hits,
         "other_error_levels": max(0, levels["error"] - sum(hits.values())),
     }
