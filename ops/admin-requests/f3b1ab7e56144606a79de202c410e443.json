@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "f3b1ab7e56144606a79de202c410e443",
+  "source_sha": "ecba369c9ee66b0101a586db29dfbdc61d7659b0",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_owner_bind_failure_triage.py",
+  "script_sha256": "c4061c69cb221be8641504e5ea162a503d6b8c05bd3330b2ae05fe75737d25e9"
+}
