@@ -57,6 +57,20 @@ jobs:
           test "${#wheel[@]}" -eq 1
           python3 -m scripts.release_preflight manifest --release-dir "$RUNNER_TEMP/payload/bundle" --wheel "${wheel[0]}" --commit "$SOURCE_SHA" --selected-ref "$SOURCE_SHA" --expected-main "$GITHUB_SHA"
           tar -cf "$RUNNER_TEMP/payload.tar" -C "$RUNNER_TEMP/payload" .
+      - name: Stage the exact owner WEB-18 tunnel transport secret
+        if: ${{ steps.request.outputs.script == 'ops/admin-scripts/web18_connect_tunnel.py' }}
+        env:
+          WEB18_RUNTIME_KEY: ${{ secrets.AE_WEB18_TUNNEL_RUNTIME_KEY }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$WEB18_RUNTIME_KEY"
+          umask 077
+          # Only this reviewed connect job receives the key, after build checks.
+          # Private pinned SSH payload; no Git, arguments or uploaded artifacts.
+          printf '%s' "$WEB18_RUNTIME_KEY" > "$RUNNER_TEMP/payload/.web18-runtime-key"
+          chmod 600 "$RUNNER_TEMP/payload/.web18-runtime-key"
+          unset WEB18_RUNTIME_KEY
+          tar -cf "$RUNNER_TEMP/payload.tar" -C "$RUNNER_TEMP/payload" .
       - name: Recheck main, pinned SSH identity and run exact reviewed job
         env:
           GH_TOKEN: ${{ github.token }}
