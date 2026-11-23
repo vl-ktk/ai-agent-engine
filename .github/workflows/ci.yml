@@ -66,6 +66,8 @@ jobs:
       - name: Install optional ChatGPT MCP test runtime
         run: python -m pip install mcp==2.3.0
       - name: Verify actual MCP browser protocol with real SQLite grants
+        env:
+          AE_WEB18_HTTP_REQUIRED: "1"
         run: python -m unittest tests.test_browser_chatgpt_mcp tests.test_browser_runtime tests.test_browser_runtime_http -v
       - name: Verify MCP private stdio subprocess with synthetic SQLite task
         run: python -m unittest tests.test_browser_chatgpt_stdio -v

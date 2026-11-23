@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Event
+from time import monotonic, sleep
 import unittest
 
 from ai_agent_engine import (
@@ -348,6 +349,9 @@ class MonitorTests(unittest.TestCase):
             running = pool.submit(self.turn)
             self.assertTrue(self.usage.entered.wait(5))
             waiting = pool.submit(self.chats.rotate, **self.scope())
+            deadline = monotonic() + 5
+            while self.sessions.pending(**self.scope()) < 2 and monotonic() < deadline:
+                sleep(.001)  # wait for the second worker to actually enter the FIFO
             self.assertEqual(self.sessions.pending(**self.scope()), 2)
             self.assertFalse(waiting.done())
             self.usage.release.set()
