@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "5eba7a9a7115ab8b84dc35b2c2c0deee",
+  "source_sha": "67774a7db888202af7bfa33d17be87057a587f02",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_unmanaged_polling_trial.py",
+  "script_sha256": "840c5d1222d66de141774d6d9d6cc622a52173b7856e5505913383901cfcc6df"
+}
