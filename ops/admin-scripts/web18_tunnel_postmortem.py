@@ -26,7 +26,7 @@ _ALLOWED = {
 }
 _PATTERNS = (
     ("CLI_USAGE", re.compile(r"unknown (?:command|flag)|invalid argument|unrecognized option", re.I)),
-    ("CONFIG_PARSE", re.compile(r"(?:yaml|config(?:uration)?).{0,55}(?:error|invalid|parse|decode|unmarshal)|cannot parse", re.I)),
+    ("CONFIG_PARSE", re.compile(r"(?:yaml|config(?:uration)?).{0,55}(?:error|invalid|parse|decode|unmarshal)|(?:failed to |cannot )?parse [^\\n]{0,70}config", re.I)),
     ("FILE_OR_PATH_MISSING", re.compile(r"no such file or directory|file not found|not found in path", re.I)),
     ("FILE_ACCESS_DENIED", re.compile(r"permission denied|access denied|read-only file system|operation not permitted", re.I)),
     ("LISTEN_PORT_COLLISION", re.compile(r"address already in use|bind:.*in use|listen tcp.*in use", re.I)),
