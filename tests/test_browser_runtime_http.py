@@ -1,0 +1,99 @@
+"""Real loopback HTTP daemon, owner auth, one writer and restart; no browser."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+try:
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+    import httpx2 as httpx
+except ImportError as exc:
+    if os.environ.get("AE_WEB18_HTTP_REQUIRED")=="1":
+        raise
+    Client=None
+
+@unittest.skipUnless(sys.platform.startswith("linux") and Client is not None,
+                     "optional Linux MCP HTTP runtime")
+class RuntimeHTTPTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_http_auth_task_admission_and_restart_hold(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            for name in ("db","workspaces","leases"):
+                (root/name).mkdir(mode=0o700)
+            for name in ("workspaces","leases"):
+                (root/name/"web18").mkdir(mode=0o700)
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1",0))
+                port=listener.getsockname()[1]
+            config={"database":str(root/"db/tasks.sqlite"),
+                    "workspaces":str(root/"workspaces"),"browser_leases":str(root/"leases"),
+                    "owner_id":"owner","project_id":"project","worker_id":"browser-worker",
+                    "allowed_hosts":["example.com"],"allowed_url_prefixes":["https://example.com/project"],
+                    "cdp_endpoint":"http://127.0.0.1:9222","port":port,"grant_seconds":3600}
+            (root/"config").write_text(json.dumps(config))
+            (root/"config").chmod(0o600)
+            token="a"*48
+            (root/"token").write_text(token)
+            (root/"token").chmod(0o600)
+            argv=[sys.executable,"-m","ai_agent_engine.browser_runtime",
+                  "--config",str(root/"config"),"--token-file",str(root/"token")]
+            url=f"http://127.0.0.1:{port}/mcp"
+            process=None
+            def stop():
+                nonlocal process
+                if process is not None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=5)
+                    process=None
+            async def launch():
+                nonlocal process
+                process=subprocess.Popen(argv,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+                async with httpx.AsyncClient(timeout=.5) as check:
+                    for _ in range(100):
+                        if process.poll() is not None:
+                            self.fail(process.stderr.read().decode()[-2000:])
+                        try:
+                            response=await check.get(url)
+                            if response.status_code==401:
+                                return
+                        except httpx.HTTPError:
+                            pass
+                        await asyncio.sleep(.05)
+                self.fail("private HTTP daemon did not become ready")
+            try:
+                await launch()
+                async with httpx.AsyncClient(headers={"Authorization":"Bearer "+token}) as http:
+                    async with Client(streamable_http_client(url,http_client=http)) as client:
+                        tools=await client.list_tools()
+                        self.assertEqual(len(tools.tools),22)
+                        started=await client.call_tool("browser_task_start",{
+                            "request_id":"request_0001","title":"HTTP task","prompt":"Inspect approved page"})
+                        self.assertFalse(started.is_error,str(started))
+                        state=await client.call_tool("browser_task_status")
+                        self.assertFalse(state.is_error,str(state))
+                        first=json.loads(state.content[0].text)
+                        self.assertEqual(first["status"],"RUNNING")
+                stop()
+                await launch()
+                async with httpx.AsyncClient(headers={"Authorization":"Bearer "+token}) as http:
+                    async with Client(streamable_http_client(url,http_client=http)) as client:
+                        state=await client.call_tool("browser_task_status")
+                        restored=json.loads(state.content[0].text)
+                        self.assertEqual(restored["status"],"HOLD")
+                        self.assertEqual(restored["task_id"],first["task_id"])
+                        self.assertEqual(restored["expires_at"],first["expires_at"])
+                        ended=await client.call_tool("browser_task_end")
+                        self.assertFalse(ended.is_error,str(ended))
+            finally:
+                stop()
