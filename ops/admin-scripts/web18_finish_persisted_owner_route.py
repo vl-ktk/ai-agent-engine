@@ -37,8 +37,9 @@ def staged_source(base):
     """Use exactly the already-verified wheel installed by prior owner job."""
     root = base.APP / "releases" / STAGED_ADDON
     python = root / "venv/bin/python"
-    if (not root.is_dir() or root.is_symlink() or not python.is_file()
-            or not os.path.realpath(python).startswith(str(root / "venv") + "/")):
+    # Python venv launchers commonly link to the distro /usr/bin/python3.
+    # Only the immutable installed release directory itself must be real.
+    if not root.is_dir() or root.is_symlink() or not python.is_file():
         raise RuntimeError("OWNER_STAGED_RELEASE_HOLD")
     env = {
         "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
