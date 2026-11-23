@@ -38,7 +38,7 @@ def register_message_tools(server, bus: AgentMessageBus, principals: dict):
     @server.tool()
     async def message_receive(agent_id: str, limit: int = 20):
         """Read pending messages; may repeat until ACK. Does not execute work."""
-        return call(agent_id,bus.inbox,limit=limit)
+        return {"messages": call(agent_id,bus.inbox,limit=limit)}
 
     @server.tool()
     async def message_ack(agent_id: str, message_id: str):
@@ -55,4 +55,4 @@ def register_message_tools(server, bus: AgentMessageBus, principals: dict):
     @server.tool()
     async def message_list(agent_id: str, limit: int = 20):
         """List the selected recipient's unacknowledged inbox, oldest first."""
-        return call(agent_id,bus.inbox,limit=limit)
+        return {"messages": call(agent_id,bus.inbox,limit=limit)}
