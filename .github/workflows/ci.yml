@@ -67,6 +67,8 @@ jobs:
         run: python -m pip install mcp==2.3.0
       - name: Verify actual MCP browser protocol with real SQLite grants
         run: python -m unittest tests.test_browser_chatgpt_mcp -v
+      - name: Verify MCP private stdio subprocess with synthetic SQLite task
+        run: python -m unittest tests.test_browser_chatgpt_stdio -v
       - name: Run real Chromium E2E with synthetic, locally fulfilled pages
         env:
           AE_WEB18_CHROMIUM_SMOKE: '1'
