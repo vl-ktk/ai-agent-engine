@@ -186,8 +186,10 @@ def main():
     changed = False
     promoted = False
     try:
-        _replace_config(modified, owner, "config-promoting-" + request_id)
+        # Fence rollback before entering the atomic replace. An fsync failure
+        # can occur *after* rename committed; always restore original bytes.
         changed = True
+        _replace_config(modified, owner, "config-promoting-" + request_id)
         doctor = _run("/usr/sbin/runuser", "-u", "ae-runtime", "--",
                       str(TOOLS / "tunnel-client"), "doctor",
                       "--config", str(CONFIG), "--explain", "--json",
