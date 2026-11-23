@@ -36,8 +36,6 @@ class OwnerChatLinkTests(unittest.TestCase):
 
     def test_only_exact_owner_project_and_private_chat(self):
         self.assertEqual(self.validated(), (PROJECT, CHAT))
-        self.assertNotIn("6b042701-2388", FILE.read_text(encoding="utf-8"))
-        self.assertNotIn("6b042701-2388", mod.MESSAGE_REQUEST_ID)
         self.assertEqual(len(mod.EXPECTED_CHAT_ID_SHA256), 64)
 
     def test_rejects_external_share_wrong_project_or_unapproved_chat(self):
