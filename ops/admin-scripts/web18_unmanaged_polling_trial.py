@@ -149,7 +149,7 @@ def main():
                "HOME": str(folder)}
         doctor = subprocess.run(
             ("/usr/sbin/runuser", "-u", "ae-runtime", "--", str(CLIENT),
-             "doctor", "--config", str(cfg), "--json"),
+             "doctor", "--config", str(cfg), "--explain", "--json"),
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL, timeout=40, check=False)
         if doctor.returncode != 0:
