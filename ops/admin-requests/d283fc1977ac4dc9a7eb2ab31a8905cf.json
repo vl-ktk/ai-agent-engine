@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "d283fc1977ac4dc9a7eb2ab31a8905cf",
+  "source_sha": "facd7a9ecaf52054876a2b412b09b76621a98288",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_gpt2_project_bootstrap.py",
+  "script_sha256": "e1fe567a73887b3150783a2d8a97d4e78d052c9696dd4b7dfb25f32273074874"
+}
