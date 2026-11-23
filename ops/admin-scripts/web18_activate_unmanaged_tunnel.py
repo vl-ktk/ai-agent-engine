@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import pwd
 import re
 import socket
 import stat
@@ -59,6 +58,7 @@ def _ensure_baseline(expected):
     for unit in ("ae-controller.service", "ae-backup.timer", "ae-web18-browser.service"):
         if _systemctl("is-active", "--quiet", unit).returncode != 0:
             raise RuntimeError("WEB18_TUNNEL_EXISTING_SERVICE_HOLD")
+    import pwd  # Linux owner-admin runtime only
     owner = pwd.getpwnam("ae-runtime")
     for path in (CONFIG, TUNNEL_DIR / "runtime-key", STATE / "upstream-authorization"):
         _private_regular(path, owner.pw_uid)
@@ -153,9 +153,7 @@ def main():
             raise RuntimeError("WEB18_TUNNEL_HEALTH_PORT_COLLISION_HOLD") from None
     original = CONFIG.read_bytes()
     candidate = patched_config(original)
-    # Store a durable, private rollback copy before atomic promotion.
     backup = TUNNEL_DIR / ("config.yaml.rollback-" + request)
-    _private_write(backup, original, owner)
     staging = TUNNEL_DIR / (".candidate-" + request)
     try:
         _private_write(staging, candidate, owner)
@@ -169,8 +167,10 @@ def main():
         if doctor.returncode:
             raise RuntimeError("WEB18_TUNNEL_DOCTOR_HOLD")
         _ensure_baseline(expected)
-        _atomic_replace(CONFIG, candidate, owner, "promotion-" + request)
+        # Durable rollback snapshot is written only AFTER doctor succeeded.
+        _private_write(backup, original, owner)
         try:
+            _atomic_replace(CONFIG, candidate, owner, "promotion-" + request)
             _systemctl("enable", "--now", UNIT, check=True)
             components = _wait_ready()
             _ensure_baseline(expected)
@@ -180,6 +180,8 @@ def main():
                 raise RuntimeError("WEB18_TUNNEL_ROLLBACK_STOP_FAILED") from None
             _atomic_replace(CONFIG, original, owner, "revert-" + request)
             _ensure_baseline(expected)
+            if CONFIG.read_bytes() != original:
+                raise RuntimeError("WEB18_TUNNEL_ROLLBACK_VERIFY_HOLD") from None
             raise
         print("WEB18_TUNNEL_UNMANAGED_ACTIVATED " + json.dumps({
             "ready": True,
