@@ -1,0 +1,94 @@
+# WEB-18: приватный MCP stdio и Secure MCP Tunnel — source-only pilot
+
+Версия исходников: `0.3.49a0`. Этот документ **не является отчётом о реальной связке** ChatGPT/Chrome, не разрешает обращение к consumer ChatGPT Web и не включает production.
+
+## Решение
+
+Официальный Secure MCP Tunnel от OpenAI поддерживает запуск приватного MCP server **через stdio** из `tunnel-client`. Входящий сетевой порт не требуется: `tunnel-client` устанавливает исходящее TLS-подключение к OpenAI, получает MCP-вызовы, направляет их в подконтрольный процесс и возвращает результаты. Не нужно писать свой внешний OAuth-сервер только ради транспорта. Но это **не замена** разрешений внутри нашего TaskInbox и разграничения пользователей.
+
+Источники (проверены 23.11.2026):
+- https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
+- https://developers.openai.com/api/docs/guides/custom-mcp-server
+- https://github.com/openai/tunnel-client/blob/master/docs/onboarding.md
+
+В `ai_agent_engine/browser_chatgpt_mcp.py` добавлена экспортная функция
+`run_private_browser_mcp_stdio(trusted_session_factory)`, которая создаёт
+наш существующий 17-tool `MCPServer` и запускает **только stdio**. Она
+**не строит** `trusted_session_factory`: его выдаёт уже доверенный
+оркестратор для одного RUNNING task, owner, project, worker, точных URL
+prefix, SQLite grants и Chrome profile lease. Модель не может выдать себе grant.
+
+Пример для уже существующего доверенного *приватного* launcher:
+
+```python
+from ai_agent_engine.browser_chatgpt_mcp import run_private_browser_mcp_stdio
+
+# Это не публичная конфигурация: фабрику создаёт доверенное ядро после
+# проверки assigned RUNNING task и конкретного разрешённого CDP/profile.
+factory = trusted_owner_orchestrator_session_factory()
+run_private_browser_mcp_stdio(factory)
+```
+
+Это API contract, а **не** готовый импортируемый `trusted_owner_orchestrator_session_factory`: под него нужно обеспечить реальную привязку owner TaskInbox и CDP на целевом host. Не выдавать production-ready статус без live evidence.
+
+## Отдельная проверка stdio без доступа к пользователю
+
+`python -m unittest tests.test_browser_chatgpt_stdio -v` при установленном
+optional SDK `mcp==2.3.0`. Поднимает **отдельный subprocess**,
+синтетический SQLite RUNNING task, fake Chromium с PNG и grant. Проверяет
+17 tools, out-of-scope denial, observe/image, click и replay hold.
+Фикстура `tests.web18_mcp_stdio_fixture` отказывает в запуске без
+`AE_WEB18_TEST_STDIO=1`; она не находит и не трогает настоящий Chrome.
+
+В GitHub CI тест встроен в Ubuntu `package-build`, после MCP in-process
+test и до реального disposable Chromium smoke. Этот новый тест доказывает
+работоспособность транспорта stdio и интеграции с MCP, **но не**
+доказывает подключение по настоящему OpenAI Secure MCP Tunnel.
+
+## Ограничение runtime владельца SQLite
+
+В существующем ядре `SQLiteTaskStore` требует **эксклюзивный
+POSIX `flock`** на реальную БД задач. Два независимых процесса
+`TaskInbox` **не могут безопасно открыть одну и ту же базу** одновременно.
+Следовательно, нельзя запускать `tunnel-client --mcp-command` с новой
+копией работающего TaskInbox поверх production. Для первого приватного
+stdio-теста используются **новые одноразовые SQLite и браузер**.
+Для реального owner-пилота доверенный factory должен владеть *своим*
+тестовым изолированным task store, либо MCP endpoint должен жить **внутри
+уже действующего owner-controller процесса**, используя тот же Inbox и
+подтверждённую задачу. Последний вариант требует отдельного IPC/HTTP
+owner-only ingress и тестов, здесь **не реализован**.
+Никаких попыток перехватить `flock`, открыть live DB параллельно,
+перезапустить работающий controller или мигрировать рабочие данные.
+
+## Дальнейшая настоящая настройка (не выполнена)
+
+1. На правильном *личном Platform organization / ChatGPT workspace* проверить разрешения `Tunnels Read+Manage` на создание и `Tunnels Read+Use` на запуск. Проверить, доступна ли вкладка `Add custom MCP server → Tunnel`.
+2. На изолированном, согласованном хосте создать owner-specific
+   `trusted_session_factory` для одного тестового RUNNING task и
+   браузерного CDP; не открывать реальные ChatGPT consumer tabs.
+3. Создать tunnel_id в OpenAI Platform tunnel settings и ограниченный runtime API key `Tunnels Read+Use`. Ключ требует доступа к OpenAI Platform, **но не является вызовом платного inference API**. Стоимость/плановые права не подтверждены; расходы не разрешены.
+4. Доверенный оператор запускает `tunnel-client help quickstart`, затем
+   `tunnel-client init` с `--sample sample_mcp_stdio_local`,
+   `--tunnel-id` и `--mcp-command` (приватный Python launcher), потом
+   `tunnel-client doctor --profile <profile> --explain` и
+   `tunnel-client run --profile <profile>` по документации. Не вшивать
+   токены в репозиторий, параметры запуска, историю команд или артефакты.
+5. В ChatGPT **web** открыть Plugins → Add custom MCP server → Tunnel,
+   выбрать привязанный tunnel и подтвердить подключение. Приёмка:
+   `browser_tabs`, `browser_open_tab` на одноразовой странице, PNG
+   `browser_observe`, `browser_visual_click`, после — проверка DOM и
+   отсутствия TaskInbox ACK/ChatGPT Web Send.
+6. Запись owner evidence, release SHA, CI и rollback, только после этого
+   принимать решение о следующем шаге. Сессия ChatGPT управляет MCP tools
+   в одном разговоре; это **не** автономный круглосуточный агент.
+
+## Границы безопасности
+
+- Только доверенный процесс / stdio канал; никакого публичного listener.
+- Нет передачи cookies, произвольного JS, секретов, паролей, shell или storage.
+- Обязательные durable `EXECUTE_TOOL` / `EXTERNAL_REQUEST` grants и URL scope.
+- Защита owner draft tabs, lease, одноразовый screenshot token.
+- Если действие неизвестно/отменено, `BROWSER_OUTCOME_UNCERTAIN`, без повтора.
+- Доступ к consumer ChatGPT Web остаётся под независимым `POLICY_HOLD`.
+- Не использовать новый source-only вариант в production до отдельного поручения.
