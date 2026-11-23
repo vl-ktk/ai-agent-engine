@@ -75,10 +75,10 @@ def main():
         raise RuntimeError("WEB18_TUNNEL_DIAGNOSTIC_ACTIVE_HOLD")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     last = None
-    started = False
+    attempted = False
     try:
+        attempted = True
         _systemctl("start", UNIT, checked=True)
-        started = True
         for _ in range(28):
             snapshot = _sample(opener)
             if snapshot is not None:
@@ -88,7 +88,7 @@ def main():
             time.sleep(2)
     finally:
         # Return the unit to its prior disabled state regardless of outcome.
-        if started:
+        if attempted:
             _systemctl("stop", UNIT, checked=True)
     if _systemctl("is-active", "--quiet", UNIT).returncode == 0:
         raise RuntimeError("WEB18_TUNNEL_DIAGNOSTIC_STOP_HOLD")
