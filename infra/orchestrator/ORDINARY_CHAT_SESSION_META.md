@@ -22,3 +22,11 @@ The Python MCP SDK v2 allows tool handlers to receive a server-injected `Context
 
 ## Versions and rollback
 Source baseline prior to this branch: `main=61a4f530b0ab0014ff4ed700b3f9d4f6db8f71fa` following the exact documentation-only revert of rejected Codex PR #143 (PR #144). Live Netcup browser addon remained `6de308261748448fc38cbb4a0378e2fd6543803b` after accepted job #45193688338, core release `0e04af007375d82daf8f7d3b36c71abb0c784e0b`. This PR adds an isolated test, a CI test invocation and documentation only. Revert those changes if needed; do not delete or migrate SQLite and do not redeploy for this test.
+
+## Source-only addition: existing status MCP tool, 23.11.2026
+
+The owner requested verification through the installed **ordinary ChatGPT Cloud MCP**, without ChatGPT Work. The guarded source branch adds `session_hint` to the **existing** `browser_task_status` tool's result. This preserves its tool name and input schema, keeping the tool count at 27. A server-generated process-local HMAC key prevents disclosure of the raw client-provided `_meta["openai/session"]` value; only `present` and a 20-hex-character **process-local** correlation tag are returned, along with explicit `authenticated=false` and `can_wake_chat=false`. A restart rotates the HMAC key. Do not use the tag for any authorization or persistent chat identity.
+
+`tests/test_browser_runtime_session_hint.py` exercises the actual private MCP runtime with `mcp.Client` using synthetic hints, absent/malformed input and a fresh runtime boundary. A new **idle-only** guarded Netcup script `ops/admin-scripts/web18_probe_session_hint.py` pins the existing addon `6de308261748448fc38cbb4a0378e2fd6543803b`, preserves private SQLite via online backup after stopping the writer, performs anonymous/no-auth 401 health checks and actual local MCP protocol probes across one service restart, and rolls back the addon on failure. It does not open ChatGPT, use Work, or send messages to the other agent.
+
+**Live acceptance remains required**: after a genuinely successful guarded release, invoke the existing `browser_task_status` tool from an ordinary ChatGPT Cloud plugin chat and observe `session_hint.present`. Local synthetic MCP acceptance alone is insufficient. This metadata cannot activate a dormant second chat.
