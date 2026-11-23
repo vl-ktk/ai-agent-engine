@@ -523,6 +523,8 @@ synthetic `route.fulfill`/abort, ни Netcup, ни ChatGPT account**.
 в HANDOFF после публикации. Исходник 0.3.45a0, production последний подтверждённый
 0.3.11a0, rollback `0e04af007375d82daf8f7d3b36c71abb0c784e0b`.
 Это не реальный vision-model adapter, не owner CDP E2E и не TECH/POLICY_GO.
+**WEB-18 actual Cloud session metadata, 23.11.2026 — limited PASS:** owner Netcup job [#45206826597](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45206826597) успешно обновил только browser MCP addon до `58fb7bfd780040ed4448f668a3c45f48f46da2c4` с 27 инструментами; rollback `6de308261748448fc38cbb4a0378e2fd6543803b`, core `0e04af007375d82daf8f7d3b36c71abb0c784e0b` и SQLite сохранены. После server synthetic/restart PASS **из живого обычного ChatGPT** два раза вызван `browser_task_status`: `session_hint.present=true`, HMAC корреляция одного и того же чата стабильна (raw ID не раскрывался), `authenticated=false`, `can_wake_chat=false`. Два независимых чата ещё не прошли проверку; GPT2 не активируется автоматически, прежнее сообщение PENDING, WEB-18/7.11 остаются `[ ] PARTIAL`. Без Work/Dots/Sites и новых расходов. Документ: [`ORDINARY_CHAT_SESSION_META.md`](./infra/orchestrator/ORDINARY_CHAT_SESSION_META.md). Ни одну исходную галочку не менять.
+
 WEB-18 остаётся открытым, 7.12 не начат.
 
 - [ ] **7.12.** Проверить планирование при недоступной модели. **Критерий:** Очередь ожидания, bounded retries.
