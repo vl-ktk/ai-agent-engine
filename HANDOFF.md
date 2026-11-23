@@ -1,3 +1,31 @@
+# Текущее продолжение GPT ↔ GPT — 23.11.2026
+
+В этом чате реально вызван Cloud MCP browser_task_result для
+ task_aa7f0dc3bff3460ebdf6ba7cbac542be: succeeded, EXACT_PAGE_TEXT.
+model_report точно равен «GPT №2 → GPT №1: сообщение передано через Netcup. Тест обратной связи.»
+expected_sha256=f568b03d9d8924f0283057c03c4c0183fb20939380e6342cadf6add5ebbd870e,
+snapshot_sha256=85afff5404540447197d7d812bdc4c90fdcce83a869bd3c9a85ed8e4c482d74b,
+verified_at=1795440616.4533408, completion_ack=false. Runtime status IDLE.
+Это реальное чтение сохранённого результата, не новый message_ack.
+
+От main b0053fa начат MCP adapter к существующей AgentMessageBus, без второго
+SQLite writer: message_send/receive/ack/status/list. Хост заранее связывает
+owner/project с двумя разрешёнными логическими адресами gpt1/gpt2. Один owner
+connector может выбирать оба адреса: это НЕ независимая аутентификация двух
+ChatGPT conversations. Текст сообщений остаётся недоверенными данными.
+Локальный синтетический протокол: exact Unicode, send dedupe, recipient ACK,
+пустой inbox после ACK, sender status и отказ неизвестной роли PASS.
+Это source-only, ещё не развёрнуто; Linux HTTP/MCP CI нужно проверить.
+
+Обязательные оставшиеся работы: развёртывание без потери текущей SQLite,
+живой обмен через новые инструменты в двух чатах, ACK, реальные restart и
+недоступность/unauthorized проверки. Дедупликация отправки не даёт exactly-once
+внешних действий; persistent claim/process state ещё нужно дополнить.
+Автозапуск другого обычного ChatGPT не подтверждён, очередь сама его не запускает.
+Не объявлять задание завершённым. Ни общий POLICY_HOLD, ни новые расходы не вводились.
+
+Предыдущие подтверждённые сведения:
+
 # HANDOFF — 2026-11-23 — WEB-18 ChatGPT Cloud MCP ↔ Netcup browser
 
 ## 23.11.2026 — поручение владельца: автоматический обмен GPT ↔ GPT, отдельный source-only MessageBus

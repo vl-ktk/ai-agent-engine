@@ -76,7 +76,7 @@ class RuntimeHTTPTests(unittest.IsolatedAsyncioTestCase):
                 async with httpx.AsyncClient(headers={"Authorization":"Bearer "+token}) as http:
                     async with Client(streamable_http_client(url,http_client=http)) as client:
                         tools=await client.list_tools()
-                        self.assertEqual(len(tools.tools),22)
+                        self.assertEqual(len(tools.tools),27)
                         started=await client.call_tool("browser_task_start",{
                             "request_id":"request_0001","title":"HTTP task","prompt":"Inspect approved page"})
                         self.assertFalse(started.is_error,str(started))
