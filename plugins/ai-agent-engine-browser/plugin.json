@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ai-agent-engine-browser",
+  "version": "0.1.0",
+  "description": "Private owner-scoped AI Agent Engine browser tasks through a secure MCP tunnel.",
+  "author": {
+    "name": "Vlad Kotlinskyi"
+  },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "AI Agent Engine Browser",
+        "shortDescription": "Private browser tasks",
+        "longDescription": "Run owner-scoped browser tasks on the existing AI Agent Engine server. Inspect tabs, screenshots and page state, act within server permissions, and retrieve verified durable task results.",
+        "developerName": "Vlad Kotlinskyi",
+        "category": "Productivity",
+        "capabilities": [],
+        "defaultPrompt": "Проверь состояние AI Agent Engine и выполни разрешённую браузерную задачу с проверкой результата."
+      }
+    }
+  }
+}
