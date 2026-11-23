@@ -84,6 +84,22 @@ class GuardedRestartTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"UNEXPECTED_OWNER_TASK"):
             self.module.validate_pre(*self.module.read_task_state(db),time.time())
 
+    def test_restart_unit_baseline_needs_active_chrome_and_enabled_transports(self):
+        flags = {
+            self.module.MCP: {"active":True,"enabled":True},
+            self.module.TUNNEL: {"active":True,"enabled":True},
+            self.module.CHROME: {"active":True,"enabled":False},
+        }
+        self.assertTrue(self.module.unit_ready_for_mcp_restart(flags))
+        flags[self.module.MCP]["enabled"] = False
+        self.assertFalse(self.module.unit_ready_for_mcp_restart(flags))
+        flags[self.module.MCP]["enabled"] = True
+        flags[self.module.TUNNEL]["active"] = False
+        self.assertFalse(self.module.unit_ready_for_mcp_restart(flags))
+        flags[self.module.TUNNEL]["active"] = True
+        flags[self.module.CHROME]["active"] = False
+        self.assertFalse(self.module.unit_ready_for_mcp_restart(flags))
+
     def test_scope_systemctl_only_mcp_restart(self):
         with self.assertRaisesRegex(ValueError,"UNREVIEWED_SYSTEMCTL_OPERATION"):
             self.module.systemctl("disable",self.module.MCP)
