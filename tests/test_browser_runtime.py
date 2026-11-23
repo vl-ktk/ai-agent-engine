@@ -144,16 +144,20 @@ class RuntimeProtocolTests(RuntimeTests):
             self.assertTrue((await client.call_tool("browser_tabs")).is_error)
             result = await client.call_tool("browser_task_start",{
                 "request_id":"request_0001","title":"MCP task","prompt":"Inspect permitted pages"})
-            self.assertFalse(result.is_error)
+            self.assertFalse(result.is_error, str(result))
             result = await client.call_tool("browser_open_tab",{
                 "url":"https://example.com/project/new","operation_id":"operation_1"})
-            self.assertFalse(result.is_error)
+            self.assertFalse(result.is_error, str(result))
             self.assertEqual(len(self.context.pages),2)
             replay = await client.call_tool("browser_open_tab",{
                 "url":"https://example.com/project/new","operation_id":"operation_1"})
             self.assertFalse(replay.is_error)
             self.assertIn("ALREADY_RECORDED",str(replay))
             self.assertEqual(len(self.context.pages),2)
+            clicked = await client.call_tool("browser_click",{
+                "role":"button","name":"Open","operation_id":"text_click_1"})
+            self.assertFalse(clicked.is_error, str(clicked))
+            self.assertEqual(self.context.pages[1]._locator.actions,[("click",)])
             shot = await client.call_tool("browser_observe")
             self.assertFalse(shot.is_error)
             self.assertTrue(any(x.type=="image" for x in shot.content))
@@ -172,7 +176,7 @@ class RuntimeProtocolTests(RuntimeTests):
         self.start()
         entered = asyncio.Event()
         release = asyncio.Event()
-        async def uncertain(name,**values):
+        async def uncertain(command,**values):
             entered.set()
             await release.wait()
             raise BrowserHold("ACTION_UNCERTAIN")
