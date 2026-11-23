@@ -9,7 +9,6 @@ owner authentication service, production connector or ChatGPT Web automation.
 from contextlib import contextmanager
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
 import sys
@@ -23,6 +22,8 @@ from ai_agent_engine.task_browser_tools import scoped_task_browser_tools
 from ai_agent_engine.task_permissions import ActionGrant, ProtectedAction, TaskPermissionGate
 from ai_agent_engine.task_state import TaskState
 from ai_agent_engine.task_storage import SQLiteTaskStore
+
+
 ORIGINAL_HTML = """<!doctype html><html><body>
 <label>Original draft <textarea aria-label="Original draft">preserve owner draft</textarea></label>
 </body></html>"""
@@ -113,14 +114,16 @@ def run_synthetic_pilot():
                                 browser_lock_name="disposable",
                                 connect=connect_synthetic) as tools:
                             yield tools
-                        # Failed final checks intentionally kill the subprocess.
-                        assert not original.is_closed(), "original tab was closed"
-                        assert original.get_by_role(
-                            "textbox", name="Original draft").input_value() == (
-                                "preserve owner draft"), "original draft changed"
-                        assert len(context.pages) == 1, "managed tab was not cleaned up"
-                        assert inbox.state(task_id, scope) is TaskState.RUNNING, (
-                            "browser tool acknowledged or ended task")
+                        # Explicit checks must work even with Python -O.
+                        # Do not leak synthetic page contents on failure.
+                        if (original.is_closed()
+                                or original.get_by_role(
+                                    "textbox", name="Original draft"
+                                ).input_value() != "preserve owner draft"
+                                or len(context.pages) != 1
+                                or inbox.state(task_id, scope)
+                                is not TaskState.RUNNING):
+                            raise RuntimeError("SYNTHETIC_PILOT_INTEGRITY_HOLD")
                     finally:
                         browser.close()
 
