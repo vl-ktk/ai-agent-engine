@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "3f0981bfa1c444f39a30a80d279b8ed2",
+  "source_sha": "cf8b0076ad79044c6888039b83d9c01e989b2b04",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_reboot_autostart_status.py",
+  "script_sha256": "51870c203254d943309c39507de805f777c842a6776c0421fb4e9fd512b4b170"
+}
