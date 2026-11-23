@@ -1,0 +1,449 @@
+"""Owner-only WEB-18 runtime. One HTTP process, one TaskInbox writer.
+
+The transport must authenticate before dispatch. Trusted host configuration,
+not tool arguments, fixes the owner, project, worker, URL policy and grant TTL.
+Every mutating call has a durable operation ID. Pending calls survive crashes
+as UNKNOWN; no recovery path retries a browser action.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+from contextlib import contextmanager
+from dataclasses import asdict
+from hashlib import sha256
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import time
+
+from .browser_chatgpt_mcp import BrowserMCPBridge, create_browser_chatgpt_mcp
+from .browser_operator import BrowserHold, BrowserPolicy, connect_existing_chrome
+from .task_api import OwnerScope, TaskInbox, parse_submission
+from .task_assignment import WorkspaceRoot, validate_worker
+from .task_browser_tools import scoped_task_browser_tools
+from .task_permissions import ActionGrant, ProtectedAction, TaskPermissionGate
+from .task_state import TaskState, TERMINAL_STATES
+from .task_storage import SQLiteTaskStore
+
+READ_TOOLS = frozenset({"browser_tabs", "browser_snapshot", "browser_observe", "browser_wait"})
+OP_ID = re.compile(r"[a-zA-Z0-9_-]{8,96}\Z")
+
+
+def digest(value):
+    return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":")).encode()).hexdigest()
+
+
+def private_file(path: Path) -> bytes:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1
+                or not 0 < info.st_size <= 65536):
+            raise ValueError("private owner configuration required")
+        return os.read(fd, 65537)
+    finally:
+        os.close(fd)
+
+
+class OwnerBrowserRuntime:
+    """Durable task admission and browser command fence on the existing writer."""
+
+    def __init__(self, inbox, scope, *, project_id, worker_id, policy,
+                 browser_lock_root, browser_lock_name, grant_seconds=3600,
+                 connect=connect_existing_chrome):
+        if (not isinstance(inbox, TaskInbox) or not inbox.durable
+                or not isinstance(scope, OwnerScope) or project_id not in scope.project_ids
+                or type(policy) is not BrowserPolicy or not policy.allowed_url_prefixes
+                or type(grant_seconds) is not int or not 60 <= grant_seconds <= 86400):
+            raise ValueError("trusted owner browser configuration required")
+        validate_worker(worker_id)
+        self.inbox, self.scope = inbox, scope
+        self.project_id, self.worker_id = project_id, worker_id
+        self.policy = policy
+        self.lock_root, self.lock_name = browser_lock_root, browser_lock_name
+        self.grant_seconds, self.connect = grant_seconds, connect
+        self.authority = digest({"owner": scope.owner_id, "project": project_id,
+                                 "worker": worker_id, "policy": asdict(policy),
+                                 "ttl": grant_seconds})
+        self._busy = False
+        # These extension tables use the SAME locked SQLite connection.
+        # No second sqlite3.connect, no alternate writer, no task schema downgrade.
+        with self.inbox._lock:
+            db = self.inbox._store._db()
+            with db:
+                db.execute("""CREATE TABLE IF NOT EXISTS web18_sessions (
+                    task_id TEXT PRIMARY KEY REFERENCES tasks(task_id),
+                    authority TEXT NOT NULL, expires REAL NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('active','hold','ended')))""")
+                db.execute("""CREATE TABLE IF NOT EXISTS web18_commands (
+                    task_id TEXT NOT NULL REFERENCES tasks(task_id),
+                    operation_id TEXT NOT NULL, command TEXT NOT NULL,
+                    payload_sha TEXT NOT NULL, outcome TEXT NOT NULL
+                    CHECK(outcome IN ('unknown','returned','rejected')),
+                    receipt TEXT, PRIMARY KEY(task_id,operation_id))""")
+                db.execute("""CREATE TABLE IF NOT EXISTS web18_results (
+                    task_id TEXT PRIMARY KEY REFERENCES tasks(task_id),
+                    summary TEXT NOT NULL, expected_sha TEXT NOT NULL,
+                    snapshot_sha TEXT NOT NULL, verified_at REAL NOT NULL)""")
+                # A fresh browser connection has different tab IDs and loses
+                # one-shot frames. Every formerly active session needs an explicit
+                # end/new-task decision. Even a clean restart never replays it.
+                db.execute("""UPDATE web18_sessions SET state='hold' WHERE state='active'
+                    AND task_id IN (SELECT task_id FROM tasks WHERE owner_id=? AND project_id=?)""",
+                           (scope.owner_id, project_id))
+        self.bridge = BrowserMCPBridge(self._session)
+
+    def _row(self):
+        with self.inbox._lock:
+            rows = self.inbox._store._db().execute(
+                """SELECT s.task_id,s.authority,s.expires,s.state
+                   FROM web18_sessions s JOIN tasks t USING(task_id)
+                   WHERE t.owner_id=? AND t.project_id=? AND s.state!='ended'""",
+                (self.scope.owner_id, self.project_id)).fetchall()
+        if len(rows) > 1:
+            raise BrowserHold("AMBIGUOUS_BROWSER_TASK")
+        return rows[0] if rows else None
+
+    def status(self):
+        row = self._row()
+        if row is None:
+            return {"status": "IDLE", "task_id": None}
+        task_id, authority, expires, state = row
+        task_state = self.inbox.state(task_id, self.scope)
+        held = (state != "active" or authority != self.authority
+                or time.time() >= expires or task_state is not TaskState.RUNNING)
+        with self.inbox._lock:
+            count = self.inbox._store._db().execute(
+                "SELECT count(*) FROM web18_commands WHERE task_id=? AND outcome='unknown'",
+                (task_id,)).fetchone()[0]
+        return {"status": "HOLD" if held or count else "RUNNING",
+                "task_id": task_id, "task_state": task_state.value,
+                "unknown_operations": count, "expires_at": expires,
+                "automatic_retry": False}
+
+    def start(self, request_id, title, prompt):
+        if type(request_id) is not str or not OP_ID.fullmatch(request_id):
+            raise BrowserHold("INVALID_REQUEST_ID")
+        submission = parse_submission(json.dumps({
+            "project_id": self.project_id, "title": title, "prompt": prompt
+        }).encode())
+        row = self._row()
+        # TaskInbox implements durable key/payload conflict checks. Do not allow
+        # another active task to claim the same workspace or mint new grants.
+        if row is not None:
+            with self.inbox._lock:
+                records = self.inbox._by_id
+                existing = records[row[0]]
+                if existing.submission != submission:
+                    raise BrowserHold("BROWSER_TASK_ACTIVE")
+            with self.inbox._lock:
+                previous = self.inbox._store.admission_key(
+                    self.scope.owner_id, self.project_id,
+                    sha256(request_id.encode("ascii")).hexdigest())
+            if previous is None or previous[0] != row[0]:
+                raise BrowserHold("BROWSER_TASK_ACTIVE")
+            record = self.inbox.accept(submission, self.scope,
+                                       idempotency_key=request_id)
+            if record.task_id != row[0]:
+                raise BrowserHold("BROWSER_TASK_ACTIVE")
+            return self.status()
+        record = self.inbox.accept(submission, self.scope, idempotency_key=request_id)
+        if self.inbox.state(record.task_id, self.scope) is not TaskState.QUEUED:
+            raise BrowserHold("TASK_REQUEST_ALREADY_USED")
+        # Persist admission authority before claim/start. A crash in either
+        # subsequent step is recovered as HOLD, never an executable orphan.
+        with self.inbox._lock:
+            db = self.inbox._store._db()
+            with db:
+                db.execute("INSERT INTO web18_sessions VALUES(?,?,?,'active')",
+                           (record.task_id, self.authority, time.time()+self.grant_seconds))
+        self.inbox.claim_task(record.task_id, self.worker_id, self.lock_name, self.scope)
+        self.inbox.transition_state(record.task_id, TaskState.RUNNING,
+                                    self.scope, actor_id=self.worker_id)
+        return self.status()
+
+    @contextmanager
+    def _session(self):
+        # invoke() checked the durable fence before committing its current
+        # UNKNOWN intent. That very intent must not prevent lazy connection.
+        row = self._row()
+        if (not self._busy or row is None or row[3] != "active"
+                or row[1] != self.authority or time.time() >= row[2]
+                or self.inbox.state(row[0], self.scope) is not TaskState.RUNNING):
+            raise BrowserHold("BROWSER_TASK_HOLD")
+        task_id = row[0]
+        status = {"expires_at": row[2]}
+        # The immutable authority and absolute expiry are durable. A restart
+        # never extends grants. Revocations/emergency holds are checked by gate.
+        grants = tuple(ActionGrant(task_id, self.worker_id, action,
+                                   expires_at=status["expires_at"])
+                       for action in (ProtectedAction.EXECUTE_TOOL,
+                                      ProtectedAction.EXTERNAL_REQUEST))
+        gate = TaskPermissionGate(self.inbox, grants=grants)
+        with scoped_task_browser_tools(
+                self.inbox, self.scope, task_id=task_id, worker_id=self.worker_id,
+                gate=gate, policy=self.policy, browser_lock_root=self.lock_root,
+                browser_lock_name=self.lock_name, connect=self.connect) as tools:
+            yield tools
+
+    def _begin_command(self, task_id, operation_id, name, values):
+        if type(operation_id) is not str or not OP_ID.fullmatch(operation_id):
+            raise BrowserHold("OPERATION_ID_REQUIRED")
+        payload = digest(values)
+        with self.inbox._lock:
+            db = self.inbox._store._db()
+            row = db.execute("""SELECT command,payload_sha,outcome,receipt
+                FROM web18_commands WHERE task_id=? AND operation_id=?""",
+                (task_id, operation_id)).fetchone()
+            if row is not None:
+                if row[:2] != (name, payload):
+                    raise BrowserHold("OPERATION_ID_CONFLICT")
+                if row[2] == "unknown":
+                    raise BrowserHold("BROWSER_OUTCOME_UNCERTAIN")
+                # Replayed receipts are hash/status only; do NOT make the
+                # client interpret a duplicate as a fresh action or fresh PNG.
+                return {"status": "ALREADY_RECORDED", "outcome": row[2],
+                        "receipt_sha256": row[3], "automatic_retry": False}
+            with db:
+                db.execute("INSERT INTO web18_commands VALUES(?,?,?,?,'unknown',NULL)",
+                           (task_id, operation_id, name, payload))
+        return None
+
+    def _record(self, task_id, operation_id, outcome, receipt=None):
+        with self.inbox._lock:
+            db = self.inbox._store._db()
+            with db:
+                db.execute("""UPDATE web18_commands SET outcome=?,receipt=?
+                    WHERE task_id=? AND operation_id=? AND outcome='unknown'""",
+                           (outcome, receipt, task_id, operation_id))
+
+    async def invoke(self, name, /, **values):
+        if self._busy:
+            raise BrowserHold("BROWSER_BUSY")
+        self._busy = True
+        try:
+            status = self.status()
+            if status["status"] != "RUNNING":
+                raise BrowserHold("BROWSER_TASK_HOLD")
+            operation_id = values.pop("operation_id", None)
+            write = name not in READ_TOOLS
+            task_id = status["task_id"]
+            if write:
+                replay = self._begin_command(task_id, operation_id, name, values)
+                if replay is not None:
+                    return json.dumps(replay)
+            try:
+                result = await self.bridge.invoke(name, **values)
+            except BrowserHold as exc:
+                # Explicit known validation failures have no effect. An
+                # uncertain worker failure remains UNKNOWN permanently.
+                if write and exc.code in {
+                        "INVALID_TOOL_CALL", "INVALID_INPUT", "INVALID_WAIT",
+                        "UNSUPPORTED_TEXT_TOOL", "STALE_VISUAL_FRAME",
+                        "STALE_VISUAL_TARGET", "ACTION_NOT_APPROVED",
+                        "ORIGINAL_TAB_PROTECTED", "TAB_LIMIT"}:
+                    self._record(task_id, operation_id, "rejected", digest(exc.code))
+                raise
+            if write:
+                self._record(task_id, operation_id, "returned", digest(result))
+            return result
+        finally:
+            self._busy = False
+
+    async def finish(self, expected_text, summary):
+        """Complete only after a fresh exact text predicate on the live page."""
+        if (type(expected_text) is not str or not expected_text.strip()
+                or len(expected_text)>1000 or "\x00" in expected_text
+                or type(summary) is not str or not summary.strip()
+                or len(summary)>4000 or "\x00" in summary):
+            raise BrowserHold("INVALID_VERIFICATION")
+        if self._busy:
+            raise BrowserHold("BROWSER_BUSY")
+        self._busy=True
+        try:
+            status=self.status()
+            if status["status"]!="RUNNING":
+                raise BrowserHold("BROWSER_TASK_HOLD")
+            raw=await self.bridge.invoke("browser_snapshot")
+            snapshot=json.loads(raw)
+            text=snapshot.get("untrusted_accessibility")
+            if type(text) is not str or expected_text not in text:
+                raise BrowserHold("RESULT_NOT_VERIFIED")
+            await self.bridge.aclose()
+            task_id=status["task_id"]
+            with self.inbox._lock:
+                db=self.inbox._store._db()
+                with db:
+                    db.execute("INSERT INTO web18_results VALUES(?,?,?,?,?)",
+                               (task_id,summary,digest(expected_text),digest(snapshot),time.time()))
+            self.inbox.transition_state(task_id,TaskState.SUCCEEDED,self.scope,
+                                        actor_id=self.worker_id)
+            with self.inbox._lock:
+                db=self.inbox._store._db()
+                with db:
+                    db.execute("UPDATE web18_sessions SET state='ended' WHERE task_id=?",
+                               (task_id,))
+            self.bridge=BrowserMCPBridge(self._session)
+            return self.result(task_id)
+        finally:
+            self._busy=False
+
+    def result(self, task_id):
+        with self.inbox._lock:
+            self.inbox._scoped_record(task_id,self.scope)
+            row=self.inbox._store._db().execute(
+                "SELECT summary,expected_sha,snapshot_sha,verified_at FROM web18_results WHERE task_id=?",
+                (task_id,)).fetchone()
+            state=self.inbox.state(task_id,self.scope)
+        return {"task_id":task_id,"task_state":state.value,
+                "verification":"EXACT_PAGE_TEXT" if row else "NONE",
+                "model_report":row[0] if row else None,
+                "expected_sha256":row[1] if row else None,
+                "snapshot_sha256":row[2] if row else None,
+                "verified_at":row[3] if row else None,
+                "completion_ack":False}
+
+    async def end(self):
+        if self._busy:
+            raise BrowserHold("BROWSER_BUSY")
+        self._busy = True
+        try:
+            row = self._row()
+            if row is None:
+                return {"status": "IDLE"}
+            # Disconnect only; never close or navigate pre-existing tabs, and
+            # never replay pending browser operations during recovery.
+            await self.bridge.aclose()
+            task_id = row[0]
+            if self.inbox.state(task_id, self.scope) not in TERMINAL_STATES:
+                self.inbox.transition_state(task_id, TaskState.CANCELLED,
+                                            self.scope, actor_id=self.worker_id)
+            with self.inbox._lock:
+                db = self.inbox._store._db()
+                with db:
+                    db.execute("UPDATE web18_sessions SET state='ended' WHERE task_id=?",
+                               (task_id,))
+            self.bridge = BrowserMCPBridge(self._session)
+            return {"status": "ENDED", "task_id": task_id,
+                    "completion_ack": False, "automatic_retry": False}
+        finally:
+            self._busy = False
+
+    async def aclose(self):
+        await self.bridge.aclose()
+        self.inbox.close()
+
+
+class OwnerBearerASGI:
+    """A unique private host token; no request reaches MCP without authentication."""
+    def __init__(self, app, token):
+        if type(token) is not str or not 43 <= len(token) <= 256 or not re.fullmatch(
+                r"[a-zA-Z0-9_-]+", token):
+            raise ValueError("strong owner token required")
+        self.app, self.expected = app, ("Bearer "+token).encode()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        auth = [v for k,v in scope.get("headers", []) if k.lower() == b"authorization"]
+        if len(auth) != 1 or not hmac.compare_digest(auth[0], self.expected):
+            from starlette.responses import Response
+            return await Response(status_code=401, headers={
+                "WWW-Authenticate": "Bearer", "Cache-Control": "no-store"
+            })(scope, receive, send)
+        return await self.app(scope, receive, send)
+
+
+def create_owner_runtime_mcp(runtime):
+    from mcp.server.mcpserver.exceptions import ToolError
+    server = create_browser_chatgpt_mcp(runtime._session, trusted_bridge=runtime)
+
+    async def invoke(fn, *args):
+        try:
+            result = fn(*args)
+            if asyncio.iscoroutine(result):
+                result = await result
+            return result
+        except BrowserHold as exc:
+            raise ToolError(exc.code) from None
+        except Exception:
+            raise ToolError("BROWSER_TASK_UNAVAILABLE") from None
+
+    @server.tool()
+    async def browser_task_start(request_id: str, title: str, prompt: str):
+        """Start one owner task in the preapproved project. Reuse request_id on retry.
+        Cannot change owner, project, worker, URL scope or grants. Start before
+        browser tools; all mutating tools require a unique operation_id.
+        """
+        if runtime._busy:
+            raise ToolError("BROWSER_BUSY")
+        return await invoke(runtime.start, request_id, title, prompt)
+
+    @server.tool()
+    async def browser_task_status():
+        """Inspect durable task state, grant expiry and unknown operation count."""
+        return await invoke(runtime.status)
+
+    @server.tool()
+    async def browser_task_finish(expected_text: str, summary: str):
+        """Verify exact text in a fresh live page snapshot, then finish the task.
+        This proves observed page text. Summary remains a private model report.
+        """
+        return await invoke(runtime.finish, expected_text, summary)
+
+    @server.tool()
+    async def browser_task_result(task_id: str):
+        """Read scoped durable result and page-text evidence after restart."""
+        return await invoke(runtime.result, task_id)
+
+    @server.tool()
+    async def browser_task_end():
+        """End/cancel this task without retry or closing original browser tabs.
+        Use after a HOLD and inspect effects before requesting a new task.
+        This is not an automatic completion ACK.
+        """
+        return await invoke(runtime.end)
+
+    return server
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Private owner-scoped WEB-18 MCP runtime")
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--token-file", type=Path, required=True)
+    args = parser.parse_args(argv)
+    config = json.loads(private_file(args.config))
+    if set(config) != {"database", "workspaces", "browser_leases", "owner_id",
+                       "project_id", "worker_id", "allowed_url_prefixes",
+                       "allowed_hosts", "cdp_endpoint", "port", "grant_seconds"}:
+        raise SystemExit("INVALID_OWNER_CONFIGURATION")
+    port = config["port"]
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise SystemExit("INVALID_OWNER_PORT")
+    token = private_file(args.token_file).decode("ascii").strip()
+    policy = BrowserPolicy(tuple(config["allowed_hosts"]),
+                           allowed_url_prefixes=tuple(config["allowed_url_prefixes"]),
+                           cdp_endpoint=config["cdp_endpoint"])
+    scope = OwnerScope(config["owner_id"], frozenset({config["project_id"]}))
+    inbox = TaskInbox(store=SQLiteTaskStore(config["database"]),
+                      workspace_root=WorkspaceRoot(Path(config["workspaces"])))
+    runtime = OwnerBrowserRuntime(
+        inbox, scope, project_id=config["project_id"], worker_id=config["worker_id"],
+        policy=policy, browser_lock_root=WorkspaceRoot(Path(config["browser_leases"])),
+        browser_lock_name="web18", grant_seconds=config["grant_seconds"])
+    server = create_owner_runtime_mcp(runtime)
+    app = server.streamable_http_app(stateless_http=True, json_response=True)
+    import uvicorn
+    # Exactly one process. No reload/workers, no public listen, no access log.
+    uvicorn.run(OwnerBearerASGI(app, token), host="127.0.0.1", port=port,
+                workers=1, access_log=False, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()
