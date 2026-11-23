@@ -8,9 +8,11 @@ new SQLite connection, or browser-profile modifications are performed.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
+from pathlib import Path
 from typing import Callable, ContextManager, Iterator
 
-from .browser_runtime import OwnerBrowserRuntime
+from .browser_runtime import OwnerBrowserRuntime, private_file
 from .chatgpt_web_route_capture import (
     BrowserRouteCaptureHold, BrowserVerifiedRouteCapture, PinnedProjectChat,
 )
@@ -95,3 +97,33 @@ def bind_existing_owner_project_chat(
             raise BrowserRouteCaptureHold("ROUTE_BIND_UNAVAILABLE") from None
     finally:
         lease.close()
+
+
+def bind_private_owner_project_chat(
+    runtime: OwnerBrowserRuntime, pin_file: str | Path, *,
+    connect: Callable[[str], ContextManager[object]] = _existing_cdp_browser,
+) -> ChatRoute:
+    """Owner-host startup hook; read pin only from pre-existing private 0600 file.
+
+    The owner/project identity comes from the authenticated host configuration,
+    never from the pin file or an MCP request. Invalid input is a sanitized HOLD.
+    Do not expose this function through HTTP/MCP to arbitrary callers.
+    """
+    if type(runtime) is not OwnerBrowserRuntime or not isinstance(pin_file, (str, Path)):
+        raise BrowserRouteCaptureHold("TRUSTED_ROUTE_HOST_REQUIRED")
+    try:
+        record = json.loads(private_file(Path(pin_file)))
+        if (type(record) is not dict
+                or set(record) != {"agent_id", "chatgpt_project_id", "direct_url"}
+                or any(type(value) is not str for value in record.values())):
+            raise ValueError("private route structure")
+        pin = PinnedProjectChat(
+            owner_id=runtime.scope.owner_id,
+            project_id=runtime.project_id,
+            agent_id=record["agent_id"],
+            chatgpt_project_id=record["chatgpt_project_id"],
+            direct_url=record["direct_url"],
+        )
+    except (OSError, ValueError, TypeError, UnicodeError):
+        raise BrowserRouteCaptureHold("PRIVATE_ROUTE_PIN_INVALID") from None
+    return bind_existing_owner_project_chat(runtime, pin, connect=connect)
