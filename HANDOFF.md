@@ -1,3 +1,12 @@
+# HANDOFF — 23.11.2026 — GPT принял WEB-18 после отмены поручения Codex
+
+- Владелец отозвал дальнейшую работу у Codex и поручил GPT откатить его последние изменения и продолжить разработку только для двух **обычных** чатов ChatGPT, без Work/Sites/Dots, ручной передачи сообщений и новых расходов. Issue #113 переназначен в GitHub.
+- **Последнее действие Codex отменено:** документационный PR #143 (`4fbdca015befcad6e9d8d977c23986e843f504c8`) откачен точным возвратом blob `HANDOFF.md` через PR #144, merge `61a4f530b0ab0014ff4ed700b3f9d4f6db8f71fa`. Browser runtime/SQLite/27 MCP tools не меняли. Исторические комментарии GitHub оставлены в истории.
+- Проверка реального ChatGPT Cloud MCP после отката: `browser_task_status=IDLE`. Исходящее GPT1→GPT2 сообщение `msg_a9f5ffedb92d4bb1bd6b1e8c624f3c47` всё ещё `PENDING`, `provider_ack=false`; автоматический запуск GPT2 не доказан.
+- Активная отдельная source-only проверка WEB-18: [MCP session metadata](./infra/orchestrator/ORDINARY_CHAT_SESSION_META.md). Официальный `_meta["openai/session"]` может помочь коррелировать запросы из разных чатов, но это **не аутентификация**, не проверка независимого ChatGPT и не wake-up. Проводится обязательный offline MCP SDK тест; production не изменяли.
+- Текущий live baseline по последней реальной приёмке #45193688338: addon `6de308261748448fc38cbb4a0378e2fd6543803b`, core `0e04af007375d82daf8f7d3b36c71abb0c784e0b`, 27 tools; addon rollback `27fade1999fb2fd7591df6e307f40a6aee3f8932`. Живой version check перед будущим deploy обязателен. Никакие сервисы Netcup, secrets, права, оплата, Work не изменялись.
+- WEB-18 / 7.11 остаётся **PARTIAL**, не GO. Следующие проверки: SDK metadata → реальный Cloud transport без выдачи сырого ID → доверенная привязка session→agent → отдельно доказанный способ пробуждения второго обычного чата. Не имитировать второй GPT одним клиентом.
+
 ## Mail deployment 45191576983 — rollback, not accepted
 PR #141 merged e2101d8a723043f618a2881cde5f593984d23ae0; CI 45191049061
 Linux 3.11/3.12/3.13 + wheel PASS, Windows legacy FAIL (4 failures/66 errors;
