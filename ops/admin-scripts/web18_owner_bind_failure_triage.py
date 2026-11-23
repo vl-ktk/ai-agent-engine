@@ -117,12 +117,12 @@ def main():
             "chat_url": urls[1],
         }).encode("utf-8")
         proc = subprocess.run(
-            [str(staged), "-I", "-c", PROBE],
+            ["/usr/sbin/runuser", "-u", "ae-runtime", "--",
+             str(staged), "-I", "-c", PROBE],
             input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             timeout=40, check=False,
             env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
                  "LANG":"C.UTF-8","HOME":str(STATE)},
-            user="ae-runtime",
         )
         if proc.returncode == 0:
             try:
