@@ -10,6 +10,7 @@ Only finite booleans/status codes leave the host.
 from __future__ import annotations
 
 import http.client
+from contextlib import closing
 import importlib.util
 import json
 import os
@@ -101,7 +102,7 @@ def read_owner_urls() -> tuple[str, str]:
     """Query only the previously supplied owner notice from the MCP DB."""
     path = "file:" + quote(str(DB), safe="/") + "?mode=ro"
     try:
-        with sqlite3.connect(path, uri=True, timeout=5) as db:
+        with closing(sqlite3.connect(path, uri=True, timeout=5)) as db:
             db.execute("PRAGMA query_only=ON")
             rows = db.execute(
                 """SELECT body,sender_id,recipient_id,kind,expires_at,acked_at
