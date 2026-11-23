@@ -1,3 +1,15 @@
+# WEB-18 / 7.11 — LIVE PASS: проверены адрес проекта и точный адрес обычного чата, 23.11.2026
+
+СЛЕДУЮЩАЯ РАБОТА: подключить подтверждённый браузером адрес конкретного обычного чата к постоянному ChatGPTProjectRouteRegistry ВНУТРИ существующего TaskInbox single SQLite writer, связав owner/project/agent_id. После этого контролируемый browser Send в чат GPT №2, получение ответа и browser-возврат GPT №1. Не тратить время повторно на определение структуры URL и наличие авторизованного Chromium.
+
+ДОКАЗАТЕЛЬСТВА:
+- Netcup #45224455243 (https://github.com/vl-ktk/ai-agent-engine/actions/runs/45224455243): действующий Chromium через aeweb18-unlimited GUI работает, служба автозапуска включена. Ранее проверяли другую, не установленную службу ae-web18-chromium.service, поэтому её FALSE не означал отсутствие рабочего браузера.
+- Netcup #45222847232 (https://github.com/vl-ktk/ai-agent-engine/actions/runs/45222847232): редактор точного проекта был готов, целевой чат не был открыт.
+- Netcup #45224932254 (https://github.com/vl-ktk/ai-agent-engine/actions/runs/45224932254): OWNER_PROJECT_CHAT_URL_EDITOR_VERIFIED, project_url_was_verified=true, exact_chat_url_verified=true, chat_tab_opened=true, original_tabs_preserved=true, browser_send=false, working_sqlite_modified=false. Точный чат открылся по предоставленному владельцем адресу в авторизованном Chromium без нового входа, Send или изменения исходных вкладок.
+- PR #154 (https://github.com/vl-ktk/ai-agent-engine/pull/154): обе ссылки переданы в личный Netcup MessageBus через существующий Cloud MCP, без публикации приватных URL и UUID в GitHub.
+
+ФАКТИЧЕСКИЙ СТАТУС: source SQLite registry/rotation реализован (PR #150 и #152); browser Project/chat proof LIVE PASS; активная production route binding НЕ настроена, автоматическая ротация реальных чатов НЕ готова, обратный GPT1→GPT2→GPT1 цикл НЕ проверен. Пункт 7.11 остаётся PARTIAL/OPEN. Netcup core 0e04af007375d82daf8f7d3b36c71abb0c784e0b, addon 58fb7bfd780040ed4448f668a3c45f48f46da2c4; rollback addon 6de308261748448fc38cbb4a0378e2fd6543803b; main перед документацией ea91da2311d6bf1f10f23adf740efc37af81b2ba. Рабочие данные, секреты, серверные версии и переписки в этом документальном шаге не изменены.
+
 # WEB-18 / 7.11 — 23.11.2026 — пункт 1, фактическая исходная реализация
 
 **PR #150 объединён в main**, исходник `4b8b9739e67fc7de6366019b15a94318d034882f`. `ai_agent_engine/chatgpt_web_routes.py` и `tests/test_chatgpt_web_routes.py` реализуют owner/project/agent-scoped direct URL registry на единственном TaskInbox SQLite writer с постоянным хранением, сохранением истории и CAS-ротацией. Переход на другой чат не меняет agent_id и не перемещает чужие записи; исходный чат остается в базе. Ссылки `/share/` и непроверенные внешние адреса отклоняются.
