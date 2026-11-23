@@ -60,7 +60,7 @@ def baseline():
 SMOKE = r'''
 import asyncio,hashlib,json
 from pathlib import Path
-import httpx
+import httpx2 as httpx
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 state=Path("/var/lib/ai-agent-engine/web18-mcp")
