@@ -299,7 +299,7 @@ class AgentMessageBus:
                 raise MailboxError("WRITER_TRANSACTION_ACTIVE")
             with self._db:
                 row = self._db.execute(
-                    """SELECT acked_at,expires_at,correlation_id,sender_id
+                    """SELECT acked_at,expires_at,correlation_id,sender_id,kind,in_reply_to
                        FROM ae_agent_messages
                        WHERE message_id=? AND owner_id=? AND project_id=?
                          AND recipient_id=?""",
@@ -314,6 +314,16 @@ class AgentMessageBus:
                         """SELECT recipient_id,status FROM ae_send_only_journal
                            WHERE owner_id=? AND project_id=? AND message_id=?""",
                         (self.owner_id,self.project_id,message_id)).fetchone()
+                # A terminal callback must not be removed from the queue via
+                # the legacy ACK path before the reverse send is fenced.
+                if (journal is None and row[4] in ("result", "error") and row[5]
+                        and self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                             "AND name='ae_send_only_journal'").fetchone()
+                        and self._db.execute(
+                            """SELECT 1 FROM ae_send_only_journal
+                               WHERE owner_id=? AND project_id=? AND message_id=?""",
+                            (self.owner_id,self.project_id,row[5])).fetchone()):
+                    raise MailboxError("SEND_INTENT_NOT_FOUND")
                 if journal is not None:
                     if correlation_id is None:
                         raise MailboxError("CORRELATED_ACK_REQUIRED")
