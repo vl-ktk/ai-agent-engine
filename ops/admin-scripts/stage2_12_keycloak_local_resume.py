@@ -1,4 +1,4 @@
-"""Resume the existing local Keycloak service, repairing only its file access.
+"""Resume the existing local Keycloak service after verified file access repair.
 
 The owner-approved service account already exists. No new accounts, database
 roles, passwords, firewall or public endpoint changes. Preserve private modes
@@ -128,30 +128,21 @@ def main():
     need(len(clusters) == 1 and clusters[0].split()[:4] ==
          ["17", "aekeycloak", "15432", "online"], "DB_HOLD")
     journal()
-    plan = metadata_plan(gid)
-    evidence = Path(os.environ["AE_EVIDENCE"])
-    need(evidence.is_absolute() and evidence.is_dir() and evidence.stat().st_uid == 0, "EVIDENCE_HOLD")
-    with (evidence / "keycloak-file-metadata-before.json").open("x") as f:
-        os.fchmod(f.fileno(), 0o600)
-        json.dump([{"path": str(p), "gid": old_gid, "mode": old_mode}
-                   for p, old_gid, old_mode, _, _ in plan], f)
-        f.flush()
-        os.fsync(f.fileno())
-    for p, old_gid, old_mode, new_gid, new_mode in plan:
-        m = p.lstat()
-        need(m.st_uid == 0 and m.st_gid == old_gid
-             and stat.S_IMODE(m.st_mode) == old_mode, "FILE_CHANGED")
-        os.chown(p, 0, new_gid, follow_symlinks=False)
-        os.chmod(p, new_mode)
-    report("FILE_ACCESS_REPAIRED_COUNT=" + str(len(plan)))
+    need(not metadata_plan(gid), "FILE_METADATA_CHANGED_SINCE_REPAIR")
+    report("PREVIOUS_FILE_REPAIR_VERIFIED")
     for p in (ROOT / "bin/kc.sh", ROOT / "lib", CONFIG / "keycloak.conf", CONFIG / "localhost.key"):
         run("SERVICE_READ", ["runuser", "-u", "ae-keycloak", "--", "test", "-r", str(p)])
     run("SERVICE_EXEC", ["runuser", "-u", "ae-keycloak", "--", "test", "-x", str(ROOT / "bin/kc.sh")])
     report("SERVICE_ACCOUNT_ACCESS_PASS")
     baseline()
     try:
-        run("RESET_FAILED", ["systemctl", "reset-failed", "ae-keycloak.service"])
+        if state == "failed":
+            run("RESET_FAILED", ["systemctl", "reset-failed", "ae-keycloak.service"])
+        else:
+            report("RESET_FAILED_NOT_NEEDED")
+        report("START_REQUESTED")
         run("START", ["systemctl", "start", "ae-keycloak.service"], 180)
+        report("START_ACCEPTED")
         context = ssl.create_default_context(cafile=str(CONFIG / "localhost.crt"))
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                              urllib.request.HTTPSHandler(context=context))
