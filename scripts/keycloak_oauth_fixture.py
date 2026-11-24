@@ -51,6 +51,10 @@ def realm(origin, passwords, fixture_secret):
             "name": SCOPE, "protocol": "openid-connect",
             "attributes": {"include.in.token.scope": "true"},
             "protocolMappers": [{
+                "name": "authenticated-subject", "protocol": "openid-connect",
+                "protocolMapper": "oidc-sub-mapper",
+                "config": {"access.token.claim": "true", "introspection.token.claim": "true"}
+            }, {
                 "name": "resource-audience", "protocol": "openid-connect",
                 "protocolMapper": "oidc-audience-mapper",
                 "config": {"included.client.audience": "fixture-resource",
