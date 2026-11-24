@@ -211,8 +211,8 @@ main(args)
                         await asyncio.sleep(.05)
                     else:
                         self.fail("credential router did not become ready")
-                    old_owner = await http.get(url, headers={"Authorization":"Bearer "+"c"*48})
                     if not many:
+                        old_owner = await http.get(url, headers={"Authorization":"Bearer "+"c"*48})
                         self.assertEqual(old_owner.status_code,401)  # no implicit owner fallback
                 if many:
                     async with httpx.AsyncClient(headers={"Authorization":"Bearer "+"c"*48}) as http:
