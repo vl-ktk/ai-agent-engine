@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "90bfed6443fb40bd9cde82f7323c79c6",
+  "source_sha": "3fd99e82cff31732d4b4bf7f44756637c4697c78",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/web18_mail_release_preflight.py",
+  "script_sha256": "39f7781496b4688214fa1adad5065cc12e0abd0fcd278a47b6e7767e8a9b380a"
+}
