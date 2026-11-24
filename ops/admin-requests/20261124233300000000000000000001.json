@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "20261124233300000000000000000001",
+  "source_sha": "8e8be68e93f221e07586fe8b5376795d45be3c88",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_https_ingress_probe.py",
+  "script_sha256": "ac60a5aa71771695a8bb39f4168da56bcbf40cbaa62550265dd492ac9238bc6c"
+}
