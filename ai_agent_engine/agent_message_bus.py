@@ -218,31 +218,65 @@ class AgentMessageBus:
             for r in records
         ]
 
-    def ack(self, principal: MessagePrincipal,
-            *, message_id: str) -> dict[str, str]:
+    def ack(self, principal: MessagePrincipal, *, message_id: str,
+            correlation_id: str | None = None) -> dict[str, str]:
+        """Acknowledge receipt, not processing or provider delivery.
+
+        Send-only journal entries require a correlated, trusted recipient ACK.
+        Legacy messages retain the original interface. The MCP host must bind
+        the recipient identity independently of tool arguments.
+        """
         self._check_principal(principal)
         if type(message_id) is not str or not _MSG_ID.fullmatch(message_id):
             raise MailboxError("INVALID_MESSAGE_ID")
+        if correlation_id is not None and (type(correlation_id) is not str
+                or not _MSG_ID.fullmatch(correlation_id)):
+            raise MailboxError("INVALID_CORRELATION_ID")
         with self._lock:
+            if self._db.in_transaction:
+                raise MailboxError("WRITER_TRANSACTION_ACTIVE")
             with self._db:
                 row = self._db.execute(
-                    """SELECT acked_at,expires_at FROM ae_agent_messages
+                    """SELECT acked_at,expires_at,correlation_id,sender_id
+                       FROM ae_agent_messages
                        WHERE message_id=? AND owner_id=? AND project_id=?
                          AND recipient_id=?""",
                     (message_id,self.owner_id,self.project_id,
                      principal.agent_id)).fetchone()
                 if row is None:
                     raise MailboxError("MESSAGE_NOT_FOUND")
+                journal = None
+                if self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                    "AND name='ae_send_only_journal'").fetchone():
+                    journal = self._db.execute(
+                        """SELECT recipient_id,status FROM ae_send_only_journal
+                           WHERE owner_id=? AND project_id=? AND message_id=?""",
+                        (self.owner_id,self.project_id,message_id)).fetchone()
+                if journal is not None:
+                    if correlation_id is None:
+                        raise MailboxError("CORRELATED_ACK_REQUIRED")
+                    if (correlation_id != row[2] or row[3] not in principal.allowed_peers
+                            or journal[0] != principal.agent_id):
+                        raise MailboxError("ACK_SCOPE_MISMATCH")
+                    if journal[1] not in ("UNKNOWN_SEND", "SUBMITTED"):
+                        raise MailboxError("SEND_NOT_ACKNOWLEDGEABLE")
+                elif correlation_id is not None:
+                    raise MailboxError("SEND_INTENT_NOT_FOUND")
                 if row[0] is not None:
-                    return {"message_id":message_id,"status":"ALREADY_ACKED"}
-                now = self._clock()
-                if now >= row[1]:
-                    raise MailboxError("MESSAGE_EXPIRED")
-                self._db.execute(
-                    """UPDATE ae_agent_messages SET acked_at=?
-                       WHERE message_id=? AND acked_at IS NULL""",
-                    (now,message_id))
-                return {"message_id":message_id,"status":"ACKED"}
+                    result = {"message_id":message_id,"status":"ALREADY_ACKED"}
+                else:
+                    now = self._clock()
+                    if now >= row[1]:
+                        raise MailboxError("MESSAGE_EXPIRED")
+                    self._db.execute(
+                        """UPDATE ae_agent_messages SET acked_at=?
+                           WHERE message_id=? AND owner_id=? AND project_id=?
+                           AND recipient_id=? AND acked_at IS NULL""",
+                        (now,message_id,self.owner_id,self.project_id,principal.agent_id))
+                    result = {"message_id":message_id,"status":"ACKED"}
+                if journal is not None:
+                    result["correlation_id"] = correlation_id
+                return result
 
     def receipt(self, principal: MessagePrincipal,
                 *, message_id: str) -> dict[str, object]:

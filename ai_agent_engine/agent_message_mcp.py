@@ -1,16 +1,22 @@
 """Owner-authorized logical mailboxes; roles are addresses, not chat identity."""
 from .agent_message_bus import AgentMessageBus, MessagePrincipal, MailboxError
 
-def register_message_tools(server, bus: AgentMessageBus, principals: dict):
+def register_message_tools(server, bus: AgentMessageBus, principals: dict, *,
+                           bound_agent_id: str | None = None):
     """Host prebinds all permitted roles; never accept owner/project/grants in tools.
 
     Both roles belong to the authenticated owner. A shared owner connector can
     choose either address; this does not attest a ChatGPT conversation identity.
+    Send-only ACK requires a host-authenticated single-agent binding. The
+    host, not this registrar, establishes that identity before registration.
     """
     if not principals or any(type(p) is not MessagePrincipal or key!=p.agent_id
                              for key,p in principals.items()):
         raise ValueError("trusted principal map required")
     principals=dict(principals)
+    if bound_agent_id is not None and (type(bound_agent_id) is not str
+            or set(principals) != {bound_agent_id}):
+        raise ValueError("trusted single-agent binding required")
     from mcp.server.mcpserver.exceptions import ToolError
     def call(agent_id, fn, **kwargs):
         principal=principals.get(agent_id)
@@ -41,11 +47,15 @@ def register_message_tools(server, bus: AgentMessageBus, principals: dict):
         return {"messages": call(agent_id,bus.inbox,limit=limit)}
 
     @server.tool()
-    async def message_ack(agent_id: str, message_id: str):
+    async def message_ack(agent_id: str, message_id: str, correlation_id: str | None = None):
         """Recipient explicitly acknowledges receipt. Idempotent, durable.
         This is not proof of processing an external action or a model reply.
         """
-        return call(agent_id,bus.ack,message_id=message_id)
+        if bound_agent_id is None and correlation_id is not None:
+            raise ToolError("BOUND_AGENT_REQUIRED")
+        if bound_agent_id is not None and correlation_id is None:
+            raise ToolError("CORRELATED_ACK_REQUIRED")
+        return call(agent_id,bus.ack,message_id=message_id,correlation_id=correlation_id)
 
     @server.tool()
     async def message_status(agent_id: str, message_id: str):
