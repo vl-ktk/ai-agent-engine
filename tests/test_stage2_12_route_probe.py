@@ -41,6 +41,9 @@ class RouteProbeTests(unittest.TestCase):
 
     def result(self):
         return dict(status="OBSERVED", sqlite_changes=0, browser_mutations=False,
+                    shape=dict(contexts=1,project_tabs=1,project_ui_ready=True,
+                               chat_tabs=[1,1],chat_ui_ready=[True,True],
+                               recognized_editors=[1,1],generic_editors=[1,1]),
                     routes=[dict(agent_id=a, revision=1, route_editor="OBSERVED",
                                  draft_text="EMPTY_TEXT") for a in ("gpt1","gpt2")])
 
