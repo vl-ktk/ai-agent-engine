@@ -157,7 +157,13 @@ uvicorn.run(app,host="127.0.0.1",port=int(sys.argv[2]),access_log=False,log_leve
                 if process.stderr is not None:
                     process.stderr.close()
 
-    async def test_three_credentials_select_distinct_mailboxes_on_one_runtime(self):
+    async def test_two_credentials_select_distinct_mailboxes_on_one_runtime(self):
+        await self.credential_matrix(False)
+
+    async def test_provider_neutral_agents_and_preserved_owner_on_one_runtime(self):
+        await self.credential_matrix(True)
+
+    async def credential_matrix(self, many):
         child = """
 import sys,json
 from pathlib import Path
@@ -171,18 +177,25 @@ config={"database":str(root/"db/tasks.sqlite"),"workspaces":str(root/"workspaces
  "browser_leases":str(root/"leases"),"owner_id":"owner","project_id":"project",
  "worker_id":"browser-worker","cdp_endpoint":"http://127.0.0.1:9222",
  "port":int(sys.argv[2]),"grant_seconds":3600}
+many=sys.argv[3]=="many"
+tokens={"planner":"a"*48,"claude.review":"b"*48,"local:qwen":"x"*48} if many else {"gpt1":"a"*48,"gpt2":"b"*48}
 for name,content in (("config",json.dumps(config)),("token","c"*48),
- ("mailbox-tokens",json.dumps({"gpt1":"a"*48,"gpt2":"b"*48,"qa-3":"d"*48}))):
+ ("mailbox-tokens",json.dumps(tokens))):
  (root/name).write_text(content)
  (root/name).chmod(0o600)
-main(["--config",str(root/"config"),"--token-file",str(root/"token"),
-      "--mailbox-credentials-file",str(root/"mailbox-tokens")])
+args=["--config",str(root/"config"),"--token-file",str(root/"token"),
+      "--mailbox-credentials-file",str(root/"mailbox-tokens")]
+if many:
+ (root/"peers").write_text(json.dumps({"planner":["claude.review","local:qwen"],"claude.review":["planner"],"local:qwen":["planner"]}))
+ (root/"peers").chmod(0o600)
+ args += ["--mailbox-agent-peers-file",str(root/"peers"),"--preserve-owner-connector"]
+main(args)
 """
         with tempfile.TemporaryDirectory() as folder:
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1", 0))
                 port = listener.getsockname()[1]
-            process = subprocess.Popen([sys.executable, "-c", child, folder, str(port)],
+            process = subprocess.Popen([sys.executable, "-c", child, folder, str(port), "many" if many else "pair"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             url = f"http://127.0.0.1:{port}/mcp"
             try:
@@ -198,13 +211,26 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         await asyncio.sleep(.05)
                     else:
                         self.fail("credential router did not become ready")
-                    old_owner = await http.get(url, headers={"Authorization":"Bearer "+"c"*48})
-                    self.assertEqual(old_owner.status_code,401)  # no shared-owner fallback
+                    if not many:
+                        old_owner = await http.get(url, headers={"Authorization":"Bearer "+"c"*48})
+                        self.assertEqual(old_owner.status_code,401)  # no implicit owner fallback
+                if many:
+                    async with httpx.AsyncClient(headers={"Authorization":"Bearer "+"c"*48}) as http:
+                        async with Client(streamable_http_client(url,http_client=http)) as owner:
+                            status=await owner.call_tool("browser_task_status",{})
+                            self.assertFalse(status.is_error,str(status))
+                            self.assertEqual(json.loads(status.content[0].text)["mailbox_binding"]["mode"],"SHARED_OWNER")
+                    async with httpx.AsyncClient(headers={"Authorization":"Bearer "+"x"*48}) as http:
+                        async with Client(streamable_http_client(url,http_client=http)) as local:
+                            status=await local.call_tool("browser_task_status",{})
+                            self.assertFalse(status.is_error,str(status))
+                            self.assertEqual(json.loads(status.content[0].text)["mailbox_binding"]["agent_id"],"local:qwen")
+                source, target = ("planner","claude.review") if many else ("gpt1","gpt2")
                 async with httpx.AsyncClient(headers={"Authorization":"Bearer "+"a"*48}) as ha, \
                            httpx.AsyncClient(headers={"Authorization":"Bearer "+"b"*48}) as hb:
                     async with Client(streamable_http_client(url,http_client=ha)) as a, \
                                Client(streamable_http_client(url,http_client=hb)) as b:
-                        for client, agent, other in ((a,"gpt1","gpt2"),(b,"gpt2","gpt1")):
+                        for client, agent, other in ((a,source,target),(b,target,source)):
                             state = await client.call_tool("browser_task_status", {},
                                 meta={"openai/session":"same-forged-session"})
                             self.assertFalse(state.is_error, str(state))
@@ -213,29 +239,18 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                             denied = await client.call_tool("message_receive", {"agent_id":other})
                             self.assertTrue(denied.is_error)
                             self.assertIn("MESSAGE_ROLE_DENIED", str(denied))
-                        sent = await a.call_tool("message_send", dict(agent_id="gpt1",
-                            recipient_id="gpt2",body="synthetic HTTP message",kind="task",
+                        if many:
+                            denied=await b.call_tool("message_send",dict(agent_id=target,
+                                recipient_id="local:qwen",body="synthetic forbidden peer",request_id="forbidden-peer-001"))
+                            self.assertTrue(denied.is_error)
+                        sent = await a.call_tool("message_send", dict(agent_id=source,
+                            recipient_id=target,body="synthetic HTTP message",kind="task",
                             request_id="two-credential-http-001"))
                         self.assertFalse(sent.is_error, str(sent))
                         mid = json.loads(sent.content[0].text)["message_id"]
-                        received = await b.call_tool("message_receive", dict(agent_id="gpt2",message_id=mid))
+                        received = await b.call_tool("message_receive", dict(agent_id=target,message_id=mid))
                         self.assertFalse(received.is_error, str(received))
                         self.assertEqual(json.loads(received.content[0].text)["messages"][0]["message_id"], mid)
-                        async with httpx.AsyncClient(headers={"Authorization":"Bearer "+"d"*48}) as hc:
-                            async with Client(streamable_http_client(url,http_client=hc)) as third:
-                                status = await third.call_tool("browser_task_status", {})
-                                self.assertFalse(status.is_error, str(status))
-                                self.assertEqual(json.loads(status.content[0].text)["mailbox_binding"]["agent_id"], "qa-3")
-                                denied = await third.call_tool("message_receive", {"agent_id":"gpt1"})
-                                self.assertTrue(denied.is_error)
-                                posted = await a.call_tool("message_send", dict(agent_id="gpt1",
-                                    recipient_id="qa-3", body="third-agent HTTP task", kind="task",
-                                    request_id="three-credential-http-002"))
-                                self.assertFalse(posted.is_error, str(posted))
-                                third_id = json.loads(posted.content[0].text)["message_id"]
-                                incoming = await third.call_tool("message_receive", dict(agent_id="qa-3", message_id=third_id))
-                                self.assertFalse(incoming.is_error, str(incoming))
-                                self.assertEqual(json.loads(incoming.content[0].text)["messages"][0]["message_id"], third_id)
             finally:
                 process.terminate()
                 try:

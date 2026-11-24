@@ -128,9 +128,10 @@ class SessionHintTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime.inbox._store._db().total_changes, before)
 
     async def test_configured_third_agent_uses_same_writer_and_scope(self):
-        agents = frozenset(("lead", "worker-2", "qa-3"))
-        first = create_owner_runtime_mcp(self.runtime, bound_agent_id="lead", mailbox_agents=agents)
-        third = create_owner_runtime_mcp(self.runtime, bound_agent_id="qa-3", mailbox_agents=agents)
+        peers = {"lead": frozenset({"worker-2", "qa-3"}),
+                 "worker-2": frozenset({"lead"}), "qa-3": frozenset({"lead"})}
+        first = create_owner_runtime_mcp(self.runtime, bound_agent_id="lead", agent_peers=peers)
+        third = create_owner_runtime_mcp(self.runtime, bound_agent_id="qa-3", agent_peers=peers)
         async with Client(first) as sender, Client(third) as recipient:
             posted = await sender.call_tool("message_send", dict(
                 agent_id="lead", recipient_id="qa-3", body="synthetic third-agent task",
@@ -149,7 +150,7 @@ class SessionHintTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(outside.is_error)
             self.assertIn("RECIPIENT_DENIED", str(outside))
         with self.assertRaisesRegex(ValueError, "TRUSTED_MAILBOX_BINDING_REQUIRED"):
-            create_owner_runtime_mcp(self.runtime, bound_agent_id="outside", mailbox_agents=agents)
+            create_owner_runtime_mcp(self.runtime, bound_agent_id="outside", agent_peers=peers)
 
     async def test_default_connector_is_explicitly_shared(self):
         async with Client(self.server) as client:

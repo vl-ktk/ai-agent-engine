@@ -31,15 +31,9 @@ def _validated_tokens(tokens):
     return dict(tokens)
 
 
-def mailbox_peer_map(agents):
-    """Existing same-project peer semantics, generalized to the approved roster."""
-    agents = validated_mailbox_agents(agents)
-    return {a: agents - {a} for a in agents}
-
-
 class CredentialMailboxASGI:
     """Dispatch only by credential, never path, query, headers with role, or meta."""
-    def __init__(self, apps, tokens, lifespan_app):
+    def __init__(self, apps, tokens, lifespan_app, *, owner_app=None, owner_token=None):
         tokens = _validated_tokens(tokens)
         if type(apps) is not dict or set(apps) != set(tokens) or not all(
                 callable(app) for app in apps.values()) or not callable(lifespan_app):
@@ -47,6 +41,12 @@ class CredentialMailboxASGI:
         # Store digests, not raw bearer material. Compare fixed-length digests.
         self._routes = tuple((hashlib.sha256(('Bearer ' + tokens[a]).encode()).digest(), apps[a])
                              for a in sorted(tokens))
+        if owner_app is not None or owner_token is not None:
+            if (not callable(owner_app) or type(owner_token) is not str
+                    or not re.fullmatch(r'[A-Za-z0-9_-]{43,256}', owner_token)
+                    or owner_token in tokens.values()):
+                raise ValueError('DISTINCT_OWNER_CREDENTIAL_REQUIRED')
+            self._routes += ((hashlib.sha256(('Bearer ' + owner_token).encode()).digest(), owner_app),)
         self._lifespan = lifespan_app
 
     async def __call__(self, scope, receive, send):
@@ -70,24 +70,35 @@ class CredentialMailboxASGI:
         return await selected(scope, receive, send)
 
 
-def create_authenticated_mailbox_http(runtime, *, mailbox_tokens):
+def create_authenticated_mailbox_http(runtime, *, mailbox_tokens, agent_peers=None, owner_token=None):
     """Trusted host supplies existing approved credentials; default CLI unchanged.
 
     All MCP apps share runtime.inbox, its SQLite writer, locks and browser gate.
     Lifespans are entered/exited together; failed startup unwinds earlier apps.
     """
     tokens = _validated_tokens(mailbox_tokens)  # before any MCP/SQLite side effect
-    agents = validated_mailbox_agents(frozenset(tokens))
+    from .agent_message_binding import host_agent_peers
+    peers = host_agent_peers(agent_peers)
+    if not tokens.keys() <= peers.keys():
+        raise ValueError('CREDENTIAL_AGENT_NOT_CONFIGURED')
+    if owner_token is not None and (type(owner_token) is not str or
+            not re.fullmatch(r'[A-Za-z0-9_-]{43,256}', owner_token) or owner_token in tokens.values()):
+        raise ValueError('DISTINCT_OWNER_CREDENTIAL_REQUIRED')
     from starlette.applications import Starlette
     from .browser_runtime import create_owner_runtime_mcp
-    apps = {a: create_owner_runtime_mcp(runtime, bound_agent_id=a, mailbox_agents=agents).streamable_http_app(
+    apps = {a: create_owner_runtime_mcp(runtime, bound_agent_id=a, agent_peers=peers).streamable_http_app(
                 stateless_http=True, json_response=True) for a in sorted(tokens)}
+    owner_app = None if owner_token is None else create_owner_runtime_mcp(runtime).streamable_http_app(
+        stateless_http=True, json_response=True)
 
     @asynccontextmanager
     async def lifespan(_app):
         async with AsyncExitStack() as stack:
             for app in apps.values():
                 await stack.enter_async_context(app.router.lifespan_context(app))
+            if owner_app is not None:
+                await stack.enter_async_context(owner_app.router.lifespan_context(owner_app))
             yield
 
-    return CredentialMailboxASGI(apps, tokens, Starlette(lifespan=lifespan))
+    return CredentialMailboxASGI(apps, tokens, Starlette(lifespan=lifespan),
+                                 owner_app=owner_app, owner_token=owner_token)

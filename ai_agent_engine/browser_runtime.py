@@ -410,19 +410,18 @@ class OwnerBearerASGI:
         return await self.app(scope, receive, send)
 
 
-def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, mailbox_agents=None):
+def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None):
     """Compose one host-selected mailbox on the existing writer.
 
     The authenticated transport host must select the binding, independently
     of tool arguments and client metadata. This does not attest a ChatGPT
     conversation or provide a way to activate one. None preserves the
-    existing shared-owner connector when no explicit roster is supplied.
-    The credential-file opt-in supplies a trusted roster; no model input selects it.
+    existing shared-owner connector; CLI startup remains shared.
     """
-    from .mailbox_http_binding import LEGACY_MAILBOX_AGENTS, validated_mailbox_agents
-    agents = validated_mailbox_agents(LEGACY_MAILBOX_AGENTS if mailbox_agents is None else mailbox_agents)
+    from .agent_message_binding import host_agent_peers
+    peers = host_agent_peers(agent_peers)
     if bound_agent_id is not None and (
-            type(bound_agent_id) is not str or bound_agent_id not in agents):
+            type(bound_agent_id) is not str or bound_agent_id not in peers):
         raise ValueError("TRUSTED_MAILBOX_BINDING_REQUIRED")
     from mcp.server.mcpserver.exceptions import ToolError
     server = create_browser_chatgpt_mcp(runtime._session, trusted_bridge=runtime)
@@ -493,15 +492,15 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, mailbox_agents=Non
         """
         return await invoke(runtime.end)
 
-    # Only host-approved agents may address peers in the same project roster.
+    # Only configured principals and explicit peer edges authorize mailbox access.
     # Roles identify mailboxes; they do not prove the originating ChatGPT chat.
     from .agent_message_bus import AgentMessageBus, MessagePrincipal
     from .agent_message_mcp import register_message_tools
     bus = AgentMessageBus(runtime.inbox._store._db(), runtime.inbox._lock,
                           owner_id=runtime.scope.owner_id, project_id=runtime.project_id)
-    selected = (bound_agent_id,) if bound_agent_id is not None else sorted(agents)
+    selected = (bound_agent_id,) if bound_agent_id is not None else sorted(peers)
     principals = {agent: MessagePrincipal(runtime.scope.owner_id, runtime.project_id,
-                  agent, agents - {agent}) for agent in selected}
+                  agent, peers[agent]) for agent in selected}
     register_message_tools(server, bus, principals, bound_agent_id=bound_agent_id)
     return server
 
@@ -512,6 +511,8 @@ def main(argv=None):
     parser.add_argument("--token-file", type=Path, required=True)
     parser.add_argument("--owner-pinned-chat-file", type=Path, action="append", default=[])
     parser.add_argument("--mailbox-credentials-file", type=Path, default=None)
+    parser.add_argument("--mailbox-agent-peers-file", type=Path, default=None)
+    parser.add_argument("--preserve-owner-connector", action="store_true")
     args = parser.parse_args(argv)
     config = json.loads(private_file(args.config))
     required = {"database", "workspaces", "browser_leases", "owner_id",
@@ -524,11 +525,22 @@ def main(argv=None):
         raise SystemExit("INVALID_OWNER_PORT")
     token = private_file(args.token_file).decode("ascii").strip()
     credentials = None
+    peers = None
+    if (args.mailbox_agent_peers_file is not None or args.preserve_owner_connector) and args.mailbox_credentials_file is None:
+        raise SystemExit("MAILBOX_CREDENTIAL_OPT_IN_REQUIRED")
+    if args.mailbox_agent_peers_file is not None:
+        from .agent_message_binding import parse_host_agent_peers
+        peers = parse_host_agent_peers(json.loads(private_file(args.mailbox_agent_peers_file)))
     if args.mailbox_credentials_file is not None:
         from .mailbox_http_binding import _validated_tokens
         credentials = json.loads(private_file(args.mailbox_credentials_file))
         try:
             credentials = _validated_tokens(credentials)
+            from .agent_message_binding import host_agent_peers
+            if not credentials.keys() <= host_agent_peers(peers).keys():
+                raise ValueError('unknown credential principal')
+            if args.preserve_owner_connector and token in credentials.values():
+                raise ValueError('owner and mailbox credentials must differ')
         except ValueError:
             raise SystemExit("INVALID_MAILBOX_CREDENTIAL_CONFIGURATION") from None
     policy = BrowserPolicy(tuple(config.get("allowed_hosts", ())),
@@ -546,8 +558,8 @@ def main(argv=None):
         from .chatgpt_web_route_host import bind_private_owner_project_chat
         from .chatgpt_web_routes import ChatRouteHold
         try:
-            from .mailbox_http_binding import LEGACY_MAILBOX_AGENTS
-            approved_agents = LEGACY_MAILBOX_AGENTS if credentials is None else frozenset(credentials)
+            from .agent_message_binding import host_agent_peers
+            approved_agents = frozenset(host_agent_peers(peers))
             for pin_file in args.owner_pinned_chat_file:
                 bind_private_owner_project_chat(runtime, pin_file, allowed_agents=approved_agents)
         except ChatRouteHold:
@@ -558,9 +570,11 @@ def main(argv=None):
             stateless_http=True, json_response=True), token)
     else:
         # Explicit host opt-in. Private credentials are never created by startup
-        # or accepted from MCP arguments. No fallback to the shared owner mode.
+        # or accepted from MCP arguments. The owner route requires a separate,
+        # explicit preservation flag and its own distinct credential.
         from .mailbox_http_binding import create_authenticated_mailbox_http
-        app = create_authenticated_mailbox_http(runtime, mailbox_tokens=credentials)
+        app = create_authenticated_mailbox_http(runtime, mailbox_tokens=credentials,
+            agent_peers=peers, owner_token=token if args.preserve_owner_connector else None)
         del credentials
     import uvicorn
     # Exactly one process. No reload/workers, no public listen, no access log.
