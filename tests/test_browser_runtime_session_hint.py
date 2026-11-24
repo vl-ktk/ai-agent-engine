@@ -75,6 +75,65 @@ class SessionHintTests(unittest.IsolatedAsyncioTestCase):
                 return json.loads(result.content[0].text)["session_hint"]["correlation"]
             self.assertNotEqual(await query(a), await query(b))
 
+    async def test_host_bound_mailboxes_share_writer_and_reject_other_role(self):
+        first = create_owner_runtime_mcp(self.runtime, bound_agent_id="gpt1")
+        second = create_owner_runtime_mcp(self.runtime, bound_agent_id="gpt2")
+        async with Client(first) as sender, Client(second) as recipient:
+            tools = await recipient.list_tools()
+            self.assertEqual(len(tools.tools), 27)
+            schemas = {t.name: t.input_schema.get("properties", {}) for t in tools.tools}
+            self.assertIn("correlation_id", schemas["message_ack"])
+            self.assertIn("message_id", schemas["message_receive"])
+            self.assertNotIn("bound_agent_id", schemas["message_send"])
+            posted = await sender.call_tool("message_send", dict(
+                agent_id="gpt1", recipient_id="gpt2", body="synthetic",
+                request_id="bound-runtime-sdk-001", kind="task"))
+            self.assertFalse(posted.is_error, str(posted))
+            mid = json.loads(posted.content[0].text)["message_id"]
+            incoming = await recipient.call_tool("message_receive", dict(
+                agent_id="gpt2", message_id=mid))
+            self.assertFalse(incoming.is_error, str(incoming))
+            self.assertEqual(json.loads(incoming.content[0].text)["messages"][0]["message_id"], mid)
+            wrong = await recipient.call_tool("message_receive", dict(agent_id="gpt1"),
+                meta={"openai/session":"forged-gpt1-session"})
+            self.assertTrue(wrong.is_error)
+            self.assertIn("MESSAGE_ROLE_DENIED", str(wrong))
+            missing = await recipient.call_tool("message_ack", dict(agent_id="gpt2",message_id=mid))
+            self.assertTrue(missing.is_error)
+            self.assertIn("CORRELATED_ACK_REQUIRED", str(missing))
+            # No send intent was created: neither SDK call nor metadata is delivery proof.
+            premature = await recipient.call_tool("message_ack",
+                dict(agent_id="gpt2",message_id=mid,correlation_id=mid))
+            self.assertTrue(premature.is_error)
+            self.assertIn("SEND_INTENT_NOT_FOUND", str(premature))
+
+    async def test_host_binding_does_not_depend_on_client_metadata(self):
+        bound = create_owner_runtime_mcp(self.runtime, bound_agent_id="gpt2")
+        async with Client(bound) as client:
+            for meta in (None, {"openai/session":"pretend-gpt1"},
+                         {"openai/session":5}, {"bound_agent_id":"gpt1"}):
+                result = await client.call_tool("browser_task_status", {}, meta=meta)
+                self.assertFalse(result.is_error, str(result))
+                status = json.loads(result.content[0].text)
+                self.assertEqual(status["mailbox_binding"],
+                    dict(mode="HOST_BOUND",agent_id="gpt2",conversation_attested=False))
+                self.assertFalse(status["session_hint"]["authenticated"])
+                self.assertFalse(status["session_hint"]["can_wake_chat"])
+
+    async def test_invalid_host_binding_rejected_before_server_creation(self):
+        before = self.runtime.inbox._store._db().total_changes
+        for agent in ("other", "", 5, True, ["gpt1"], {"agent":"gpt1"}):
+            with self.assertRaisesRegex(ValueError, "TRUSTED_MAILBOX_BINDING_REQUIRED"):
+                create_owner_runtime_mcp(self.runtime, bound_agent_id=agent)
+        self.assertEqual(self.runtime.inbox._store._db().total_changes, before)
+
+    async def test_default_connector_is_explicitly_shared(self):
+        async with Client(self.server) as client:
+            result = await client.call_tool("browser_task_status", {})
+            self.assertFalse(result.is_error)
+            self.assertEqual(json.loads(result.content[0].text)["mailbox_binding"],
+                dict(mode="SHARED_OWNER", agent_id=None, conversation_attested=False))
+
 
 if __name__ == "__main__":
     unittest.main()

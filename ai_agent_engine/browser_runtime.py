@@ -410,7 +410,17 @@ class OwnerBearerASGI:
         return await self.app(scope, receive, send)
 
 
-def create_owner_runtime_mcp(runtime):
+def create_owner_runtime_mcp(runtime, *, bound_agent_id=None):
+    """Compose one host-selected mailbox on the existing writer.
+
+    The authenticated transport host must select the binding, independently
+    of tool arguments and client metadata. This does not attest a ChatGPT
+    conversation or provide a way to activate one. None preserves the
+    existing shared-owner connector; CLI startup remains shared.
+    """
+    if bound_agent_id is not None and (
+            type(bound_agent_id) is not str or bound_agent_id not in ("gpt1", "gpt2")):
+        raise ValueError("TRUSTED_MAILBOX_BINDING_REQUIRED")
     from mcp.server.mcpserver.exceptions import ToolError
     server = create_browser_chatgpt_mcp(runtime._session, trusted_bridge=runtime)
     # Per-process correlation only. Never use client _meta for authorization.
@@ -453,7 +463,10 @@ def create_owner_runtime_mcp(runtime):
                                        "sha256").hexdigest()[:20]
             except UnicodeError:
                 present = False
-        return {**result, "session_hint": {
+        return {**result, "mailbox_binding": {
+            "mode": "HOST_BOUND" if bound_agent_id else "SHARED_OWNER",
+            "agent_id": bound_agent_id, "conversation_attested": False,
+        }, "session_hint": {
             "present": present, "correlation": correlation,
             "authenticated": False, "can_wake_chat": False}}
 
@@ -486,7 +499,9 @@ def create_owner_runtime_mcp(runtime):
     principals = {agent: MessagePrincipal(runtime.scope.owner_id, runtime.project_id,
                   agent, frozenset({peer})) for agent, peer in
                   (("gpt1", "gpt2"), ("gpt2", "gpt1"))}
-    register_message_tools(server, bus, principals)
+    if bound_agent_id is not None:
+        principals = {bound_agent_id: principals[bound_agent_id]}
+    register_message_tools(server, bus, principals, bound_agent_id=bound_agent_id)
     return server
 
 
