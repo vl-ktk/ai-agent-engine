@@ -5,6 +5,7 @@ roles, passwords, firewall or public endpoint changes. Preserve private modes
 and original metadata; do not recreate the service or its database.
 """
 import json
+import ipaddress
 import os
 from pathlib import Path
 import re
@@ -104,6 +105,36 @@ def metadata_plan(gid):
     return result
 
 
+def listener_kind(row):
+    """Classify only the requested TCP listener, not a remote peer address."""
+    fields = row.split()
+    if len(fields) < 5 or fields[0] != "LISTEN":
+        return "MALFORMED"
+    address, sep, port = fields[3].rpartition(":")
+    if not sep or port != "18443":
+        return "MALFORMED"
+    if address.startswith("[") and address.endswith("]"):
+        address = address[1:-1]
+    if address == "*":
+        return "WILDCARD"
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return "MALFORMED"
+    if ip == ipaddress.IPv4Address("127.0.0.1"):
+        return "IPV4_LOOPBACK"
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped == ipaddress.IPv4Address("127.0.0.1"):
+        return "MAPPED_IPV4_LOOPBACK"
+    if ip.is_unspecified:
+        return "WILDCARD"
+    return "OTHER_ADDRESS"
+
+
+def listener_is_private(rows):
+    return bool(rows) and all(listener_kind(row) in (
+        "IPV4_LOOPBACK", "MAPPED_IPV4_LOOPBACK") for row in rows)
+
+
 def main():
     baseline()
     need(UNIT.is_file() and not UNIT.is_symlink()
@@ -159,7 +190,11 @@ def main():
         else:
             raise RuntimeError("DISCOVERY_TIMEOUT")
         rows = run("SOCKET", ["ss", "-H", "-ltn", "sport", "=", ":18443"]).splitlines()
-        need(len(rows) == 1 and rows[0].split()[3] == "127.0.0.1:18443", "LISTENER_HOLD")
+        report("TLS_DISCOVERY_PASS")
+        kinds = sorted(set(listener_kind(row) for row in rows))
+        report("LISTENER_" + ("_".join(kinds) or "MISSING"))
+        need(listener_is_private(rows), "LISTENER_HOLD")
+        report("LOOPBACK_LISTENER_PASS")
         run("ACTIVE", ["systemctl", "is-active", "--quiet", "ae-keycloak.service"])
         baseline()
         report("LOCAL_TLS_DISCOVERY_AND_DB_PASS")
