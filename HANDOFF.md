@@ -1,4 +1,20 @@
-# 24.11.2026 — текущий только 2.12; live credential opt-in не включён
+# 24.11.2026 — только 2.12; много logical агентов, approved bootstrap
+
+**Последнее указание владельца:** будет много разных AI-агентов. Credential transport обобщён: provider-neutral agent_id, отдельный trusted peer graph, без hardcoded максимума в два агента и без implicit all-to-all. Один runtime/SQLite writer; logical apps не являются отдельными OS-процессами. gpt1/gpt2 остаются только начальными совместимыми профилями. Добавлен явный opt-in сохранения существующего owner connector по отдельному credential; strict mode без этого флага прежний. Это работа по identity readiness внутри 2.12, не начало 3.x/другого подпункта.
+
+**Разрешение уже получено:** владелец ответил «Да» на конкретный запрос создания двух начальных агентских credentials и настройки двух MCP connections. Не повторять этот запрос. Подготовлен source-pinned admin script: атомарно создаёт private 0600 pair, при повторе сохраняет валидный файл, не экспортирует значения, не меняет services/config/SQLite и не включает auth. Live provision ещё НЕ выполнялся.
+
+**Фактический UI результат:** Create MCP Connection даёт OAuth/None/OAuth-or-None, URL/Tunnel, без bearer/API-key/custom-header поля. Первоначальный план manual bearer в connector через эту форму неприменим. Через authenticated Platform UI в прежней Personal org/workspace созданы GPT1 tunnel resource `tunnel_6b05d4bbbf448191a66048765d18a33c` и GPT2 `tunnel_6b05d4d5e1dc81919686c4b1cbc6ceb3`; success наблюдался. Tunnel clients не запускались, новые ChatGPT connections не созданы. Прежний tunnel/connector сохранён. Это два transport-specific bootstrap-профиля, не инфраструктура «по tunnel на любого будущего агента»; общий logical registry не зависит от tunnel. Нового сервера, inference API, покупки или изменений key/ACL не было.
+
+**Локальная проверка:** compileall PASS; 22 focused tests OK (10 Windows skips: 4 Linux HTTP, 6 POSIX provisioning), 12 реально выполнены. Среди них credential selection из 256 logical IDs с подложными path/query, sparse peer graph и отрицательные scope проверки. Новая real HTTP/SDK матрица проверяет planner/claude.review/local:qwen на одном daemon и сохранённый owner route; на Windows skipped, обязательный Linux CI ещё требуется. Public-source/workflow scans и diff check PASS до финального doc update. Не выдавать число logical routes за production нагрузочный тест.
+
+**Продолжение строго 2.12:** проверить Linux CI, merge source, выполнить reviewed admin provision без экспорта ключей. Далее подготовить guarded addon upgrade с idle/backup/rollback и явным сохранением прежнего owner connector; static Authorization private files для двух новых tunnel profiles, существующий runtime key сначала штатно проверить, не расширять ACL. Личный login/2FA/consent не автоматизировать. Обычный chat wake и live credential-bound MCP ещё не доказаны; 2.12 [ ] PARTIAL, остальные пункты не начинать. [Процедура](./docs/STAGE2_12_MAILBOX_TRANSPORT.md).
+
+Последняя проверенная live база: core `0e04af007375d82daf8f7d3b36c71abb0c784e0b`, addon `582532f588e6d29dc087bbc30182fe59de70aa66`; в этом изменении runtime не обновлялся. Source baseline/rollback `8516cf90fe4a492d491fc28369246b0a8db34985`, runtime rollback не понадобился. Ветка `codex/stage-2-12-provision-approved-mailboxes` в отдельной рабочей копии ../ai-agent-engine-stage-2-12; исходная dirty workspace не тронута. Ни Send/ACK/create chat, ни изменение registered routes/черновиков не выполнялись.
+
+---
+
+# Предыдущий результат — live credential opt-in не включён
 
 **Новый результат:** PR #211 merged `baec6239d92264dbc7805b03bcdabadf56d196ba`: credential-selected MCP transport и явный CLI `--mailbox-credentials-file`. Два approved private credentials выбирают разные fixed principals независимо от path/query/tool args/meta; один runtime/SQLite writer/browser gate, оба lifespans; 401 при неверном/дублированном auth. Default startup прежний; opt-in не имеет shared-owner fallback. Source не создаёт ключи. PR #212 merged `8ba4f036e971cc6f991fe6095e2058b149469be6`: только private tunnel config shape в inventory.
 
