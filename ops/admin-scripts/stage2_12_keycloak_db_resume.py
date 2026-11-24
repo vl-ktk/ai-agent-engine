@@ -18,10 +18,24 @@ UNITS = ("ae-controller.service", "ae-backup.timer", "ae-host-check.timer")
 def run(code, args, timeout=30):
     try:
         p = subprocess.run(args, env=ENV, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=timeout, check=False)
+                           capture_output=True, text=True, timeout=timeout, check=False,
+                           cwd="/")
     except (OSError, subprocess.TimeoutExpired):
         raise RuntimeError(code + "_EXEC") from None
     if p.returncode:
+        err = p.stderr.lower()
+        # Fixed categories only; never emit actual config, paths or command output.
+        category = next((name for needle, name in (
+            ("permission denied", "PERMISSION"),
+            ("could not change directory", "CWD"),
+            ("could not access directory", "DIRECTORY"),
+            ("configuration file", "CONFIG_FILE"),
+            ("unrecognized configuration parameter", "PARAMETER"),
+            ("no such file", "MISSING_FILE"),
+            ("address already in use", "PORT_IN_USE"),
+            ("certificate", "CERTIFICATE"),
+        ) if needle in err), "OTHER")
+        report(code + "_ERROR_" + category)
         raise RuntimeError(code + "_RC")
     return p.stdout.strip()
 
