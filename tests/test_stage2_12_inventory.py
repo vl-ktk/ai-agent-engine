@@ -26,6 +26,7 @@ class InventoryTests(unittest.TestCase):
         config = self.config
         # Keep the real fixed path; only mock its filesystem operations.
         with patch.dict(os.environ, {"AE_EXPECTED_CURRENT": SHA, "AE_REQUEST_ID": "c" * 32}), \
+             patch.dict(self.scope, {"tunnel_summary": lambda: {"private_config_readable": False}}), \
              patch("os.geteuid", return_value=root, create=True), \
              patch("os.readlink", side_effect=targets or ["releases/"+SHA, "releases/"+ADDON]*2), \
              patch("subprocess.run", return_value=SimpleNamespace(stdout=status or "ActiveState=active\nMainPID=123\nUser=ae-runtime\n")) as command, \
@@ -67,6 +68,20 @@ class InventoryTests(unittest.TestCase):
     def test_nonowner_holds(self):
         with self.assertRaisesRegex(RuntimeError, "OWNER_ADMIN"):
             self.call(root=1)
+
+    def test_tunnel_shape_only_known_lines_no_credentials(self):
+        classify = self.scope['classify_tunnel_config']
+        source = ('mcp:\n  server_urls:\n    - channel: main\n'
+                  '      url: http://127.0.0.1:9381/mcp\n  extra_headers:\n'
+                  '    Authorization: file:/var/lib/ai-agent-engine/web18-mcp/upstream-authorization\n'
+                  'api_key: private-value-must-not-export\n')
+        result = classify(source)
+        self.assertTrue(result['known_main_channel_only'])
+        self.assertTrue(result['known_static_owner_header_line'])
+        self.assertNotIn('private-value', repr(result))
+        self.assertNotIn('9381', repr(result))
+        self.assertFalse(classify(source+'    - channel: another\n')['known_main_channel_only'])
+        self.assertFalse(classify('Authorization: secret\n')['known_static_owner_header_line'])
 
 
 if __name__ == "__main__":
