@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "208dccdb3a88258be2daf380686e7e28",
+  "source_sha": "29ee2bdde56adb49bf89c64f6d9b8528bedc701f",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_pilot_postmortem.py",
+  "script_sha256": "dcd3aa2e6e4eb803abc721dd7e87c00c50d4f432dc07149b42b4b16647e66280"
+}
