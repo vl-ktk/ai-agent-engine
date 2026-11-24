@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "a05ef11a7a9c4d4bb9dbcb57ef7ee82d",
+  "source_sha": "8bd857ceee1a97251916323a2780d5b6d0d6a8d7",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_connect_agent_tunnels.py",
+  "script_sha256": "1b5e1a886b52c4a57fbb4bd83da91145d12dea25290f4eac050387f6b44cdcde"
+}
