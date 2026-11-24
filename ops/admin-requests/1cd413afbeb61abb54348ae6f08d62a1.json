@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "1cd413afbeb61abb54348ae6f08d62a1",
+  "source_sha": "edcef6f73ed121e2c2c153de2e076183850a6f05",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_pilot_polling.py",
+  "script_sha256": "14d89e06278b4f585a15967b260e65fb0f2f05102f762ae1eab8f73aac3c7e83"
+}
