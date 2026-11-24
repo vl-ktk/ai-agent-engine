@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "fd85706e5fb046c7bcffd6e212d1af94",
+  "source_sha": "b0a0d70213c90f956fbaf01f156a82cd067ce09f",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_provision_mailbox_credentials.py",
+  "script_sha256": "8becc94580795a5dade5714aefe946630c20662c818ac657d9c64974d706a093"
+}
