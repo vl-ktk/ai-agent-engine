@@ -1,3 +1,17 @@
+# Продолжение 24.11.2026 — только 2.12
+
+**Source:** PR #209 merged `91a49446d95cb301e80b2c96771d02d9f0081446`, PR #210 merged `367f699f3b12af7ceeac07c74c6ccb79efbeb34a`. Фабрика runtime теперь умеет доверенную host-only single-agent mailbox binding, переиспользуя имеющиеся registrar/TaskInbox writer; default/CLI остаются shared. Binding не выводится из tool arguments или openai/session. Новый status mailbox_binding честно указывает conversation_attested=false. Никакие secrets/права/credentials не менялись.
+
+**Проверки:** [CI #45452342172](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45452342172), Linux Python 3.11/3.12/3.13 и wheel PASS; 2109 unittest OK (58 optional skips). Mandatory SDK/HTTP job: 43 tests OK с реальным SDK и реальным loopback subprocess; отсутствие credentials/неверный bearer → 401, authenticated owner → только gpt2, чужой agent_id → MESSAGE_ROLE_DENIED, metadata spoofing не меняет binding. 4 новых SDK и 1 HTTP тест. Windows legacy FAIL, не объявлять весь CI зелёным. Локально Windows SDK tests skipped; diff check PASS.
+
+**Live:** новый binding НЕ установлен/не включён на Netcup; addon остаётся 582532f. Последний actual MCP status IDLE, session_hint present=true/authenticated=false/can_wake_chat=false. Эти false-флаги статические для metadata, не send readiness probe. Ключи, runtime, config, OAuth/права, исходные вкладки/черновики не тронуты; Send/ACK/create/retry не выполнялись. Rollback source — revert #210/#209; runtime rollback не понадобился.
+
+**Следующий шаг в том же 2.12:** определить конкретную trusted transport composition, которая фиксирует один principal независимо от caller arguments; internal factory alone не является conversation attestation. Затем проверить допустимый actual activation path ordinary ChatGPT. Официальные MCP Events проверены: documented availability Work/Cloud desktop/Dots, поэтому не использовать как подмену ordinary chats. Sampling в общей MCP spec не является доказательством поддержки ChatGPT. Детальные доказательства/ссылки — [readiness](./docs/LIVE_CHANNEL_READINESS_2_12.md). Не переходить к другим пунктам и не ставить [x] по synthetic evidence. Без разрешения не менять production credentials/ACL, личный OAuth consent не автоматизировать.
+
+Оригинальная рабочая копия с чужими message-event changes сохранена. Отдельная рабочая копия ../ai-agent-engine-stage-2-12 сейчас на codex/stage-2-12-host-binding; перед продолжением fetch main. Ни 2.13, ни 3.1 не начинались.
+
+---
+
 # HANDOFF — 24.11.2026 — текущий 2.12 PARTIAL
 
 ## Live результат 2.12
