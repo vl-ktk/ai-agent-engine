@@ -1,5 +1,6 @@
 """Portable multi-agent roster and real ASGI router tests (no provider access)."""
 import hashlib
+import importlib.util
 import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
@@ -52,6 +53,7 @@ class MultiAgentTests(unittest.IsolatedAsyncioTestCase):
         for tokens in ({}, {'bad agent':token('a')}, {'a':token('a'),'b':token('a')}, {'a':'short'}):
             with self.assertRaises(ValueError): _validated_tokens(tokens)
 
+    @unittest.skipUnless(importlib.util.find_spec("starlette") is not None, "optional Starlette runtime")
     async def test_factory_passes_same_trusted_roster_and_runtime(self):
         from starlette.applications import Starlette
         from contextlib import asynccontextmanager
