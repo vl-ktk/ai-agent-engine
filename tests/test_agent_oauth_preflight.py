@@ -28,6 +28,16 @@ class OAuthIssuerPreflightTests(unittest.TestCase):
     def test_provided_client_does_not_require_dcr_or_cimd(self):
         self.assertEqual(self.check(), ())
 
+    def test_provided_confidential_client_requires_advertised_exact_method(self):
+        self.metadata["token_endpoint_auth_methods_supported"] = ["client_secret_post"]
+        self.assertEqual(self.check(), ("OAUTH_CLIENT_METHOD_MISSING",))
+        self.assertEqual(inspect_issuer_metadata(self.metadata, self.protected,
+            issuer=self.issuer, resource=self.resource,
+            client_auth_method="client_secret_post"), ())
+        self.assertEqual(inspect_issuer_metadata(self.metadata, self.protected,
+            issuer=self.issuer, resource=self.resource,
+            client_auth_method="client_secret_basic"), ("OAUTH_CLIENT_METHOD_MISSING",))
+
     def test_wrong_issuer_resource_and_missing_pkce(self):
         self.metadata["issuer"] += "/other"
         self.metadata["code_challenge_methods_supported"] = ["plain"]

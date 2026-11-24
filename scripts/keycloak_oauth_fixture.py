@@ -42,7 +42,7 @@ def report(code):
     print("KEYCLOAK_FIXTURE " + code, flush=True)
 
 
-def realm(origin, passwords):
+def realm(origin, passwords, fixture_secret):
     return {
         "realm": "fixture", "enabled": True, "sslRequired": "all",
         "registrationAllowed": False, "resetPasswordAllowed": False,
@@ -63,7 +63,8 @@ def realm(origin, passwords):
              "directAccessGrantsEnabled": False, "serviceAccountsEnabled": False,
              "attributes": {"resource_url": RESOURCE}},
             {"clientId": CLIENT, "enabled": True, "protocol": "openid-connect",
-             "publicClient": True, "standardFlowEnabled": True,
+             "publicClient": False, "clientAuthenticatorType": "client-secret",
+             "secret": fixture_secret, "standardFlowEnabled": True,
              "directAccessGrantsEnabled": False, "serviceAccountsEnabled": False,
              "redirectUris": [origin+"/fixture-callback"],
              "defaultClientScopes": [SCOPE], "optionalClientScopes": [],
@@ -162,9 +163,10 @@ def authorize(origin, issuer, context, user, password, *, resource=RESOURCE):
         return client, params["code"][0], verifier
 
 
-def exchange(client, issuer, origin, code, verifier, *, resource=RESOURCE):
+def exchange(client, issuer, origin, code, verifier, fixture_secret, *, resource=RESOURCE):
     return data_request(client, issuer+"/protocol/openid-connect/token", {
         "grant_type": "authorization_code", "client_id": CLIENT,
+        "client_secret": fixture_secret,
         "redirect_uri": origin+"/fixture-callback", "code": code,
         "code_verifier": verifier, "resource": resource})
 
@@ -193,10 +195,11 @@ def exercise(home, root):
         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
     context = ssl.create_default_context(cafile=str(cert))
     passwords = {n: secrets.token_urlsafe(24) for n in ("alpha","beta")}
+    fixture_secret = secrets.token_urlsafe(48)
     imports = home/"data/import"
     imports.mkdir(parents=True,exist_ok=True)
     config = imports/"fixture-realm.json"
-    config.write_text(json.dumps(realm(origin,passwords)),encoding="utf-8")
+    config.write_text(json.dumps(realm(origin,passwords,fixture_secret)),encoding="utf-8")
     config.chmod(0o600)
     env = dict(os.environ)
     env["JAVA_HOME"] = env["JAVA_HOME_21_X64"]
@@ -221,18 +224,23 @@ def exercise(home, root):
             raise Hold("SERVER_NOT_READY")
         report("SERVER_READY")
         protected = {"resource":RESOURCE,"authorization_servers":[issuer],"scopes_supported":[SCOPE]}
-        issues = inspect_issuer_metadata(metadata,protected,issuer=issuer,resource=RESOURCE)
+        issues = inspect_issuer_metadata(metadata,protected,issuer=issuer,resource=RESOURCE,
+                                         client_auth_method="client_secret_post")
         if issues:
             report("METADATA_HOLD_"+",".join(issues))
             raise Hold("ISSUER_METADATA")
         report("DISCOVERY_PASS")
         # A wrong PKCE proof must never obtain a token. Use a fresh code for success.
         c,code,v = authorize(origin,issuer,context,"alpha",passwords["alpha"])
-        rejected(lambda:exchange(c,issuer,origin,code,secrets.token_urlsafe(48)),
+        rejected(lambda:exchange(c,issuer,origin,code,secrets.token_urlsafe(48),fixture_secret),
                  "PKCE_WRONG_PROOF_ACCEPTED")
         report("PKCE_REJECTION_PASS")
         c,code,v = authorize(origin,issuer,context,"alpha",passwords["alpha"])
-        rejected(lambda:exchange(c,issuer,origin,code,v,resource="https://other.example.invalid/mcp"),
+        rejected(lambda:exchange(c,issuer,origin,code,v,secrets.token_urlsafe(48)),
+                 "WRONG_CLIENT_SECRET_ACCEPTED")
+        report("CLIENT_SECRET_REJECTION_PASS")
+        c,code,v = authorize(origin,issuer,context,"alpha",passwords["alpha"])
+        rejected(lambda:exchange(c,issuer,origin,code,v,fixture_secret,resource="https://other.example.invalid/mcp"),
                  "WRONG_RESOURCE_ACCEPTED")
         report("RESOURCE_REJECTION_PASS")
         require(metadata.get("jwks_uri","").startswith(origin+"/"),"JWKS_ORIGIN_MISMATCH")
@@ -240,7 +248,7 @@ def exercise(home, root):
         subjects = []
         for name,password in passwords.items():
             c,code,v = authorize(origin,issuer,context,name,password)
-            token_data = exchange(c,issuer,origin,code,v)
+            token_data = exchange(c,issuer,origin,code,v,fixture_secret)
             token = token_data["access_token"]
             header = jwt.get_unverified_header(token)
             matches = [k for k in jwks if k.get("kid")==header.get("kid") and k.get("kty")=="RSA"]
@@ -254,6 +262,7 @@ def exercise(home, root):
             subjects.append(claims["sub"])
             refreshed = data_request(c,issuer+"/protocol/openid-connect/token",
                 {"grant_type":"refresh_token","client_id":CLIENT,
+                 "client_secret":fixture_secret,
                  "refresh_token":token_data["refresh_token"],"resource":RESOURCE})
             next_claims = verifier.claims(refreshed["access_token"])
             require(next_claims is not None and next_claims["sub"]==claims["sub"],"REFRESH_IDENTITY_MISMATCH")

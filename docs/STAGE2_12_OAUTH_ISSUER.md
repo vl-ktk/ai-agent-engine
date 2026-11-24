@@ -24,3 +24,11 @@ Keycloak 26.8.2 is current release (official downloads and 05 Nov release note; 
 
 ---
 
+
+---
+
+# 24.11.2026 — 2.12: Keycloak client authentication correction
+
+Actual CI [#45488006250](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45488006250) for 641b021e40c9e342a7c5347a993201dc1b016052: all three Linux Python jobs PASS; Windows FAIL; isolated wheel FAIL. Archive SHA256 verified and Keycloak SERVER_READY, then METADATA_HOLD_OAUTH_CLIENT_METHOD_MISSING. No token exchange was reached. Prior CI #45487531900 belonged to 7b221ab, not 641b021.
+
+New isolated fixture uses a pre-registered confidential client with client_secret_post and S256 PKCE, instead of the public-client method none which was not advertised. OpenAI provided-client support: https://developers.openai.com/plugins/build/plugins ; Keycloak client secret POST support: https://www.keycloak.org/docs/26.8.1/server_admin/ . Secret generated only inside disposable CI, never committed or printed. Authorization-code exchange and refresh use the secret; fresh wrong-secret negative case added, PKCE and resource negative cases retained, strict metadata and JWT checks unchanged. Added explicit offline test for exact advertised client method. This is a candidate correction only, not proof of actual OAuth compatibility. No live credentials, account, plugin, Netcup, or MCP changes. No deployment. Next inspect new exact-head CI and verify actual signed claims and two distinct subjects; resolve remaining failures before Netcup. Live addon last documented 080cb34, rollback 582532f. Source rollback 641b021e40c9e342a7c5347a993201dc1b016052. Previous source and handoff: https://github.com/vl-ktk/ai-agent-engine/blob/641b021e40c9e342a7c5347a993201dc1b016052/HANDOFF.md . 2.12 remains open; actual ordinary-chat identity and wake not proved.
