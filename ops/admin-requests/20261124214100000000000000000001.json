@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "20261124214100000000000000000001",
+  "source_sha": "884755467163e8fb81127ce24c3c480557121fd5",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_keycloak_stage.py",
+  "script_sha256": "b98734132c8fa417861ef6bd53ebb40833d29626e4600197bf0468342530e373"
+}
