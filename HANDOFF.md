@@ -1,3 +1,23 @@
+# HANDOFF — 24.11.2026 — текущий 2.12 PARTIAL / readiness not established
+
+## Проверено в этом продолжении
+
+- PR #205 merged: source `e4bb31fb96f7a2319a397c8fce0ba4ff083b9f8c`. Добавлен read-only inventory, 6 новых unit tests PASS. [CI #45444509330](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45444509330): Linux Python 3.11/3.12/3.13 и wheel PASS; Python 3.12: **2096 tests OK (53 skipped)**. Windows FAIL: 4 failures/71 errors, включая прежние POSIX fcntl; не объявлять весь CI зелёным.
+- Штатный административный канал GitHub committed request → pinned SSH → Netcup **доказан**, не требует локального SSH alias или workflow dispatch. Не менять actor gate и не просить заново общее разрешение. Запросы `b1845da15e9ca68161a6e33f219dd716b8d4a841` и `dc0c899ec51d4f06d350b3791d192a6dfb9f87b5` выполнены; [admin #45445069048](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45445069048) SUCCESS, повторный Linux регресс 2096 OK (53 skipped). Второй запрос использует script SHA-256 `6102f5cdda689c22d957db57f5a0d0452fcde85e16b9e782f20b885bf7bbd98e`.
+- **Живая inventory:** core `0e04af007375d82daf8f7d3b36c71abb0c784e0b`, addon `582532f588e6d29dc087bbc30182fe59de70aa66`. MCP service active=true, MainPID=73238, user ae-runtime; process config argument matches=true; private config metadata=true; configured owner/project/worker scope matches=true. Это не доказательство отдельной agent identity или совпадения всех загруженных Python bytes с source.
+- Старый `web18_persistent_status.py` показал persistent Chromium unit inactive/disabled и CDP 127.0.0.1:9222 unhealthy. **Не считать это отказом действующего браузерного канала:** сразу после inventory новая штатная MCP diagnostic task `task_afa9dbbc4c7f434da292dcd2bfd563d8` стартовала RUNNING; browser_tabs PASS: 9 unmanaged tabs (5 ChatGPT, 4 GitHub). Только host/tab metadata, без snapshot/observe, чтения ответов/истории или редакторов. Своя диагностическая задача завершена ENDED, затем status **IDLE**, unknown effects не создавались; session_hint authenticated=false/can_wake_chat=false. Причина расхождения старой проверки и активного канала не установлена; не перезапускать сервисы вслепую.
+- Новых runtime deploy/restart, Send, ACK, chat create, изменений черновика/маршрутов, секретов или прав нет. Административный workflow создаёт штатные private job/evidence файлы и аудит; приложение, рабочая БД и service configuration не менялись. Source rollback: revert merge #205; прежний runtime rollback addon `d083a0c5d20c6425754326bdd16a8debd7c9af34` не применялся.
+
+## Точный следующий шаг
+
+2.12 остаётся открыт. Нужно провести scoped **точную route/editor диагностику**, используя существующие приватные pins и авторизованный browser lease, подтвердить доверенную per-agent MCP identity/schema и допустимый wake. Helper `chatgpt_web_route_readiness.py` пока не вызван на live host. Не открывать второй SQLite writer рядом с активным runtime и не подменять generic session_hint подтверждением agent identity. Текущие browser_tabs не содержат точных URLs/route revisions или draft status. Прежние uncertain create и черновик сохранять; 2.13 пока не начинался.
+
+Путь администрирования теперь известен: reviewed source script сначала в main; затем отдельный single-parent commit, добавляющий ровно один `ops/admin-requests/<32hex>.json`, source_sha=parent main, script_sha256 по Git blob, expected_current=свежепроверенный core SHA. Перед запросом перепроверить main, результат искать через GitHub fetch `actions/runs?head_sha=...`, затем jobs/logs; не использовать wrapper, который фильтрует только PR runs. Существующий bootstrap fail-closed проверяет core SHA перед запуском. Любые новые browser probes должны соблюдать approved lease и возвращать только статусы без chat content.
+
+Предыдущая запись (историческая; утверждения о недоступности admin канала выше исправлены):
+
+---
+
 # HANDOFF — 24.11.2026 — 2.12 PARTIAL / live readiness not established
 
 Административный канал **работает**: штатный owner request `b1845da15e9ca68161a6e33f219dd716b8d4a841`, request ID `284c5fb9db734f6fa876d5a293b6d212`, [Actions #45443849611](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45443849611) SUCCESS. GitHub connector создал push от авторизованного `vl-ktk`, actor/triggering_actor gate и pinned SSH прошли без изменения workflow, прав или секретов. Отсутствие локального SSH alias и dispatch больше не считать блокером этого канала.
