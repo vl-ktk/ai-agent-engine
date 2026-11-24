@@ -7,13 +7,13 @@ Complete an autonomous GPT1 → kernel → GPT2 → kernel → GPT1 cycle throug
 - Both existing project chat routes registered, revision 1, by [Netcup run #45278606195](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45278606195), SUCCESS, `OWNER_PROVIDED_GPT2_ROUTE_PERSISTED`. GPT1 preserved; same TaskInbox writer. Source PRs #199, #200, #201.
 - Last verified live core: `0e04af007375d82daf8f7d3b36c71abb0c784e0b`; addon: `d083a0c5d20c6425754326bdd16a8debd7c9af34`; previous addon for rollback: `58fb7bfd780040ed4448f668a3c45f48f46da2c4`. No redeployment in this turn.
 - Existing test message `msg_ec92f03c80d24c25b27480a03cbe2b64` was last verified PENDING, provider_ack=false. Do not fabricate a reply or blindly resend.
-- Source dispatcher `ai_agent_engine/chatgpt_web_mail_dispatch.py` is a durable preparation/send-intent gate, not a complete live browser executor. No genuine model E2E has been established.
+- Source now includes `ChatGPTProjectMailWorker` and the trusted `OwnerBrowserRuntime.deliver_project_mail` entry. It uses the same TaskInbox writer, task audit and browser lease to execute a prebound CDP recipient turn and return its observed response to the GPT1 mailbox. No genuine model E2E has been established.
 
 ## Latest actual check
 - Main before handoff: `8c381a713c32db2cd3deeee893f81bb3928b2297`.
-- Started the connected Browser Cloud task `task_19525fe740bc43ac8e49b0c9db8cac1c`, RUNNING, unknown_operations=0.
-- The supported `browser_tabs` call exposed four github.com tabs and no ChatGPT tabs. No permitted GPT2 tab was available to select for execution.
-- Ended this task without any navigation, fill, click, send, response extraction, or retry. ENDED, completion_ack=false. Subsequent MCP status IDLE; session hint authenticated=false, can_wake_chat=false.
+- Latest supported-interface check: task `task_0f3be2555f4c485e9d1084ee7bfe4d9b`, RUNNING with unknown_operations=0. `browser_tabs` again exposed only four github.com tabs. Neither registered ChatGPT chat was accessible through this interface.
+- Ended the inspection task without navigation, typing, Send or retry; ENDED, completion_ack=false. Existing message `msg_ec92f03c80d24c25b27480a03cbe2b64` remains PENDING/provider_ack=false.
+- Source-only tests cover a disposable Chromium turn returning via the kernel mailbox, same-writer runtime task/audit integration, schema migration, idempotent replies after restart and uncertain-send refusal. These synthetic checks are not live ChatGPT acceptance.
 - Owner previously stated special permission was supplied. The prior recorded status is OWNER_ATTESTED / DOCUMENT_NOT_ON_FILE. A search of accessible project files and prior personal context did not retrieve the original permission; do not claim that the document never existed or invent its terms.
 
 ## Remaining acceptance
@@ -43,3 +43,16 @@ use one in-flight lock across ports; conversation identities remain distinct.
 Exact owner/chat verification, task auditing and uncertain-send recovery remain.
 No Netcup deployment/configuration/data changes are included. This is source
 and synthetic test verification, not live ChatGPT model E2E acceptance.
+
+## Source mailbox browser executor
+
+`chatgpt_web_mail_worker.py` connects a trusted, exact-route `CDPBrowserPort` to
+the existing MessageBus. UNKNOWN_SEND is committed before external work, the
+response is persisted before an idempotent `in_reply_to` result is queued for
+gpt1, and only then is the destination slot released. Mailbox/provider ACKs
+are not fabricated. The source chat must receive its mailbox result through an
+authorized active session; this does not wake a dormant ordinary chat.
+The host entry uses the active task, existing writer, permission audit and
+exclusive browser lease; it is not exposed as a new unrestricted MCP tool.
+No Netcup deployment/configuration was performed. Live completion is blocked
+on a supported interface exposing the registered ChatGPT conversations.

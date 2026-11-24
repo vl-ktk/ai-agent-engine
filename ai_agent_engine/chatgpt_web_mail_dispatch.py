@@ -52,6 +52,7 @@ class ProjectTurnReceipt:
     body_sha256: str
     attempt_sha256: str | None
     candidate_sha256: str | None
+    reply_message_id: str | None = None
 
 
 class ChatGPTProjectMailDispatch:
@@ -62,8 +63,8 @@ class ChatGPTProjectMailDispatch:
     Before any actual click, the host must durably call mark_send_unknown;
     a restart, exception or uncertain browser response must never re-send.
 
-    The registered destination MUST be gpt2. In the currently verified Netcup
-    state, only gpt1 has a route, so prepare will HOLD without writing.
+    The registered destination MUST be gpt2. A missing route causes HOLD
+    without writing. A verified correlated reply releases the destination slot.
     """
 
     def __init__(self, bus: AgentMessageBus,
@@ -100,10 +101,14 @@ class ChatGPTProjectMailDispatch:
                     updated_at REAL NOT NULL,
                     PRIMARY KEY(owner_id,project_id,message_id)
                 )""")
-                self._db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS
-                    ae_web18_one_unsettled_per_destination
+                columns = {row[1] for row in self._db.execute(
+                    "PRAGMA table_info(ae_web18_mail_dispatch)")}
+                if "reply_message_id" not in columns:
+                    self._db.execute("ALTER TABLE ae_web18_mail_dispatch ADD COLUMN reply_message_id TEXT")
+                self._db.execute("DROP INDEX IF EXISTS ae_web18_one_unsettled_per_destination")
+                self._db.execute("""CREATE UNIQUE INDEX ae_web18_one_unsettled_per_destination
                     ON ae_web18_mail_dispatch(owner_id,project_id,destination)
-                    WHERE state IN ('PREPARED','UNKNOWN_SEND','CANDIDATE','HOLD')""")
+                    WHERE reply_message_id IS NULL""")
 
     def prepare(self, message_id: str) -> PendingProjectTurn:
         """Pin one fresh gpt1->gpt2 mailbox message to a trusted gpt2 route.
@@ -148,8 +153,11 @@ class ChatGPTProjectMailDispatch:
                 now = self._clock()
                 try:
                     self._db.execute(
-                        """INSERT INTO ae_web18_mail_dispatch VALUES
-                           (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        """INSERT INTO ae_web18_mail_dispatch
+                           (owner_id,project_id,message_id,destination,route_revision,
+                            conversation_sha256,body_sha256,state,attempt_sha256,
+                            candidate_sha256,created_at,updated_at)
+                           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (self._bus.owner_id, self._bus.project_id, message_id,
                          _DESTINATION, route.revision, conversation_sha,
                          body_sha, "PREPARED", None, None, now, now))
@@ -165,9 +173,10 @@ class ChatGPTProjectMailDispatch:
             raise Web18MailDispatchHold("INVALID_MESSAGE_ID")
         with self._lock:
             row = self._db.execute(
-                """SELECT message_id,destination,route_revision,state,
+                """SELECT message_id,destination,route_revision,
+                          CASE WHEN reply_message_id IS NOT NULL THEN 'REPLIED' ELSE state END,
                           conversation_sha256,body_sha256,attempt_sha256,
-                          candidate_sha256
+                          candidate_sha256,reply_message_id
                    FROM ae_web18_mail_dispatch
                    WHERE owner_id=? AND project_id=? AND message_id=?""",
                 (self._bus.owner_id, self._bus.project_id, message_id),
@@ -271,7 +280,8 @@ class ChatGPTProjectMailDispatch:
                     """UPDATE ae_web18_mail_dispatch
                        SET state='HOLD',updated_at=?
                        WHERE owner_id=? AND project_id=? AND message_id=?
-                         AND state IN ('PREPARED','UNKNOWN_SEND','CANDIDATE')""",
+                         AND state IN ('PREPARED','UNKNOWN_SEND','CANDIDATE')
+                         AND reply_message_id IS NULL""",
                     (self._clock(),self._bus.owner_id,
                      self._bus.project_id,message_id)).rowcount
                 if changed != 1:
@@ -280,3 +290,28 @@ class ChatGPTProjectMailDispatch:
         if result is None or result.state != "HOLD":
             raise Web18MailDispatchHold("HOLD_NOT_DURABLE")
         return result
+
+    def record_reply(self, message_id: str, *, reply_message_id: str) -> ProjectTurnReceipt:
+        """Release the destination slot only after a correlated reply is durable.
+
+        This is kernel delivery evidence, never an assertion of provider ACK.
+        """
+        if (type(message_id) is not str or not _MESSAGE_ID.fullmatch(message_id)
+                or type(reply_message_id) is not str or not _MESSAGE_ID.fullmatch(reply_message_id)):
+            raise Web18MailDispatchHold("INVALID_REPLY_REFERENCE")
+        with self._lock:
+            with self._db:
+                reply = self._db.execute("""SELECT body FROM ae_agent_messages
+                    WHERE owner_id=? AND project_id=? AND message_id=?
+                    AND sender_id='gpt2' AND recipient_id='gpt1' AND in_reply_to=?
+                    AND kind='result'""", (self._bus.owner_id,self._bus.project_id,
+                                          reply_message_id,message_id)).fetchone()
+                current = self.receipt(message_id)
+                if (reply is None or current is None or current.state not in ('CANDIDATE','REPLIED')
+                        or sha256(reply[0].encode('utf-8')).hexdigest() != current.candidate_sha256
+                        or current.reply_message_id not in (None,reply_message_id)):
+                    raise Web18MailDispatchHold("REPLY_EVIDENCE_MISMATCH")
+                self._db.execute("""UPDATE ae_web18_mail_dispatch SET reply_message_id=?,updated_at=?
+                    WHERE owner_id=? AND project_id=? AND message_id=?""",
+                    (reply_message_id,self._clock(),self._bus.owner_id,self._bus.project_id,message_id))
+        return self.receipt(message_id)

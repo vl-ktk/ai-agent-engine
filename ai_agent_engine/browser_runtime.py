@@ -262,6 +262,50 @@ class OwnerBrowserRuntime:
         finally:
             self._busy = False
 
+    async def deliver_project_mail(self, worker, message_id: str, *, operation_id: str):
+        """Trusted host entry: one assigned task, writer, profile lease and audit.
+
+        The host provisions the verified recipient port. No browser endpoint,
+        route, profile or model can be supplied through an MCP tool argument.
+        A durable unknown command is never automatically re-executed.
+        """
+        from .chatgpt_web_mail_worker import ChatGPTProjectMailWorker
+        if (type(worker) is not ChatGPTProjectMailWorker
+                or worker._db is not self.inbox._store._db()
+                or worker._lock is not self.inbox._lock
+                or worker._bus.owner_id != self.scope.owner_id
+                or worker._bus.project_id != self.project_id):
+            raise BrowserHold("UNTRUSTED_MAIL_WORKER")
+        if self._busy:
+            raise BrowserHold("BROWSER_BUSY")
+        self._busy = True
+        try:
+            status = self.status()
+            if status["status"] != "RUNNING":
+                raise BrowserHold("BROWSER_TASK_HOLD")
+            task_id = status["task_id"]
+            replay = self._begin_command(task_id,operation_id,"kernel_mail_deliver",
+                                         {"message_id": message_id})
+            if replay is not None:
+                return replay
+            def execute():
+                # The existing host lease serializes this with generic tools.
+                lease = self.lock_root.acquire(self.lock_name)
+                try:
+                    grant = ActionGrant(task_id,self.worker_id,ProtectedAction.EXTERNAL_REQUEST,
+                                        expires_at=status["expires_at"])
+                    gate = TaskPermissionGate(self.inbox,grants=(grant,))
+                    return gate.run(task_id,self.scope,actor_id=self.worker_id,
+                        action=ProtectedAction.EXTERNAL_REQUEST,
+                        operation=lambda: worker.run(message_id))
+                finally:
+                    lease.close()
+            result = asdict(await asyncio.to_thread(execute))
+            self._record(task_id,operation_id,"returned",digest(result))
+            return result
+        finally:
+            self._busy = False
+
     async def finish(self, expected_text, summary):
         """Complete only after a fresh exact text predicate on the live page."""
         if (type(expected_text) is not str or not expected_text.strip()
