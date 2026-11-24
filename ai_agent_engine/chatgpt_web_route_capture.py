@@ -144,7 +144,8 @@ class BrowserVerifiedRouteCapture:
         self._routes = registry
         self._browser = browser
 
-    def _observe(self, pin: PinnedProjectChat) -> BrowserChatObservation:
+    def _observe(self, pin: PinnedProjectChat, *,
+                 allow_duplicate_project_views: bool = False) -> BrowserChatObservation:
         if (type(pin) is not PinnedProjectChat
                 or pin.owner_id != self._routes.owner_id
                 or pin.project_id != self._routes.project_id
@@ -161,9 +162,10 @@ class BrowserVerifiedRouteCapture:
             project = [p for p in pages
                        if _project_view(p.url, pin.chatgpt_project_id)]
             chat = [p for p in pages if p.url == pin.direct_url]
-            if (len(project) != 1 or len(chat) != 1
+            if ((not project if allow_duplicate_project_views else len(project) != 1) or len(chat) != 1
                     or project[0] is chat[0]
-                    or not _page_ui_ready(project[0])
+                    or not (any(_page_ui_ready(p) for p in project) if allow_duplicate_project_views
+                            else _page_ui_ready(project[0]))
                     or not _page_ui_ready(chat[0])):
                 raise BrowserRouteCaptureHold("PROJECT_CHAT_EDITOR_UNVERIFIED")
         except BrowserRouteCaptureHold:
