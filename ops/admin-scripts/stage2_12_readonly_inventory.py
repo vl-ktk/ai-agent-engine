@@ -14,6 +14,41 @@ CORE = Path("/opt/ai-agent-engine/current")
 ADDON = Path("/opt/ai-agent-engine/web18-mcp/current")
 CONFIG = Path("/var/lib/ai-agent-engine/web18-mcp/config.json")
 UNIT = "ae-web18-browser.service"
+TUNNEL_CONFIG = Path("/var/lib/ai-agent-engine/web18-mcp/tunnel/config.yaml")
+
+
+def classify_tunnel_config(text):
+    """Recognize only known installer lines, not arbitrary YAML semantics."""
+    channels = re.findall(r"(?m)^    - channel: ([a-z][a-z0-9_-]{0,31})[ \t]*$", text)
+    return {
+        "private_config_readable": True,
+        "known_channel_entry_count": min(99, len(channels)),
+        "known_main_channel_only": channels == ["main"],
+        "known_static_owner_header_line": bool(re.search(
+            r"(?m)^    Authorization: file:/var/lib/ai-agent-engine/web18-mcp/upstream-authorization[ \t]*$", text)),
+    }
+
+
+def tunnel_summary():
+    unknown = dict(private_config_readable=False, known_channel_entry_count=0,
+                   known_main_channel_only=False, known_static_owner_header_line=False)
+    try:
+        import pwd
+        fd = os.open(TUNNEL_CONFIG, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+                    or info.st_nlink != 1 or not 1 <= info.st_size <= 65536
+                    or info.st_uid != pwd.getpwnam("ae-runtime").pw_uid):
+                return unknown
+            raw = os.read(fd, 65537)
+        finally:
+            os.close(fd)
+        if len(raw) > 65536:
+            return unknown
+        return classify_tunnel_config(raw.decode("utf-8"))
+    except (OSError, ValueError, KeyError, ImportError):
+        return unknown
 
 
 def release_sha(link):
@@ -59,6 +94,7 @@ def inspect():
         scope_ok = (config.get("owner_id") == "vl-ktk"
                     and config.get("project_id") == "ai-agent-engine"
                     and config.get("worker_id") == "web18-browser")
+    tunnel = tunnel_summary()
     if release_sha(CORE) != core or release_sha(ADDON) != addon:
         raise RuntimeError("RELEASE_CHANGED_DURING_INSPECTION")
     return dict(core_sha=core, addon_sha=addon, main_pid=pid,
@@ -66,6 +102,7 @@ def inspect():
                 service_runtime_user=fields["User"] == "ae-runtime",
                 process_config_argument_matches=command_ok,
                 private_config_metadata=private, configured_scope_matches=scope_ok,
+                tunnel_config_shape=tunnel,
                 browser_connected=False, runtime_changed=False)
 
 
