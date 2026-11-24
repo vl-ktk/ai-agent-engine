@@ -33,3 +33,13 @@ No Netcup services, private routes, deployment pins or working data were changed
 Old deployed version SHA values above remain historical facts, not new deployment
 instructions. Backups are local Git bundles; GitHub pull-request refs are managed
 by GitHub and cannot be removed with a normal branch force-push.
+
+## Follow-up browser access audit — 24.11.2026
+
+Removed the remaining loopback-only check in the older CDP transport, the
+route-host's duplicate site/URL allowlist, required legacy runtime scope fields,
+and the factory's one-CDP-endpoint-per-agent restriction. Shared endpoints now
+use one in-flight lock across ports; conversation identities remain distinct.
+Exact owner/chat verification, task auditing and uncertain-send recovery remain.
+No Netcup deployment/configuration/data changes are included. This is source
+and synthetic test verification, not live ChatGPT model E2E acceptance.

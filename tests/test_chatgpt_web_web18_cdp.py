@@ -152,11 +152,11 @@ class CDPBrowserTests(unittest.TestCase):
     def send(self):
         return self.port.complete(model_id="gpt-test", messages=(Message("user", "Ping"),))
 
-    def test_reject_remote_cdp_other_domains_invalid_project_and_timeouts(self):
+    def test_invalid_endpoint_project_and_timeouts(self):
         for kwargs in (
-            {"cdp_endpoint": "http://0.0.0.0:9222"},
-            {"cdp_endpoint": "http://192.168.1.2:9222"},
-            {"cdp_endpoint": "http://127.0.0.1:80"},
+            {"cdp_endpoint": "file:///tmp/browser"},
+            {"cdp_endpoint": "http://remote.example:65536"},
+            {"cdp_endpoint": "http://remote.example:invalid"},
             {"conversation_url": "https://example.org/c/1234"},
             {"conversation_url": "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc"},
             {"chatgpt_project_id": "g-p-wrongprojectid"},
@@ -166,6 +166,14 @@ class CDPBrowserTests(unittest.TestCase):
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 config(**kwargs)
+
+    def test_remote_cdp_transports_keep_exact_conversation_pin(self):
+        for endpoint in ("http://192.168.1.2:9222", "http://localhost:80",
+                         "https://browser.example", "wss://browser.example/devtools/browser/id"):
+            with self.subTest(endpoint=endpoint):
+                cfg = config(cdp_endpoint=endpoint)
+                self.assertEqual(cfg.cdp_endpoint, endpoint)
+                self.assertEqual(cfg.conversation_url, CHAT)
 
     def test_one_verified_page_and_one_send_without_login_or_api(self):
         ticks = count(0)
@@ -285,7 +293,36 @@ class CDPBrowserTests(unittest.TestCase):
         self.assertEqual(refused.exception.code, WebFaultCode.WRONG_MODEL)
         self.assertEqual(self.open_calls, [])
 
-    def test_per_agent_chrome_port_and_chat_must_be_exclusive(self):
+    def test_agents_share_endpoint_with_separate_chats_and_one_inflight_lock(self):
+        second = config(conversation_url=CHAT.replace(
+            "12345678-1234-1234-1234-123456789abc",
+            "abcdefab-abcd-abcd-abcd-abcdefabcdef"))
+        opened = []
+        @contextmanager
+        def open_page(cfg):
+            opened.append(cfg.conversation_url)
+            yield Page(cfg)
+        factory = ScopedCDPBrowserFactory({
+            ("vl-ktk", "engine", "agent"): self.cfg,
+            ("vl-ktk", "engine", "other"): second,
+        }, open_page=open_page)
+        first = factory(self.profile)
+        other = factory(WebAgentProfile("vl-ktk", "engine", "other", "p2", "m2"))
+        self.assertTrue(first._in_flight.acquire(blocking=False))
+        try:
+            with self.assertRaises(WebPortFault):
+                other.complete(model_id="gpt-test", messages=(Message("user", "Ping"),))
+            self.assertEqual(opened, [])
+        finally:
+            first._in_flight.release()
+        ticks = count(0)
+        with patch("ai_agent_engine.chatgpt_web_cdp.time.monotonic",
+                   side_effect=lambda: next(ticks) * 0.3):
+            answer = other.complete(model_id="gpt-test", messages=(Message("user", "Ping"),))
+        self.assertEqual(answer.text, "Answer")
+        self.assertEqual(opened, [second.conversation_url])
+
+    def test_agent_conversations_and_registrations_stay_exclusive(self):
         second = config(
             cdp_endpoint="http://127.0.0.1:9223",
             conversation_url=CHAT.replace("12345678-1234-1234-1234-123456789abc",

@@ -59,15 +59,6 @@ def bind_existing_owner_project_chat(
             or pin.project_id not in runtime.scope.project_ids
             or pin.agent_id not in ("gpt1", "gpt2")):
         raise BrowserRouteCaptureHold("UNTRUSTED_PROJECT_PIN")
-    project_root = "https://chatgpt.com/g/" + pin.chatgpt_project_id
-    if ("chatgpt.com" not in runtime.policy.allowed_hosts
-            or not any(
-                prefix.startswith(project_root)
-                and prefix[len(project_root):len(project_root)+1] in ("", "-", "/")
-                and pin.direct_url.startswith(prefix)
-                for prefix in runtime.policy.allowed_url_prefixes
-            )):
-        raise BrowserRouteCaptureHold("PROJECT_BROWSER_SCOPE_DENIED")
     if runtime._busy or runtime.status()["status"] != "IDLE":
         raise BrowserRouteCaptureHold("BROWSER_TASK_ACTIVE")
     try:

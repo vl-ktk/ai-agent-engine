@@ -35,7 +35,6 @@ class RuntimeHTTPTests(unittest.IsolatedAsyncioTestCase):
             config={"database":str(root/"db/tasks.sqlite"),
                     "workspaces":str(root/"workspaces"),"browser_leases":str(root/"leases"),
                     "owner_id":"owner","project_id":"project","worker_id":"browser-worker",
-                    "allowed_hosts":["example.com"],"allowed_url_prefixes":["https://example.com/project"],
                     "cdp_endpoint":"http://127.0.0.1:9222","port":port,"grant_seconds":3600}
             (root/"config").write_text(json.dumps(config))
             (root/"config").chmod(0o600)

@@ -14,6 +14,20 @@ strict tool schemas and uncertain-effect handling remain operational. This is
 an operator behavior change, not a deployment or verification of live ChatGPT
 Send/ACK. No Netcup environment changes are part of this work.
 
+Follow-up audit (24.11.2026): the older `CDPBrowserConfig` transport now uses
+shared endpoint syntax validation and also accepts remote HTTP(S)/WS(S) CDP.
+`ScopedCDPBrowserFactory` permits separate agent conversations on the same
+endpoint, with a shared in-flight lock. The route-host binder no longer consults
+legacy site/URL allowlists. MCP startup accepts configurations without those
+legacy fields. Tests cover these paths without external browser connections.
+
+The audit also examined provider opt-in, exact chat ownership and UI evidence,
+profile leases, task grants, OAuth callback and local vision-backend settings.
+Those configure distinct integrations or protect attribution/uncertain effects;
+they do not reintroduce the removed generic browser site/CDP restrictions.
+Netcup administrative scripts retain their exact deployment/version pins;
+this source change does not deploy or invoke them.
+
 The historical design below describes the previous behavior and is superseded
 by the behavior above.
 

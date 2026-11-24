@@ -1,6 +1,6 @@
 """Opt-in real-CDP browser transport for WEB-18 (not a live acceptance).
 
-Attaches only to an existing, owner-authenticated Chromium on loopback.
+Attaches only to an existing, owner-authenticated Chromium at a configured CDP endpoint.
 This module never logs in, exports credentials, solves challenges, changes
 models, creates projects, retries sends or invokes ChatGPT private APIs.
 The exact UI evidence selectors are supplied by the trusted owner and must
@@ -18,6 +18,7 @@ from typing import Callable, Iterator
 from types import MappingProxyType
 from urllib.parse import urlsplit
 
+from .browser_operator import validate_cdp_endpoint
 from .chatgpt_web import BrowserTurn
 from .chatgpt_web_failures import WebFaultCode, WebPortFault
 from .chatgpt_web_sessions import WebAgentProfile
@@ -36,7 +37,6 @@ _SEND_SELECTORS = ('button[data-testid="send-button"]',
                    'button[aria-label="Send"]')
 _ASSISTANT_SELECTOR = '[data-message-author-role="assistant"]'
 _STOP_SELECTOR = 'button[data-testid="stop-button"]'
-_PORT = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})\Z")
 _EXTERNAL_PROJECT = re.compile(r"g-p-[A-Za-z0-9-]{8,100}\Z")
 _MODEL_TRIGGER = 'button[aria-label="Select ChatGPT model"]'
 _PICKER_ROOT = '[role="menu"],[role="listbox"]'
@@ -65,9 +65,7 @@ class CDPBrowserConfig:
     evidence_mode: str = "static_distinct"
 
     def __post_init__(self) -> None:
-        port = _PORT.fullmatch(self.cdp_endpoint)
-        if port is None or not 1024 <= int(port[1]) <= 65535:
-            raise ValueError("CDP must be attached to local unprivileged port")
+        validate_cdp_endpoint(self.cdp_endpoint)
         parsed = urlsplit(self.conversation_url)
         segments = parsed.path.split("/")
         project_segment = segments[2] if len(segments) > 2 and segments[1] == "g" else ""
@@ -155,8 +153,9 @@ def _attached_page(config: CDPBrowserConfig) -> Iterator[object]:
 class CDPBrowserPort:
     """One text turn in a pinned project chat; no implicit or repeated send.
 
-    The caller must maintain a distinct authenticated Chrome profile/CDP port
-    per agent and run existing WEB-04/06/07/08/13 gates. This transport never
+    The caller supplies an authenticated Chrome connection and a distinct
+    conversation per agent. Shared endpoints serialize their operations.
+    This transport never
     grants permission or treats a DOM label as independent provider attestation.
     """
 
@@ -444,11 +443,11 @@ class CDPBrowserPort:
 
 
 class ScopedCDPBrowserFactory:
-    """Pin each agent to one exclusive owner-provisioned Chrome CDP port.
+    """Allocate per-agent conversations on owner-provisioned CDP connections.
 
-    The trusted owner process provisions one manually authenticated browser
-    *profile/process* per scope. It must never reuse ports, project chats or
-    browser profiles between agents. No login/profile creation happens here.
+    Agents can share a Chrome endpoint while retaining separate conversations.
+    A shared in-flight lock prevents overlapping UI operations on that endpoint.
+    No login/profile creation happens here.
     """
 
     def __init__(self, configs: dict[tuple[str, str, str], CDPBrowserConfig], *,
@@ -459,9 +458,9 @@ class ScopedCDPBrowserFactory:
                        or type(value) is not CDPBrowserConfig
                        for key, value in configs.items())):
             raise ValueError("explicit per-agent CDP allocation required")
-        if (len({value.cdp_endpoint for value in configs.values()}) != len(configs)
-                or len({value.conversation_url for value in configs.values()}) != len(configs)):
-            raise ValueError("agent CDP ports and project conversations must be exclusive")
+        if len({value.conversation_url for value in configs.values()}) != len(configs):
+            raise ValueError("agent project conversations must be exclusive")
+        self._endpoint_locks = {value.cdp_endpoint: Lock() for value in configs.values()}
         self._configs = MappingProxyType(dict(configs))
         self._open_page = open_page
         self._registered: set[tuple[str, str, str]] = set()
@@ -476,5 +475,6 @@ class ScopedCDPBrowserFactory:
             if config is None or identity in self._registered:
                 raise ValueError("unknown or already assigned CDP agent scope")
             port = CDPBrowserPort(profile, config, open_page=self._open_page)
+            port._in_flight = self._endpoint_locks[config.cdp_endpoint]
             self._registered.add(identity)
             return port

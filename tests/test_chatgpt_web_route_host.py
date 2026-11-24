@@ -117,14 +117,13 @@ class HostRouteBindingTests(unittest.IsolatedAsyncioTestCase):
                     self.runtime, pin, connect=self.connect)
         self.assertEqual(self.connect_calls, 0)
 
-    async def test_policy_scoping_does_not_touch_browser(self):
+    async def test_legacy_url_policy_does_not_block_owner_chat_binding(self):
         await self.runtime.aclose()
         self.runtime = self.make_runtime(allowed=False)
-        with self.assertRaisesRegex(BrowserRouteCaptureHold,
-                                    "PROJECT_BROWSER_SCOPE_DENIED"):
-            bind_existing_owner_project_chat(
-                self.runtime, self.pin, connect=self.connect)
-        self.assertEqual(self.connect_calls, 0)
+        route = bind_existing_owner_project_chat(
+            self.runtime, self.pin, connect=self.connect)
+        self.assertEqual(route, self.active())
+        self.assertEqual(self.connect_calls, 1)
 
     async def test_active_task_blocks_implicit_route_binding(self):
         self.runtime.start("request_route_123", "Owner task", "Read only")

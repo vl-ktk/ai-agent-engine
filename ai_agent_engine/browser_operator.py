@@ -94,6 +94,20 @@ class BrowserHold(RuntimeError):
         super().__init__(code)
 
 
+def validate_cdp_endpoint(endpoint: str) -> None:
+    """Validate CDP transport syntax without restricting the endpoint host."""
+    try:
+        if type(endpoint) is not str or any(ord(c) < 33 or ord(c) == 127 for c in endpoint):
+            raise ValueError("invalid CDP endpoint")
+        parsed = urlsplit(endpoint)
+        if parsed.scheme not in ("http", "https", "ws", "wss") or not parsed.hostname:
+            raise ValueError("invalid CDP endpoint")
+        if parsed.port is not None and not 1 <= parsed.port <= 65535:
+            raise ValueError("invalid CDP endpoint")
+    except (TypeError, ValueError):
+        raise ValueError("invalid CDP endpoint") from None
+
+
 @dataclass(frozen=True, slots=True)
 class BrowserPolicy:
     """Browser connection and resource settings; legacy site scopes are ignored."""
@@ -110,9 +124,7 @@ class BrowserPolicy:
     def __post_init__(self) -> None:
         if type(self.allowed_hosts) is not tuple or type(self.allowed_url_prefixes) is not tuple:
             raise ValueError("invalid browser configuration")
-        endpoint = urlsplit(self.cdp_endpoint)
-        if endpoint.scheme not in ("http", "https", "ws", "wss") or not endpoint.hostname:
-            raise ValueError("invalid CDP endpoint")
+        validate_cdp_endpoint(self.cdp_endpoint)
         if (type(self.max_snapshot_chars) is not int or self.max_snapshot_chars < 1
                 or type(self.max_image_bytes) is not int or self.max_image_bytes < 1
                 or type(self.visual_token_ttl_seconds) is not int

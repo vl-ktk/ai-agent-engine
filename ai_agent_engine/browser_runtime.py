@@ -453,16 +453,17 @@ def main(argv=None):
     parser.add_argument("--owner-pinned-chat-file", type=Path, default=None)
     args = parser.parse_args(argv)
     config = json.loads(private_file(args.config))
-    if set(config) != {"database", "workspaces", "browser_leases", "owner_id",
-                       "project_id", "worker_id", "allowed_url_prefixes",
-                       "allowed_hosts", "cdp_endpoint", "port", "grant_seconds"}:
+    required = {"database", "workspaces", "browser_leases", "owner_id",
+                "project_id", "worker_id", "cdp_endpoint", "port", "grant_seconds"}
+    legacy = {"allowed_hosts", "allowed_url_prefixes"}
+    if not required <= set(config) or set(config) - required - legacy:
         raise SystemExit("INVALID_OWNER_CONFIGURATION")
     port = config["port"]
     if type(port) is not int or not 1024 <= port <= 65535:
         raise SystemExit("INVALID_OWNER_PORT")
     token = private_file(args.token_file).decode("ascii").strip()
-    policy = BrowserPolicy(tuple(config["allowed_hosts"]),
-                           allowed_url_prefixes=tuple(config["allowed_url_prefixes"]),
+    policy = BrowserPolicy(tuple(config.get("allowed_hosts", ())),
+                           allowed_url_prefixes=tuple(config.get("allowed_url_prefixes", ())),
                            cdp_endpoint=config["cdp_endpoint"])
     scope = OwnerScope(config["owner_id"], frozenset({config["project_id"]}))
     inbox = TaskInbox(store=SQLiteTaskStore(config["database"]),
