@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "9a8062b9350640f199e17a083406c656",
+  "source_sha": "b8a282cc395969c0371059c24ccf5180be31cea1",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_route_probe.py",
+  "script_sha256": "1bdc58d1ccde4389aa51c7af9102da6b9a220000cde4e3be22cdd6c005d02de0"
+}
