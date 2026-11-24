@@ -1,3 +1,15 @@
+# HANDOFF — 24.11.2026 — 2.12 PARTIAL / live readiness not established
+
+Административный канал **работает**: штатный owner request `b1845da15e9ca68161a6e33f219dd716b8d4a841`, request ID `284c5fb9db734f6fa876d5a293b6d212`, [Actions #45443849611](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45443849611) SUCCESS. GitHub connector создал push от авторизованного `vl-ktk`, actor/triggering_actor gate и pinned SSH прошли без изменения workflow, прав или секретов. Отсутствие локального SSH alias и dispatch больше не считать блокером этого канала.
+
+Полный Linux регресс admin: 2090 tests OK (53 skipped), source/workflow scans и wheel manifest PASS. Существующий `web18_persistent_status.py` реально выполнен: core symlink совпал с `0e04af007375d82daf8f7d3b36c71abb0c784e0b`, production baseline checks PASS. Проверка **старого persistent Chromium unit**: active=false, enabled=false, CDP 127.0.0.1:9222 healthy=false, chatgpt_tab_present=false. Это не доказательство отсутствия браузера на другом endpoint; причины пока не установлены. Сервисы не запускались и не останавливались, чаты не читались/не менялись.
+
+Подготовлен `ops/admin-scripts/stage2_12_readonly_inventory.py`: точные core/addon release SHAs, systemd status/PID/user, соответствие process config argument и owner/project/worker из private config; только санитизированные значения. Нет подключения к браузеру, чтения токена/БД, service mutation. 6/6 новых локальных unit tests PASS (scope, drift, unsafe metadata, process mismatch, authorization, no-leak); на Netcup этот новый script ещё не запускался. Source предыдущего main `65684cf4faf52367b91a1606a9652591051b1f27`; rollback source-only revert, runtime не меняется.
+
+Далее: после source review/merge выполнить новый **отдельный** owner request на inventory с parent SHA main и точным script SHA-256. expected_current остаётся проверенным core SHA выше; повторно проверить main перед запросом. Затем штатно устранить фактическую причину недоступности browser endpoint и выполнить scoped route/editor helper при owner lease. Прежний uncertain create/черновик сохранить. 2.12 не закрыт, 2.13 не начат.
+
+---
+
 # HANDOFF — 24.11.2026 — текущий 2.12 BLOCKED
 
 **Подготовлена точная диагностика route/editor.** Новый host-only chatgpt_web_route_readiness.py переиспользует существующий BrowserVerifiedRouteCapture._observe на зарегистрированных routes; статус agent/revision/editor/draft text, без передачи URL или содержимого. Caller должен уже иметь авторизованный browser lease. Не новый публичный MCP, не live driver, не расширение прав. EMPTY_TEXT не подтверждает отсутствие вложений. 6/6 локальных synthetic browser + real SQLite registry tests, compileall PASS; base route_capture/routes blob SHA проверены. Полный регресс, настоящий Chromium для этой проверки, live и SDK не проверялись. Source изменён, production нет.
