@@ -72,7 +72,23 @@ try:
     results=module.inspect_registered_routes(registry,browser,agents=("gpt1","gpt2"))
     if before!=tuple(registry.history(agent_id=a) for a in ("gpt1","gpt2")) or db.total_changes:
      raise RuntimeError("drift")
-    output={"status":"OBSERVED","routes":[dataclasses.asdict(r) for r in results],
+    from ai_agent_engine.chatgpt_web_route_capture import _project_view,_page_ui_ready
+    shape={"contexts":min(99,len(browser.contexts)),"project_tabs":0,
+           "project_ui_ready":False,"chat_tabs":[0,0],"chat_ui_ready":[False,False],
+           "recognized_editors":[0,0],"generic_editors":[0,0]}
+    if len(browser.contexts)==1:
+     pages=browser.contexts[0].pages
+     projects=[p for p in pages if _project_view(p.url,registry.chatgpt_project_id)]
+     shape["project_tabs"]=min(99,len(projects))
+     shape["project_ui_ready"]=len(projects)==1 and _page_ui_ready(projects[0])
+     for i,agent in enumerate(("gpt1","gpt2")):
+      matches=[p for p in pages if p.url==registry.active(agent_id=agent).direct_url]
+      shape["chat_tabs"][i]=min(99,len(matches))
+      if len(matches)==1:
+       shape["chat_ui_ready"][i]=_page_ui_ready(matches[0])
+       shape["recognized_editors"][i]=min(99,matches[0].locator(module._EDITOR).count())
+       shape["generic_editors"][i]=min(99,matches[0].locator('[contenteditable="true"], textarea, [role="textbox"]').count())
+    output={"status":"OBSERVED","shape":shape,"routes":[dataclasses.asdict(r) for r in results],
             "sqlite_changes":0,"browser_mutations":False}
  finally:
   lease.close()
@@ -96,11 +112,31 @@ def validate_result(raw):
     if data.get("status") == "HOLD" and set(data) == {"status", "stage"}:
         if data["stage"] in ("SOURCE", "CONFIG", "LEASE", "READONLY_ROUTES", "CONNECT", "OBSERVE"):
             return data
-    if (set(data) != {"status", "routes", "sqlite_changes", "browser_mutations"}
+    if (set(data) != {"status", "shape", "routes", "sqlite_changes", "browser_mutations"}
             or data["status"] != "OBSERVED" or data["sqlite_changes"] != 0
             or data["browser_mutations"] is not False
             or type(data["routes"]) is not list or len(data["routes"]) != 2):
         raise ValueError("STAGE2_12_RESULT_HOLD")
+    shape = data["shape"]
+    if (type(shape) is not dict or set(shape) != {
+            "contexts", "project_tabs", "project_ui_ready", "chat_tabs", "chat_ui_ready",
+            "recognized_editors", "generic_editors"}):
+        raise ValueError("STAGE2_12_SHAPE_HOLD")
+    for key in ("contexts", "project_tabs"):
+        if type(shape[key]) is not int or not 0 <= shape[key] <= 99:
+            raise ValueError("STAGE2_12_SHAPE_HOLD")
+    if type(shape["project_ui_ready"]) is not bool:
+        raise ValueError("STAGE2_12_SHAPE_HOLD")
+    for key in ("chat_tabs", "recognized_editors", "generic_editors", "chat_ui_ready"):
+        values = shape[key]
+        if type(values) is not list or len(values) != 2:
+            raise ValueError("STAGE2_12_SHAPE_HOLD")
+        if key == "chat_ui_ready":
+            valid = all(type(v) is bool for v in values)
+        else:
+            valid = all(type(v) is int and 0 <= v <= 99 for v in values)
+        if not valid:
+            raise ValueError("STAGE2_12_SHAPE_HOLD")
     for route, agent in zip(data["routes"], ("gpt1", "gpt2")):
         if (set(route) != {"agent_id", "revision", "route_editor", "draft_text"}
                 or route["agent_id"] != agent
