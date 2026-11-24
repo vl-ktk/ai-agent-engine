@@ -43,23 +43,53 @@ def inactive_pair(base, pilot):
             raise RuntimeError('PILOT_POLLING_UNIT_CHANGED_HOLD')
 
 
-def polling_health(port, project):
+def poll_observation(raw, project):
+    value = project(raw)
+    cp = raw.get('components',{}).get('control-plane',{}) if isinstance(raw,dict) else {}
+    details = cp.get('details',{}) if isinstance(cp,dict) else {}
+    if not isinstance(details,dict):
+        details = {}
+    status = details.get('http_status')
+    category = details.get('failure_category')
+    return {
+        'ready': value['ready'],
+        'successful_poll_observed': value['successful_poll_observed'],
+        'consecutive_poll_failures': value.get('consecutive_poll_failures'),
+        'control_state': cp.get('state') if isinstance(cp,dict) and cp.get('state') in
+                         ('polling','backoff','waiting','stopped','starting','backpressure') else 'unknown',
+        'failure_category': category if category in
+                            ('http_error','timeout','canceled','network_error','request_error') else None,
+        'http_status': status if type(status) is int and 100 <= status <= 599 else None,
+    }
+
+
+def polling_health(port, project, *, observation_seconds=75):
+    # v0.0.21 default first empty poll is 30s + 5s client guardrail.
+    # Readiness is independent of successful control-plane polling.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for _ in range(15):
+    deadline = time.monotonic() + observation_seconds
+    last = None
+    while time.monotonic() < deadline:
         try:
             with opener.open(f'http://127.0.0.1:{port}/health?details=true',timeout=2) as res:
                 data = res.read(65537)
                 if res.status != 200 or len(data) > 65536:
                     raise RuntimeError('PILOT_POLLING_HEALTH_HOLD')
-            value = project(json.loads(data))
+            raw = json.loads(data)
+            last = poll_observation(raw, project)
+            if last['http_status'] in (401,403,404,429):
+                print('PILOT_POLL_OBSERVATION '+json.dumps({'port':port,**last},sort_keys=True),flush=True)
+                raise RuntimeError('PILOT_POLLING_REMOTE_REJECTED_HOLD')
             with opener.open(f'http://127.0.0.1:{port}/readyz',timeout=2) as res:
-                if (res.status == 200 and value['ready']
-                        and value['components'].get('control-plane',{}).get('state') == 'polling'
-                        and value['successful_poll_observed']):
-                    return value
+                if (res.status == 200 and last['ready']
+                        and last['control_state'] == 'polling'
+                        and last['successful_poll_observed']
+                        and last['consecutive_poll_failures'] == 0):
+                    return project(raw)
         except (OSError, ValueError, TimeoutError):
             pass
         time.sleep(1)
+    print('PILOT_POLL_OBSERVATION '+json.dumps({'port':port,'last':last},sort_keys=True),flush=True)
     raise RuntimeError('PILOT_POLLING_CONTROL_PLANE_HOLD')
 
 
@@ -105,6 +135,14 @@ def main():
     evidence = post.log_tail(pilot.STATE/'tunnel-gpt1/runtime.ndjson',owner.pw_uid,classifier.categorize)
     if evidence.get('sample',{}).get('precise_supervisor_error_codes',{}).get('MANAGED_RUNTIME_HTTP_404',0) < 1:
         raise RuntimeError('PILOT_POLLING_FAILURE_NOT_CONFIRMED')
+    # Previous attempt stopped at our short observation window. Never repeat
+    # a known control-plane credential rejection or rate-limit denial.
+    for role in pilot.PROFILES:
+        previous = post.log_tail(pilot.STATE/('tunnel-'+role)/'runtime.ndjson',
+                                 owner.pw_uid,classifier.categorize)
+        categories = previous.get('sample',{}).get('category_counts',{})
+        if categories.get('KEY_REJECTED',0) or categories.get('RATE_LIMIT',0):
+            raise RuntimeError('PILOT_POLLING_PRIOR_REJECTION_HOLD')
     entries = []
     for role in pilot.PROFILES:
         work, _, _, _ = pilot.profile(role)

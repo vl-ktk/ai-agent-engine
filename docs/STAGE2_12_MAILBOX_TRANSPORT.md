@@ -1,3 +1,11 @@
+# 24.11.2026 — 2.12: polling observation window defect, targeted correction
+
+[Owner admin #45475865346](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45475865346) FAILURE, request ae652547a615b0a1306bec81ba080570e48fdb49; 2148 Linux tests OK (62 skipped), both doctor PASS. Startup passed both readiness checks (in original script only polling_health emits PILOT_POLLING_CONTROL_PLANE_HOLD); actual successful authenticated poll unverified. Failure occurred ~18s after doctor, prior observation window 15 iterations. Exact provider rejection not evidenced. Old MCP IDLE/SHARED_OWNER, live addon 080cb34, core 0e04af0; no new live rollout receipt.
+
+Verified official v0.0.21 configuration (https://github.com/openai/tunnel-client/blob/v0.0.21/docs/configuration.md), health contract (https://github.com/openai/tunnel-client/blob/v0.0.21/docs/health.md) and code pkg/controlplane/internal/health.go, pkg/healthstate/operations.go. Default first empty poll 30s plus 5s guardrail; /readyz is not poll proof. Prior 15s probe insufficient. Correct only observation window to 75s monotonic; keep ready + actual last_success + polling state and require zero failures. Emit bounded actual failure_category/http_status, stop immediately on observed 401/403/404/429 and refuse known earlier KEY_REJECTED/RATE_LIMIT logs. No credential/permission/config change beyond already approved polling flag, no replay after an explicit denial. Two additional synthetic tests (30s empty-poll completion, immediate denial, bounded observations) added, not yet run; admin gate before SSH. Reuse original private rollback and inactive pair checks; if failed, report category and preserve HOLD. No second attempt without substantive reason. Same 2.12, no 2.13. Source baseline ae652547a615b0a1306bec81ba080570e48fdb49; actual runtime unchanged.
+
+---
+
 # 24.11.2026 — 2.12: confirmed managed companion 404; polling candidate
 
 [Postmortem #45475041307](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45475041307) SUCCESS, Linux gate 2146 OK (62 skipped). GPT1 private log 22 exact MANAGED_RUNTIME_HTTP_404, GPT2 no log/start. Both units loaded/inactive/disabled; rollback of active startup verified. Old owner tunnel and MCP active, core/addon unchanged, current MCP IDLE/SHARED_OWNER. No raw logs or credentials exported.
