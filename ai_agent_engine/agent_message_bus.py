@@ -21,7 +21,7 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}\Z")
 _MSG_ID = re.compile(r"msg_[0-9a-f]{32}\Z")
 _KINDS = frozenset({"task", "question", "result", "defect",
-                    "help", "approval", "notice"})
+                    "help", "approval", "notice", "error"})
 _MAX_BODY = 8192
 _MAX_PENDING = 256
 _MAX_PAGE = 50
@@ -119,7 +119,8 @@ class AgentMessageBus:
     def post(self, principal: MessagePrincipal, *, recipient_id: str,
              kind: str, body: str, request_id: str,
              in_reply_to: str | None = None,
-             ttl_seconds: int = 3600) -> dict[str, object]:
+             ttl_seconds: int = 3600,
+             correlation_id: str | None = None) -> dict[str, object]:
         self._check_principal(principal)
         recipient_id = _identifier(recipient_id)
         request_id = _identifier(request_id, key=True)
@@ -141,13 +142,30 @@ class AgentMessageBus:
                 type(in_reply_to) is not str
                 or not _MSG_ID.fullmatch(in_reply_to)):
             raise MailboxError("INVALID_REPLY_REFERENCE")
+        if correlation_id is not None and (type(correlation_id) is not str
+                or not _MSG_ID.fullmatch(correlation_id)
+                or in_reply_to is None or kind not in ("result", "error")):
+            raise MailboxError("INVALID_RESULT_CORRELATION")
+        if kind == "error" and correlation_id is None:
+            raise MailboxError("CORRELATED_RESULT_REQUIRED")
         signature = self._payload_sha(
             principal.agent_id, recipient_id, kind, body,
             in_reply_to, ttl_seconds)
+        if correlation_id is not None:
+            # Distinguish a trusted callback from a pre-existing legacy reply.
+            signature = sha256((signature + ":" + correlation_id).encode("ascii")).hexdigest()
         now = self._clock()
         with self._lock:
             db = self._db
+            if db.in_transaction:
+                raise MailboxError("WRITER_TRANSACTION_ACTIVE")
             with db:
+                if in_reply_to is not None and kind in ("result", "error"):
+                    replay = self._validate_terminal_result(
+                        principal, recipient_id, in_reply_to, correlation_id,
+                        request_id, signature, now)
+                    if replay is not None:
+                        return replay
                 previous = db.execute(
                     """SELECT message_id,payload_sha256 FROM ae_agent_messages
                        WHERE owner_id=? AND project_id=?
@@ -193,6 +211,50 @@ class AgentMessageBus:
                 return {"message_id": msg_id,
                         "status": "QUEUED",
                         "automatic_retry": False}
+
+    def _validate_terminal_result(self, principal, recipient_id, parent_id,
+                                  correlation_id, request_id, signature, now):
+        """Under the existing writer lock; never sends or acknowledges a reply."""
+        db = self._db
+        scope = (self.owner_id, self.project_id)
+        journal = None
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                      "AND name='ae_send_only_journal'").fetchone():
+            journal = db.execute(
+                """SELECT recipient_id,status FROM ae_send_only_journal
+                   WHERE owner_id=? AND project_id=? AND message_id=?""",
+                (*scope, parent_id)).fetchone()
+        if journal is None:
+            if correlation_id is not None:
+                raise MailboxError("SEND_INTENT_NOT_FOUND")
+            return None  # Preserve legacy result behavior.
+        if correlation_id is None:
+            raise MailboxError("CORRELATED_RESULT_REQUIRED")
+        parent = db.execute(
+            """SELECT sender_id,recipient_id,correlation_id,kind,acked_at,expires_at
+               FROM ae_agent_messages WHERE owner_id=? AND project_id=? AND message_id=?""",
+            (*scope, parent_id)).fetchone()
+        if (parent is None or parent[:3] != (recipient_id, principal.agent_id, correlation_id)
+                or journal[0] != principal.agent_id or parent[3] not in ("task", "question")):
+            raise MailboxError("RESULT_SCOPE_MISMATCH")
+        if journal[1] not in ("SUBMITTED", "UNKNOWN_SEND") or parent[4] is None:
+            raise MailboxError("RESULT_REQUIRES_ACK")
+        path = next((r[2] for r in db.execute('PRAGMA database_list') if r[1] == 'main'), '')
+        if (not path or db.execute('PRAGMA synchronous').fetchone()[0] < 2
+                or db.execute('PRAGMA journal_mode').fetchone()[0] not in ('delete','truncate','persist','wal')):
+            raise MailboxError("DURABLE_WRITER_REQUIRED")
+        replies = db.execute(
+            """SELECT message_id,request_id,payload_sha256 FROM ae_agent_messages
+               WHERE owner_id=? AND project_id=? AND in_reply_to=?
+               AND kind IN ('result','error')""", (*scope, parent_id)).fetchall()
+        if replies:
+            if len(replies) == 1 and replies[0][1:] == (request_id, signature):
+                return {"message_id": replies[0][0], "status": "ALREADY_RECORDED",
+                        "automatic_retry": False}
+            raise MailboxError("TERMINAL_RESULT_ALREADY_EXISTS")
+        if now >= parent[5]:
+            raise MailboxError("MESSAGE_EXPIRED")
+        return None
 
     def inbox(self, principal: MessagePrincipal,
               *, limit: int = 20) -> list[dict[str, object]]:
