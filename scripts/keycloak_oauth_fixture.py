@@ -180,6 +180,61 @@ def rejected(operation, code):
     raise Hold(code)
 
 
+def token_diagnostics(token, public_key, issuer):
+    """Fixture-only failure report. Never return or print a claim value."""
+    import jwt
+    from ai_agent_engine.agent_connection_binding import VerifiedConnection, AgentConnectionDenied
+
+    try:
+        header = jwt.get_unverified_header(token)
+        data = jwt.decode(token, public_key, algorithms=["RS256"],
+                          options={"verify_signature": True, "verify_exp": False,
+                                   "verify_iat": False, "verify_nbf": False,
+                                   "verify_aud": False, "verify_iss": False,
+                                   "verify_sub": False, "verify_jti": False})
+    except (jwt.PyJWTError, TypeError, ValueError):
+        return ("SIGNATURE_OR_JWT_INVALID",)
+    issues = []
+    def check(ok, code):
+        if not ok:
+            issues.append(code)
+    check(header.get("typ") in ("at+jwt", "application/at+jwt"), "HEADER_TYPE")
+    check(not any(k in header for k in ("jku", "x5u", "jwk", "crit")), "HEADER_FIELDS")
+    check(data.get("iss") == issuer, "ISSUER")
+    aud = data.get("aud")
+    check(aud == RESOURCE, "AUDIENCE_SINGLETON_ARRAY" if aud == [RESOURCE] else "AUDIENCE")
+    check(data.get("client_id") == CLIENT,
+          "CLIENT_ID_ABSENT" if "client_id" not in data else "CLIENT_ID")
+    scope = data.get("scope")
+    check(type(scope) is str and SCOPE in scope.split(), "SCOPE")
+    jti = data.get("jti")
+    check(type(jti) is str and 1 <= len(jti) <= 512, "JTI")
+    try:
+        VerifiedConnection("validation", "oauth", data.get("sub"))
+    except (AgentConnectionDenied, TypeError, ValueError):
+        issues.append("SUBJECT")
+    exp, iat = data.get("exp"), data.get("iat")
+    check(type(exp) is int and type(iat) is int and
+          0 < exp - iat <= 600 and exp > time.time(), "TOKEN_LIFETIME")
+    try:
+        jwt.decode(token, public_key, algorithms=["RS256"], issuer=issuer,
+                   audience=RESOURCE, options={"require": ["iss", "sub", "aud", "exp",
+                                                           "iat", "client_id", "scope", "jti"]})
+    except jwt.MissingRequiredClaimError:
+        issues.append("REQUIRED_CLAIM")
+    except jwt.InvalidAudienceError:
+        issues.append("JWT_AUDIENCE")
+    except jwt.InvalidIssuerError:
+        issues.append("JWT_ISSUER")
+    except jwt.ImmatureSignatureError:
+        issues.append("JWT_NOT_YET_VALID")
+    except jwt.ExpiredSignatureError:
+        issues.append("JWT_EXPIRED")
+    except (jwt.PyJWTError, TypeError, ValueError, OverflowError):
+        issues.append("JWT_VALIDATION")
+    return tuple(issues) or ("VERIFIER_OTHER",)
+
+
 def exercise(home, root):
     import jwt
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -258,14 +313,19 @@ def exercise(home, root):
                 public_key_pem=public_key.public_bytes(Encoding.PEM,PublicFormat.SubjectPublicKeyInfo),
                 client_ids=frozenset({CLIENT}))
             claims = verifier.claims(token)
-            require(claims is not None,"SIGNED_TOKEN_CONTRACT_MISMATCH")
+            if claims is None:
+                report("TOKEN_DIAGNOSTIC_"+",".join(token_diagnostics(token,public_key,issuer)))
+                raise Hold("SIGNED_TOKEN_CONTRACT_MISMATCH")
             subjects.append(claims["sub"])
             refreshed = data_request(c,issuer+"/protocol/openid-connect/token",
                 {"grant_type":"refresh_token","client_id":CLIENT,
                  "client_secret":fixture_secret,
                  "refresh_token":token_data["refresh_token"],"resource":RESOURCE})
             next_claims = verifier.claims(refreshed["access_token"])
-            require(next_claims is not None and next_claims["sub"]==claims["sub"],"REFRESH_IDENTITY_MISMATCH")
+            if next_claims is None:
+                report("REFRESH_DIAGNOSTIC_"+",".join(token_diagnostics(refreshed["access_token"],public_key,issuer)))
+                raise Hold("REFRESH_TOKEN_CONTRACT_MISMATCH")
+            require(next_claims["sub"]==claims["sub"],"REFRESH_IDENTITY_MISMATCH")
             report("SIGNED_TOKEN_AND_REFRESH_PASS")
         require(len(set(subjects))==2,"SUBJECT_COLLISION")
         report("TWO_DISTINCT_SUBJECTS_PASS")
