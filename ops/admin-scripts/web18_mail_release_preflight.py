@@ -44,9 +44,9 @@ def main():
               'addon_sha':addon.split('/')[1],'services_active':active,
               'task_db_integrity_ok':integrity,'route_row_counts':counts,
               'browser_attached':False,'configuration_changed':False,'messages_sent':0}
+    print(json.dumps(result,sort_keys=True),flush=True)
     if not integrity or not all(active.values()):
         raise RuntimeError('OWNER_SERVICE_PREFLIGHT_HOLD')
-    print(json.dumps(result,sort_keys=True))
 
 
 if __name__ == '__main__':
