@@ -152,6 +152,32 @@ class SessionHintTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "TRUSTED_MAILBOX_BINDING_REQUIRED"):
             create_owner_runtime_mcp(self.runtime, bound_agent_id="outside", agent_peers=peers)
 
+    async def test_shared_session_hint_cannot_grant_correlated_agent_authority(self):
+        # Even a real MCP client with a chosen conversation hint must not
+        # elevate the shared owner transport to a bound agent callback.
+        async with Client(self.server) as client:
+            for meta in (None, {"openai/session": "synthetic-gpt2"},
+                         {"openai/session": "synthetic-gpt1", "agent_id": "gpt2"},
+                         {"openai/session": "synthetic-gpt2", "bound_agent_id": "gpt2"}):
+                status = await client.call_tool("browser_task_status", {}, meta=meta)
+                self.assertFalse(status.is_error)
+                binding = json.loads(status.content[0].text)["mailbox_binding"]
+                self.assertEqual(binding, dict(mode="SHARED_OWNER", agent_id=None,
+                                               conversation_attested=False))
+                before = self.runtime.inbox._store._db().total_changes
+                ack = await client.call_tool("message_ack", dict(
+                    agent_id="gpt2", message_id="msg_" + "a" * 32,
+                    correlation_id="msg_" + "a" * 32), meta=meta)
+                result = await client.call_tool("message_send", dict(
+                    agent_id="gpt2", recipient_id="gpt1", body="synthetic",
+                    request_id="shared-forged-result-001", kind="result",
+                    in_reply_to="msg_" + "a" * 32,
+                    correlation_id="msg_" + "a" * 32), meta=meta)
+                for denied in (ack, result):
+                    self.assertTrue(denied.is_error)
+                    self.assertIn("BOUND_AGENT_REQUIRED", str(denied))
+                self.assertEqual(self.runtime.inbox._store._db().total_changes, before)
+
     async def test_default_connector_is_explicitly_shared(self):
         async with Client(self.server) as client:
             result = await client.call_tool("browser_task_status", {})
