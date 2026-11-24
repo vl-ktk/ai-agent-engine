@@ -9,9 +9,21 @@ import hmac
 import re
 
 
+_AGENT_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z')
+LEGACY_MAILBOX_AGENTS = frozenset(('gpt1', 'gpt2'))
+
+
+def validated_mailbox_agents(agents):
+    """A nonempty immutable roster supplied by the trusted host, not the client."""
+    if (type(agents) is not frozenset or not agents
+            or any(type(a) is not str or not _AGENT_ID.fullmatch(a) for a in agents)):
+        raise ValueError('TRUSTED_MAILBOX_AGENT_ROSTER_REQUIRED')
+    return agents
+
+
 def _validated_tokens(tokens):
     if (type(tokens) is not dict or not tokens
-            or any(type(a) is not str or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}', a) for a in tokens)
+            or any(type(a) is not str or not _AGENT_ID.fullmatch(a) for a in tokens)
             or any(type(t) is not str or not re.fullmatch(r'[A-Za-z0-9_-]{43,256}', t)
                    for t in tokens.values())
             or len(set(tokens.values())) != len(tokens)):

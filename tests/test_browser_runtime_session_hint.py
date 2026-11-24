@@ -127,6 +127,31 @@ class SessionHintTests(unittest.IsolatedAsyncioTestCase):
                 create_owner_runtime_mcp(self.runtime, bound_agent_id=agent)
         self.assertEqual(self.runtime.inbox._store._db().total_changes, before)
 
+    async def test_configured_third_agent_uses_same_writer_and_scope(self):
+        peers = {"lead": frozenset({"worker-2", "qa-3"}),
+                 "worker-2": frozenset({"lead"}), "qa-3": frozenset({"lead"})}
+        first = create_owner_runtime_mcp(self.runtime, bound_agent_id="lead", agent_peers=peers)
+        third = create_owner_runtime_mcp(self.runtime, bound_agent_id="qa-3", agent_peers=peers)
+        async with Client(first) as sender, Client(third) as recipient:
+            posted = await sender.call_tool("message_send", dict(
+                agent_id="lead", recipient_id="qa-3", body="synthetic third-agent task",
+                request_id="multi-agent-sdk-001", kind="task"))
+            self.assertFalse(posted.is_error, str(posted))
+            mid = json.loads(posted.content[0].text)["message_id"]
+            incoming = await recipient.call_tool("message_receive", dict(agent_id="qa-3", message_id=mid))
+            self.assertFalse(incoming.is_error, str(incoming))
+            self.assertEqual(json.loads(incoming.content[0].text)["messages"][0]["message_id"], mid)
+            denied = await recipient.call_tool("message_receive", dict(agent_id="worker-2"))
+            self.assertTrue(denied.is_error)
+            self.assertIn("MESSAGE_ROLE_DENIED", str(denied))
+            outside = await sender.call_tool("message_send", dict(
+                agent_id="lead", recipient_id="outside", body="synthetic",
+                request_id="multi-agent-sdk-002", kind="task"))
+            self.assertTrue(outside.is_error)
+            self.assertIn("RECIPIENT_DENIED", str(outside))
+        with self.assertRaisesRegex(ValueError, "TRUSTED_MAILBOX_BINDING_REQUIRED"):
+            create_owner_runtime_mcp(self.runtime, bound_agent_id="outside", agent_peers=peers)
+
     async def test_default_connector_is_explicitly_shared(self):
         async with Client(self.server) as client:
             result = await client.call_tool("browser_task_status", {})
