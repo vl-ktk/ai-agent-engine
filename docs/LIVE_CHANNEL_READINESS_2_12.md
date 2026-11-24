@@ -19,3 +19,15 @@
 - Официальные условия и документация [MCP](https://developers.openai.com/api/docs/guides/custom-mcp-server), [Help Center](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt), [Terms](https://openai.com/policies/row-terms-of-use/) перепроверены. Штатный MCP не подтверждает запуск произвольного обычного чата с сервера; обновление схемы возможно штатными средствами при доступности для аккаунта. Отдельное разрешение на unattended wake не подтверждено. Не расширять полномочия через обход.
 
 Результат: 2.12 остаётся BLOCKED. Два read-only вызова MCP успешны. Нет новых Send, ACK, create, cancel, изменений runtime/БД, секретов, прав, чатов; deployed SHA неизвестен. Новых unit/CI тестов нет.
+
+## Штатное восстановление доступа, 24.11.2026
+
+Владелец явно согласился на завершение просроченной задачи и новую диагностическую сессию. Перед изменением повторно проверены task ID, HOLD и unknown_operations=0.
+
+- Предыдущая task_26fdd5190b7d40ed998d2bf07dce3a62: browser_task_end → ENDED, completion_ack=false, automatic_retry=false; затем status=IDLE.
+- Новая task_0d7adcaf9c554ddfaee474b9f7c9ffe7: browser_task_start → RUNNING, unknown_operations=0. Запрос ограничен метаданными вкладок, без чтения ответов/истории, навигации, Send, create, изменения редакторов.
+- browser_tabs → PASS, 9 доступных вкладок: 6 chatgpt.com, 3 github.com, все managed=false. Инструмент возвращает tab_id/host/managed/selected, но не URL разговора, project membership, route revision или состояние редактора. Не устанавливает соответствие GPT1/GPT2. Не вызваны snapshot/observe и любые browser mutations.
+- Повторный status → RUNNING, unknown_operations=0, session_hint authenticated=false, can_wake_chat=false; прежнее сообщение msg_ec92f03c80d24c25b27480a03cbe2b64 остаётся PENDING, provider_ack=false.
+- После диагностики завершена только новая собственная диагностическая задача: ENDED, completion_ack=false, automatic_retry=false; финальный status=IDLE. Исходные вкладки не закрывались, сообщения не отправлялись.
+
+**PARTIAL:** доступ к метаданным браузера восстановлен. **2.12 остаётся BLOCKED:** необходимо штатное read-only получение точной scoped route/composer metadata без assistant content, подтверждение deployed source и новых сигнатур MCP, доверенная identity, допустимый способ активации чата. Нынешние tools не предоставляют эти доказательства. Нельзя считать host/domain доказательством готовности. Статус исходного GPT1/черновика и прежнего uncertain create не изменялся и не перепроверен. Нужна интеграция и разрешённая выкладка, не обход ограничений и не незаявленная подмена интерфейса. Никаких изменений production code/config, прав, секретов или рабочих сообщений; изменены только две browser task lifecycle записи штатными вызовами. Unit/CI не запускались. Source baseline fcb6e405ac21883c1aa2861fbfdc8e9e50fa03c6.
