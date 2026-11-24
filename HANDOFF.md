@@ -1,3 +1,21 @@
+# 24.11.2026 — текущий только 2.12; live credential opt-in не включён
+
+**Новый результат:** PR #211 merged `baec6239d92264dbc7805b03bcdabadf56d196ba`: credential-selected MCP transport и явный CLI `--mailbox-credentials-file`. Два approved private credentials выбирают разные fixed principals независимо от path/query/tool args/meta; один runtime/SQLite writer/browser gate, оба lifespans; 401 при неверном/дублированном auth. Default startup прежний; opt-in не имеет shared-owner fallback. Source не создаёт ключи. PR #212 merged `8ba4f036e971cc6f991fe6095e2058b149469be6`: только private tunnel config shape в inventory.
+
+**Проверки:** [#45454064283](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45454064283) 3 Linux versions/wheel PASS; 2116 OK (59 skipped), mandatory SDK/HTTP 44 OK. Настоящий CLI subprocess с двумя credential clients подтвердил фиксированные роли, отказ чужому mailbox и общему owner token, scoped send/receive через один writer; это synthetic test, не обычные ChatGPT чаты. Локально 13 portable/router/inventory tests PASS; optional Linux HTTP на Windows skipped; scans/diff PASS. Windows CI прежний POSIX FAIL.
+
+**Свежий Netcup:** [owner admin #45455144762](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45455144762) SUCCESS; request `d93b92c174ee92dea14dbecff98ab521ccf8eb6e`, parent/source `f3b6e8c300a7a22308fc993f651cc5d4abec91e1`, script digest `d4a2b63d949b6b804f67b232ff82d8f1f51b97b9c68eea154b467aba6dcb3671`. Gate 2117 tests OK (59 skipped). Live core `0e04af007375d82daf8f7d3b36c71abb0c784e0b`, addon `582532f588e6d29dc087bbc30182fe59de70aa66`, PID=73238, active/config scope matches. Tunnel private YAML shape readable, one known main channel, static owner Authorization reference. Referenced credential не читали, values не экспортировали. Нового runtime/credential/config/ACL/service restart/Send/ACK/create не было. Последний Cloud MCP status IDLE.
+
+**Следующий шаг строго 2.12:** получить узкое отдельное решение владельца на создание двух агентских credentials и authentication двух MCP connector подключений. [Конкретная процедура, проверка и rollback](./docs/STAGE2_12_MAILBOX_TRANSPORT.md) подготовлены; это reviewable результат, а не обещание/выполненная выкладка. Не запрашивать заново общее разрешение WEB-18. Именно изменение секретов/доступа выделено AGENTS.md в отдельное согласие; личный платформенный consent не автоматизировать. До решения не provision-ить ключи и не менять live auth.
+
+Официальные docs **v0.0.21** подтверждают, что connector-forwarded Authorization перекрывает static extra_headers. Поэтому действующий туннель не объявлять принципиальным blocker: отдельные connector credentials имеют документированный путь; фактический header forwarding и binary version проверяются перед активацией. Это ещё не live credential-bound ordinary-chat identity и не unattended wake. Mailbox credential authority не provider-signed conversation attestation. После разрешённого opt-in проверить только status/own inbox и чужой-role refusal; activation path остаётся предметом 2.12. На 2.13/3.1 и другие пункты не переходить.
+
+Source rollback: revert #212/#211; runtime прежний, production rollback не выполнялся. Локальный ssh-keyscan exit=1 из-за unsupported KEX sntrup761x25519-sha512@openssh.com — не отказ Netcup и не повод менять host keys/SSH. Штатный admin SSH прошёл.
+
+Рабочая копия ../ai-agent-engine-stage-2-12, ветка codex/stage-2-12-tunnel-shape; перед продолжением fetch main. Исходная workspace с чужими message-event changes не тронута.
+
+---
+
 # Продолжение 24.11.2026 — только 2.12
 
 **Source:** PR #209 merged `91a49446d95cb301e80b2c96771d02d9f0081446`, PR #210 merged `367f699f3b12af7ceeac07c74c6ccb79efbeb34a`. Фабрика runtime теперь умеет доверенную host-only single-agent mailbox binding, переиспользуя имеющиеся registrar/TaskInbox writer; default/CLI остаются shared. Binding не выводится из tool arguments или openai/session. Новый status mailbox_binding честно указывает conversation_attested=false. Никакие secrets/права/credentials не менялись.
