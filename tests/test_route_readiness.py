@@ -18,6 +18,8 @@ class Locator:
             return int(self.page.challenge)
         if self.selector == '#__next, #root, #app':
             return 1
+        if self.selector == _EDITOR and self.page.generic_only:
+            return 0
         if self.selector in (_EDITOR,'[contenteditable="true"], textarea, [role="textbox"]'):
             return self.page.editors
         if self.selector == 'main':
@@ -34,7 +36,7 @@ class Locator:
         return self.page.editable
 
     def evaluate(self, script, **kwargs):
-        assert self.selector == _EDITOR and script == _DRAFT
+        assert self.selector in (_EDITOR, '[contenteditable="true"], textarea, [role="textbox"]') and script == _DRAFT
         self.page.reads += 1
         return self.page.draft
 
@@ -42,6 +44,7 @@ class Locator:
 class Page:
     def __init__(self, url, draft=False):
         self.url, self.draft = url, draft
+        self.generic_only = False
         self.challenge, self.editable, self.editors, self.reads = False, True, 1, 0
 
     def locator(self, selector):
@@ -97,6 +100,29 @@ class ReadinessTests(unittest.TestCase):
         a = self.inspect(('alpha',))[0]
         self.assertEqual(a.draft_text,'UNVERIFIED')
         self.assertNotIn('private draft',repr(a))
+
+    def test_duplicate_project_views_supported_for_readiness(self):
+        self.pages.append(Page(self.pages[0].url))
+        self.assertEqual([r.route_editor for r in self.inspect()], ['OBSERVED','OBSERVED'])
+
+    def test_generic_editor_draft_boolean_only(self):
+        self.pages[1].generic_only = True
+        self.pages[2].generic_only = True
+        a,b = self.inspect()
+        self.assertEqual((a.draft_text,b.draft_text),('EMPTY_TEXT','PRESENT'))
+
+    def test_generic_editor_ambiguity_holds(self):
+        self.pages[1].generic_only = True
+        self.pages[1].editors = 2
+        self.assertEqual(self.inspect(('alpha',))[0].draft_text,'UNVERIFIED')
+        self.assertEqual(self.pages[1].reads,0)
+
+    def test_all_project_views_challenged_holds(self):
+        self.pages[0].challenge = True
+        duplicate = Page(self.pages[0].url)
+        duplicate.challenge = True
+        self.pages.append(duplicate)
+        self.assertEqual([r.route_editor for r in self.inspect()], ['UNVERIFIED','UNVERIFIED'])
 
     def test_multiple_contexts_unverified(self):
         self.browser.contexts.append(SimpleNamespace(pages=[]))

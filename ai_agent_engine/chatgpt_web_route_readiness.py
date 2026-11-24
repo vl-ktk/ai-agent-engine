@@ -6,6 +6,8 @@ The structural evidence is not provider authentication or authorization to Send.
 """
 from dataclasses import dataclass
 
+_GENERIC_EDITOR = '[contenteditable="true"], textarea, [role="textbox"]'
+
 from .chatgpt_web_route_capture import BrowserVerifiedRouteCapture, PinnedProjectChat
 from .chatgpt_web_routes import ChatGPTProjectRouteRegistry, ChatRouteHold
 
@@ -50,7 +52,8 @@ def inspect_registered_routes(registry, browser, *, agents):
                 revision = route.revision
                 observation = capture._observe(PinnedProjectChat(
                     route.owner_id, route.project_id, agent,
-                    route.chatgpt_project_id, route.direct_url))
+                    route.chatgpt_project_id, route.direct_url),
+                    allow_duplicate_project_views=True)
                 if observation.conversation_id != route.conversation_id:
                     raise ChatRouteHold('ROUTE_CHANGED')
                 pages = [p for p in browser.contexts[0].pages if p.url == route.direct_url]
@@ -58,6 +61,8 @@ def inspect_registered_routes(registry, browser, *, agents):
                     raise ChatRouteHold('ROUTE_CHANGED')
                 page = pages[0]
                 editor = page.locator(_EDITOR)
+                if editor.count() == 0:
+                    editor = page.locator(_GENERIC_EDITOR)
                 draft = 'UNVERIFIED'
                 if editor.count() == 1 and editor.is_visible() and editor.is_editable():
                     value = editor.evaluate(_DRAFT, timeout=1500)

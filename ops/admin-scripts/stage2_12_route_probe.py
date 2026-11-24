@@ -24,7 +24,7 @@ import dataclasses,hashlib,importlib,json,sqlite3,sys,threading,types
 from pathlib import Path
 stage="SOURCE"
 try:
- data=json.loads(sys.stdin.read(20000))
+ data=json.loads(sys.stdin.read(60000))
  for name,digest in data["module_shas"].items():
   mod=importlib.import_module("ai_agent_engine."+name)
   if hashlib.sha256(Path(mod.__file__).read_bytes()).hexdigest()!=digest:
@@ -33,6 +33,10 @@ try:
  from ai_agent_engine.task_assignment import WorkspaceRoot
  from ai_agent_engine.chatgpt_web_routes import ChatGPTProjectRouteRegistry
  from playwright.sync_api import sync_playwright
+ capture=types.ModuleType("ai_agent_engine.chatgpt_web_route_capture")
+ capture.__package__="ai_agent_engine"
+ sys.modules[capture.__name__]=capture
+ exec(compile(data["capture"],"<reviewed-route-capture>","exec"),capture.__dict__)
  module=types.ModuleType("ai_agent_engine._stage2_readiness_probe")
  module.__package__="ai_agent_engine"
  sys.modules[module.__name__]=module
@@ -155,7 +159,9 @@ def main():
     result = subprocess.run(
         ["/usr/sbin/runuser", "-u", "ae-runtime", "--",
          str(ROOT / "web18-mcp/current/venv/bin/python"), "-I", "-c", CHILD],
-        input=json.dumps({"helper": helper, "module_shas": MODULE_SHAS}),
+        input=json.dumps({"helper": helper, "module_shas": MODULE_SHAS,
+                          "capture": (Path(__file__).resolve().parents[2] /
+                            "ai_agent_engine/chatgpt_web_route_capture.py").read_text(encoding="utf-8")}),
         text=True, capture_output=True, timeout=60,
         env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(STATE)})
     baseline()
