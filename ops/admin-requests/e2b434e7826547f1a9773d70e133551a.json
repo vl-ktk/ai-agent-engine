@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "e2b434e7826547f1a9773d70e133551a",
+  "source_sha": "e4bb31fb96f7a2319a397c8fce0ba4ff083b9f8c",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_readonly_inventory.py",
+  "script_sha256": "6102f5cdda689c22d957db57f5a0d0452fcde85e16b9e782f20b885bf7bbd98e"
+}
