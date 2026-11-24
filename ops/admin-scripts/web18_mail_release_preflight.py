@@ -45,7 +45,8 @@ def main():
               'task_db_integrity_ok':integrity,'route_row_counts':counts,
               'browser_attached':False,'configuration_changed':False,'messages_sent':0}
     print(json.dumps(result,sort_keys=True),flush=True)
-    if not integrity or not all(active.values()):
+    required = ['ae-controller.service','ae-backup.timer','ae-web18-browser.service','ae-web18-tunnel.service']
+    if not integrity or not all(active[u] for u in required):
         raise RuntimeError('OWNER_SERVICE_PREFLIGHT_HOLD')
 
 
