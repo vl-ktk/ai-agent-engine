@@ -7,7 +7,7 @@ class AgentKeycloakRealmTest(unittest.TestCase):
     def options(self):
         return dict(issuer_origin="https://auth.example.invalid",
                     resource="https://mcp.example.invalid/mcp",
-                    callback="https://chatgpt.com/connector/oauth/callback",
+                    callback="https://chatgpt.com/connector_platform_oauth_redirect",
                     client_id="aie-chatgpt", client_secret="a" * 64)
 
     def test_realm_contract(self):
@@ -36,6 +36,9 @@ class AgentKeycloakRealmTest(unittest.TestCase):
             ("resource", "https://mcp.example.invalid/other"),
             ("callback", "https://chatgpt.com/connector/oauth/*/callback"),
             ("callback", "https://evil.example.invalid/callback"),
+            ("callback", "https://chatgpt.com/connector/oauth/example/callback"),
+            ("callback", "https://chatgpt.com:443/connector_platform_oauth_redirect"),
+            ("callback", "https://chatgpt.com/connector/oauth/%2f"),
             ("callback", "https://chatgpt.com/connector/oauth/callback?x=1"),
             ("client_id", "aie-mailbox-resource"),
             ("client_secret", "short"),
@@ -43,3 +46,7 @@ class AgentKeycloakRealmTest(unittest.TestCase):
             with self.subTest(key=key):
                 with self.assertRaises(ValueError):
                     build_realm(**{**self.options(), key: value})
+
+    def test_callback_id_specific(self):
+        inputs = {**self.options(), "callback": "https://chatgpt.com/connector/oauth/fixture-id_123"}
+        self.assertEqual(build_realm(**inputs)["clients"][1]["redirectUris"], [inputs["callback"]])

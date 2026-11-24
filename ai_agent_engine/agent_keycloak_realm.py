@@ -21,10 +21,10 @@ def build_realm(*, issuer_origin, resource, callback, client_id, client_secret):
     if origin.path or issuer_origin.endswith("/"):
         raise ValueError("KEYCLOAK_ORIGIN_REQUIRED")
     cb = urlsplit(callback)
-    if cb.hostname != "chatgpt.com" or cb.port not in (None, 443) or not re.fullmatch(
-            r"/connector/oauth/[^/]+/callback|/connector/oauth/callback|/oauth/[^/]+/callback|/oauth/callback", cb.path):
-        # Exact provider callback may use a different documented shape; validate
-        # against the actual management page before adjusting this allowlist.
+    # OpenAI production callback forms, not a wildcard redirect allowlist.
+    if cb.netloc != "chatgpt.com" or not (
+            cb.path == "/connector_platform_oauth_redirect"
+            or re.fullmatch(r"/connector/oauth/[A-Za-z0-9_-]{1,256}", cb.path)):
         raise ValueError("KEYCLOAK_CHATGPT_CALLBACK_REQUIRED")
     if type(client_id) is not str or not re.fullmatch("[A-Za-z0-9_.-]{1,128}", client_id) or client_id == "aie-mailbox-resource":
         raise ValueError("KEYCLOAK_CLIENT_ID_REQUIRED")
