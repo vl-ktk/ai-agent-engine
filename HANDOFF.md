@@ -1,18 +1,11 @@
-# HANDOFF — WEB-18 / 7.11 — 24.11.2026 — SEND-ONLY + MCP callback
+# HANDOFF — 24.11.2026 — текущий 2.1
 
-## Задача
-По поручению владельца обновлён план, **не код**: обычный GPT1 → MCP → Netcup ядро → диспетчер только отправки → обычный GPT2 → собственный MCP callback результата → ядро → диспетчер → GPT1 → MCP receipt. Исключить браузерное считывание ответов из нового канала. [Действующий контракт](./infra/orchestrator/CHATGPT_WEB_FIRST_GATE.md). Предыдущая редакция и полный журнал: [HANDOFF на 0bb5673](https://github.com/vl-ktk/ai-agent-engine/blob/0bb56733550d704ca939c2cdbb53389f89386c28/HANDOFF.md).
+**Задача:** 2.1 нового [плана](./IMPLEMENTATION_ROADMAP.md): выделить send-only контракт и тестовый порт. Исходящее сообщение → технический receipt, без BrowserTurn/assistant text; unit-тесты. После подтверждения закрыть 2.1, затем по поручению владельца 2.2 (изолированная браузерная fixture). Новая нумерация заменяет старую 7.11/WEB-18.
 
-## Что уже есть (по предыдущим доказательствам)
-- MCP/Netcup MessageBus/TaskInbox SQLite single writer, две route revision 1 ([#45278606195](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45278606195)), точный URL/редактор, Browser Cloud transport, durable dedupe и история. Последний rollout [#45390685414](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45390685414) SUCCESS. Core `0e04af007375d82daf8f7d3b36c71abb0c784e0b`, addon `582532f588e6d29dc087bbc30182fe59de70aa66`, rollback addon `d083a0c5d20c6425754326bdd16a8debd7c9af34`. Предыдущий admin gate: 1973 tests (40 optional skips).
-- Код chatgpt_web_cdp.py, chatgpt_web_mail_dispatch.py, chatgpt_web_mail_worker.py, browser_runtime.py просмотрен; legacy worker использует complete → answer.text → SQLite → gpt1 mailbox, направление фиксировано. Новый режим не реализован.
-- Последняя попытка реального source turn: GPT1 достиг максимальной длины; нового ответа нет. Создание замены ACTION_UNCERTAIN, без повтора. Существующий черновик сохранён, предложенный backup отклонён review, не переносить и не изменять без отдельного решения. Прежнее тестовое сообщение остаётся по последней записи PENDING/provider_ack=false; не повторять вслепую. Детали/ID в предыдущем HANDOFF.
+**Сделано:** переработана документация (10 этапов/109 задач); код и runtime не менялись. Уже есть MessageBus/TaskInbox SQLite, два точных маршрута GPT1/GPT2, MCP/tunnel, browser executor и дедупликация. Legacy worker использует complete/answer.text и фиксированное направление; новый режим ещё не реализован. Сохранить компоненты и доказательства, не повторять их без причины.
 
-## Следующая работа
-- Начать с контракта send-only и offline теста, исключить вызов legacy browser response read в новом режиме.
-- Переиспользовать MessageBus MCP инструменты, связать receipt/result/ACK с исходной задачей, двусторонняя scoped адресация, persistent dispatcher и restart.
-- Ротация в том же Project, checkpoint из ядра, CAS/history; проверить реальный обмен двух обычных чатов через допустимый интерфейс и затем третьего агента. Не выдавать синтетический PASS за E2E. WEB-18/7.11 [ ] PARTIAL, WEB-19/20 открыты.
-- Не обходить ограничения сервиса или интерфейса; подтверждение допустимости автономного ввода не найдено, ранее заявленное владельцем отдельное разрешение OpenAI независимо не проверено. Offline работу не блокировать общими предположениями.
+**Блокеры live:** GPT1 capped, прежнее создание ACTION_UNCERTAIN не повторялось; черновик не изменять без решения владельца. Прежнее тестовое сообщение по последней записи PENDING/provider_ack=false. Допустимость автономного ввода не подтверждена; заявление владельца о разрешении OpenAI независимо не проверено. Не обходить ограничения. На offline 2.1 эти блокеры не влияют.
 
-## Проверки и откат этой редакции
-Документационная правка; прежний источник `0bb56733550d704ca939c2cdbb53389f89386c28`, для отката документации — revert нового коммита, без изменения runtime и рабочих данных. Netcup в этой задаче не проверялся напрямую; deployment, secrets, routes, рабочая SQLite и код не менялись. Галочки 11 этапов/169 подпунктов сохраняются. Перед будущим deploy сверить актуальные live версии, тесты и rollback.
+Последняя документированная база: core `0e04af007375d82daf8f7d3b36c71abb0c784e0b`, addon `582532f588e6d29dc087bbc30182fe59de70aa66`, rollback addon `d083a0c5d20c6425754326bdd16a8debd7c9af34`. [Rollout #45390685414](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45390685414); 1973 теста с 40 optional skips — прежний admin gate. Новых runtime тестов и выкладки не было.
+
+Предшествующий source `545ee435eb4bcd9f4315e7bbd48679072b95392a`; откат документации — revert нового коммита. [Предыдущая запись с доказательствами](https://github.com/vl-ktk/ai-agent-engine/blob/545ee435eb4bcd9f4315e7bbd48679072b95392a/HANDOFF.md). Перед будущей выкладкой сверить реальные live версии. БД, маршруты и секреты не менялись.
