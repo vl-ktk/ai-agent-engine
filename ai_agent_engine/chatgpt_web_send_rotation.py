@@ -1,0 +1,156 @@
+"""Stage 2.11: durable synthetic Project rotation using the existing registry.
+
+The trusted host must quiesce deliveries for this agent before invoking this
+fixture. The injected port is synthetic; no live creation or browser read.
+A creation claim survives restart; an ambiguous effect is never repeated.
+"""
+from dataclasses import dataclass, field
+from hashlib import sha256
+import json
+from typing import Protocol
+
+from .chatgpt_web_routes import BrowserChatObservation, ChatRouteHold
+from .chatgpt_web_send_checkpoint import SendCheckpointStore
+
+
+class RotationHold(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class CreateRequest:
+    owner_id: str
+    project_id: str
+    agent_id: str
+    chatgpt_project_id: str
+    predecessor_id: str = field(repr=False)
+    revision: int
+    checkpoint_id: str
+    operation_id: str
+    bootstrap: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class CreatedChat:
+    observation: BrowserChatObservation = field(repr=False)
+    checkpoint_id: str
+    operation_id: str
+
+
+class SyntheticCreatePort(Protocol):
+    def create_chat(self, request: CreateRequest) -> CreatedChat: ...
+
+
+@dataclass(frozen=True, slots=True)
+class RotationState:
+    operation_id: str
+    checkpoint_id: str
+    state: str
+    route_revision: int
+
+
+class SendChatRotation:
+    def __init__(self, checkpoints: SendCheckpointStore):
+        if type(checkpoints) is not SendCheckpointStore:
+            raise RotationHold('TRUSTED_CHECKPOINT_REQUIRED')
+        self._cp = checkpoints
+        self._host = checkpoints._host
+        self._routes = self._host.resolver._routes
+        self._db, self._lock, self._scope = checkpoints._db, checkpoints._lock, checkpoints._scope
+        with self._lock:
+            self._host.journal._ready()
+            with self._db:
+                self._db.execute('''CREATE TABLE IF NOT EXISTS ae_send_only_rotations (
+                    owner_id TEXT NOT NULL, project_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL, operation_id TEXT NOT NULL, checkpoint_id TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('UNKNOWN_CREATE','OBSERVED','COMPLETE')),
+                    conversation_id TEXT, direct_url TEXT,
+                    PRIMARY KEY(owner_id,project_id,agent_id,revision),
+                    UNIQUE(owner_id,project_id,operation_id))''')
+
+    def _row(self, agent, revision):
+        return self._db.execute('''SELECT operation_id,checkpoint_id,state,conversation_id,direct_url
+            FROM ae_send_only_rotations WHERE owner_id=? AND project_id=? AND agent_id=? AND revision=?''',
+            (*self._scope,agent,revision)).fetchone()
+
+    def _state(self, row, revision):
+        return RotationState(row[0],row[1],row[2],revision + (row[2] == 'COMPLETE'))
+
+    def _finish(self, principal, cp, data, row, source_sha256):
+        agent, rev = cp.agent_id, cp.route_revision
+        op,cid,state,conversation,url = row
+        if state not in ('OBSERVED','COMPLETE'):
+            return self._state(row,rev)
+        # The registry commits separately. If a crash occurred after CAS, exact
+        # history is sufficient to settle the journal without another create.
+        history = self._routes.history(agent_id=agent)
+        matching = [r for r in history if r.rotation_key == op]
+        if matching:
+            r = matching[0]
+            if (r.revision,r.predecessor_id,r.conversation_id,r.direct_url) != (
+                    rev+1,data['predecessor_id'],conversation,url):
+                raise RotationHold('ROTATION_HISTORY_MISMATCH')
+        else:
+            if state == 'COMPLETE':
+                raise RotationHold('ROTATION_HISTORY_MISMATCH')
+            self._cp.assert_current(principal,cid,source_sha256=source_sha256)
+            observation = BrowserChatObservation(*self._scope,agent,
+                self._routes.chatgpt_project_id,conversation,url,True)
+            self._routes.rotate(agent_id=agent,observation=observation,
+                expected_conversation_id=data['predecessor_id'],expected_revision=rev,rotation_key=op)
+        if state != 'COMPLETE':
+            with self._db:
+                self._db.execute('''UPDATE ae_send_only_rotations SET state='COMPLETE'
+                    WHERE owner_id=? AND project_id=? AND agent_id=? AND revision=?
+                    AND operation_id=? AND state='OBSERVED' ''',(*self._scope,agent,rev,op))
+        return self._state(self._row(agent,rev),rev)
+
+    def rotate(self, principal, checkpoint_id, *, source_sha256, port: SyntheticCreatePort):
+        """At most one synthetic create per agent/predecessor revision.
+
+        A different checkpoint cannot bypass an unresolved creation. The
+        fixture holds the writer lock during its local synthetic operation;
+        production scheduling and live quiescence are not established here.
+        """
+        with self._lock:
+            self._host.journal._ready()
+            cp = self._cp.load(principal,checkpoint_id)
+            data = json.loads(cp.bootstrap)
+            if source_sha256 != data['source_sha256']:
+                raise RotationHold('SOURCE_CHANGED')
+            agent,rev = cp.agent_id,cp.route_revision
+            row = self._row(agent,rev)
+            if row:
+                if row[1] != checkpoint_id:
+                    raise RotationHold('ROTATION_ALREADY_FENCED')
+                return self._finish(principal,cp,data,row,source_sha256)
+            # An older unresolved attempt is not silently abandoned even if
+            # another host operation has changed the registry in the meantime.
+            if self._db.execute('''SELECT 1 FROM ae_send_only_rotations WHERE owner_id=?
+                AND project_id=? AND agent_id=? AND state!='COMPLETE' ''',
+                (*self._scope,agent)).fetchone():
+                raise RotationHold('ROTATION_ALREADY_FENCED')
+            self._cp.assert_current(principal,checkpoint_id,source_sha256=source_sha256)
+            op = 'rot_' + sha256(checkpoint_id.encode('ascii')).hexdigest()
+            request = CreateRequest(*self._scope,agent,self._routes.chatgpt_project_id,
+                data['predecessor_id'],rev,checkpoint_id,op,cp.bootstrap)
+            with self._db:
+                self._db.execute('''INSERT INTO ae_send_only_rotations VALUES
+                    (?,?,?,?,?,?,'UNKNOWN_CREATE',NULL,NULL)''',(*self._scope,agent,rev,op,checkpoint_id))
+            try:
+                created = port.create_chat(request)
+                if (type(created) is not CreatedChat or created.checkpoint_id != checkpoint_id
+                        or created.operation_id != op):
+                    raise RotationHold('CREATE_RECEIPT_MISMATCH')
+                conversation,url = self._routes._observation(agent,created.observation)
+                if conversation == data['predecessor_id'] or self._db.execute(
+                    'SELECT 1 FROM ae_chatgpt_routes WHERE owner_id=? AND conversation_id=?',
+                    (self._scope[0],conversation)).fetchone():
+                    raise RotationHold('CONVERSATION_ALREADY_ASSIGNED')
+            except Exception:
+                return self._state(self._row(agent,rev),rev)
+            with self._db:
+                self._db.execute('''UPDATE ae_send_only_rotations SET state='OBSERVED',conversation_id=?,direct_url=?
+                    WHERE owner_id=? AND project_id=? AND agent_id=? AND revision=? AND state='UNKNOWN_CREATE' ''',
+                    (conversation,url,*self._scope,agent,rev))
+            return self._finish(principal,cp,data,self._row(agent,rev),source_sha256)
