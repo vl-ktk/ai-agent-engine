@@ -157,6 +157,97 @@ uvicorn.run(app,host="127.0.0.1",port=int(sys.argv[2]),access_log=False,log_leve
                 if process.stderr is not None:
                     process.stderr.close()
 
+    async def test_oauth_resource_two_verified_profiles_on_one_mcp(self):
+        # Real SDK HTTP auth with an explicit synthetic verifier, no real IdP.
+        child = """
+import sqlite3,sys,threading,time,uvicorn
+from mcp.server.auth.provider import AccessToken
+from ai_agent_engine.agent_oauth_resource import create_agent_oauth_resource,connection_subject,SCOPE
+from ai_agent_engine.agent_connection_binding import AgentConnectionBindings,VerifiedConnection
+from ai_agent_engine.chatgpt_web_routes import ChatGPTProjectRouteRegistry,BrowserChatObservation
+from ai_agent_engine.agent_message_bus import AgentMessageBus
+db=sqlite3.connect(sys.argv[1],check_same_thread=False)
+lock=threading.RLock()
+peers={'alpha':frozenset({'beta'}),'beta':frozenset({'alpha'})}
+routes=ChatGPTProjectRouteRegistry(db,lock,owner_id='owner',project_id='project',
+    chatgpt_project_id='external',allowed_agents=frozenset(peers))
+bindings=AgentConnectionBindings(routes,agent_peers=peers)
+bus=AgentMessageBus(db,lock,owner_id='owner',project_id='project')
+class FixtureVerifier:
+    issuer='https://issuer.example.invalid'
+    resource='https://mcp.example.invalid/mcp'
+    async def verify_token(self,token):
+        subjects={'fixture-alpha':'profile-a','fixture-beta':'profile-b','fixture-other':'other'}
+        if token not in subjects: return None
+        return AccessToken(token=token,client_id='fixture-client',scopes=[SCOPE],
+            expires_at=int(time.time())+120,resource=self.resource,subject=subjects[token],
+            claims={'iss':self.issuer})
+verifier=FixtureVerifier()
+for i,(agent,subject) in enumerate((('alpha','profile-a'),('beta','profile-b')),1):
+    cid=f'00000000-0000-4000-8000-{i:012d}'
+    routes.bind_initial(agent_id=agent,observation=BrowserChatObservation(
+        'owner','project',agent,'external',cid,'https://chatgpt.com/c/'+cid,True))
+    provider,sub=connection_subject(verifier.issuer,subject)
+    bindings.approve(agent_id=agent,identity=VerifiedConnection('owner',provider,sub),
+        expected_generation=0,expected_route_revision=1)
+server=create_agent_oauth_resource(bindings,bus,verifier=verifier)
+uvicorn.run(server.streamable_http_app(stateless_http=True,json_response=True),
+    host='127.0.0.1',port=int(sys.argv[2]),access_log=False,log_level='warning')
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1",0))
+                port=listener.getsockname()[1]
+            process=subprocess.Popen([sys.executable,"-c",child,str(Path(folder)/"fixture.db"),str(port)],
+                stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+            url=f"http://127.0.0.1:{port}/mcp"
+            try:
+                async with httpx.AsyncClient(timeout=.5) as http:
+                    for _ in range(100):
+                        if process.poll() is not None:
+                            self.fail(process.stderr.read().decode()[-2000:])
+                        try:
+                            denied=await http.get(url)
+                            if denied.status_code==401: break
+                        except httpx.HTTPError: pass
+                        await asyncio.sleep(.05)
+                    else: self.fail("OAuth fixture not ready")
+                    self.assertIn("resource_metadata",denied.headers["www-authenticate"])
+                    metadata=await http.get(f"http://127.0.0.1:{port}/.well-known/oauth-protected-resource/mcp")
+                    self.assertEqual(metadata.status_code,200)
+                    self.assertEqual(metadata.json()["resource"],"https://mcp.example.invalid/mcp")
+                    wrong=await http.get(url,headers={"Authorization":"Bearer invalid"})
+                    self.assertEqual(wrong.status_code,401)
+                profiles=[]
+                for agent in ("alpha","beta","other"):
+                    async with httpx.AsyncClient(headers={"Authorization":"Bearer fixture-"+agent}) as http:
+                        async with Client(streamable_http_client(url,http_client=http)) as client:
+                            profile=await client.call_tool("agent_profile",{})
+                            if agent=="other":
+                                self.assertTrue(profile.is_error)
+                                continue
+                            self.assertFalse(profile.is_error,str(profile))
+                            item=json.loads(profile.content[0].text)
+                            self.assertEqual(item["name"],agent)
+                            profiles.append(item["id"])
+                            tools=await client.list_tools()
+                            self.assertEqual({t.name for t in tools.tools},
+                                {"agent_profile","message_receive","message_status","message_send","message_ack"})
+                            wrong=await client.call_tool("message_receive",{"agent_id":"beta" if agent=="alpha" else "alpha"},
+                                meta={"openai/session":"forged"})
+                            self.assertTrue(wrong.is_error)
+                            self.assertIn("CONNECTION_AGENT_DENIED",str(wrong))
+                            allowed=await client.call_tool("message_receive",{"agent_id":agent})
+                            self.assertFalse(allowed.is_error)
+                self.assertEqual(len(set(profiles)),2)
+            finally:
+                process.terminate()
+                try: process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+                if process.stderr is not None: process.stderr.close()
+
     async def test_two_credentials_select_distinct_mailboxes_on_one_runtime(self):
         await self.credential_matrix(False)
 
