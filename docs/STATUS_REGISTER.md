@@ -1,6 +1,10 @@
 # AI Agent Engine — актуальный реестр статусов
 
-25.11.2026. **21/109, текущий 2.12 [ ] PARTIAL / public ingress BLOCKED.** Единственный рабочий план — [IMPLEMENTATION_ROADMAP.md](../IMPLEMENTATION_ROADMAP.md).
+25.11.2026. **21/109, текущий 2.12 [ ] PARTIAL / HTTPS TLS pending.** Единственный рабочий план — [IMPLEMENTATION_ROADMAP.md](../IMPLEMENTATION_ROADMAP.md).
+
+**Последнее подтверждение 25.11:** личный SCP login восстановлен; actual policy SSH/NTP/default DROP прочитана. Владелец отдельно подтвердил одно INGRESS TCP443 ACCEPT на62.83.131.128/32, SCP сохранил правило; SSH/NTP/default/egress неизменны. [Admin #45513516508](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45513516508) SUCCESS (2188tests/64skips): MATCHED_EXTERNAL_PROBE, PORT_RELEASED, PASS. Внешний клиент получил точный marker, свежий SSH22 PASS. Это supersedes старый ingress BLOCKED ниже; HTTPS/TLS ещё не принят. Подготовлен reuse существующего Caddy с проверкой CA Retry-After и stop/disable rollback, локально10 focused tests PASS, CI/live pending. Новых ACME orders пока не было.
+
+## Предыдущие проверенные факты (до применения443)
 
 Один общий MCP-плагин, единое ядро, dynamic logical agent_id и стабильный ID при смене чата. Per-agent plugins не создавать. Обычные ChatGPT чаты не заменять inference API/Work/Codex. Новых искусственных лимитов нет.
 

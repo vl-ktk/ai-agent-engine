@@ -1,3 +1,15 @@
+# 25.11.2026 — current ingress LIVE PASS
+
+Owner completed SCP login. Actual policy386818 was assigned only to VPS v2202611460959561466, with SSH22/NTP and implicit incoming DROP;443 absent. After explicit action-time confirmation, added one INCOMING TCP ACCEPT source/sourceport any (empty fields), destination62.83.131.128/32, port443. SCP success toast and saved rule observed. Other rules and egress preserved,80 not opened. Initial literal '*' input rejected by validation, corrected before successful save.
+
+Post-save fresh SSH22 PASS. [Owner admin #45513516508](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45513516508) SUCCESS at request6a4df89b5714633d6c0ca86618b547d1d5834467/source93cf21236c2c4d74234cae1e0351b086fda4f472: 2188Linux tests OK (64 skipped), listener23:53:43.329 UTC, matched external marker23:53:43.415, port released/PASS23:53:43.461. Windows-host external client obtained exact reply, its clock23:53:44.154 UTC. Core unchanged, Keycloak/core timers active before/after. No ACME in probe. [Machine-readable verified receipt](../ops/evidence/stage2_12_tcp443.json).
+
+Public TLS is still pending. Reviewed resume candidate reuses installed Caddy2.11.9 and exact existing404 config/unit/state, checks actual CA Retry-After before one start, validates system-trusted TLS and denied admin/master/realm paths, enables renewal only after checks. Unknown/future CA retry deadline HOLD. Failure stop/disable only dedicated edge; do not reinstall or reset account/state. Local10 focused tests PASS; exact source CI/live run still required. 2.12 remains PARTIAL21/109; OAuth identity/wake not accepted.
+
+Firewall rollback removes only newly added HTTPS443 rule, preserves SSH/NTP/default/egress and verifies fresh SSH. Source rollback parent6a4df89b5714633d6c0ca86618b547d1d5834467; binaries/DB untouched. The earlier diagnosis and login blocker below are historical, superseded by this result.
+
+---
+
 # 2.12 — HTTPS ingress: verified result and recovery boundary
 
 Date: 25.11.2026 Europe/Bucharest; timestamps below are 24.11.2026 UTC.
