@@ -96,3 +96,63 @@ class RuntimeHTTPTests(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(ended.is_error,str(ended))
             finally:
                 stop()
+
+    async def test_host_bound_mailbox_over_authenticated_loopback_http(self):
+        # Host composition only; this does not enable a production CLI option.
+        child = """
+import sys,uvicorn
+from pathlib import Path
+from tests.test_browser_runtime import fixture
+from ai_agent_engine.browser_runtime import create_owner_runtime_mcp,OwnerBearerASGI
+runtime,_=fixture(Path(sys.argv[1]))
+server=create_owner_runtime_mcp(runtime,bound_agent_id="gpt2")
+app=OwnerBearerASGI(server.streamable_http_app(stateless_http=True,json_response=True),"b"*48)
+uvicorn.run(app,host="127.0.0.1",port=int(sys.argv[2]),access_log=False,log_level="warning")
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1",0))
+                port=listener.getsockname()[1]
+            process=subprocess.Popen([sys.executable,"-c",child,folder,str(port)],
+                stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+            url=f"http://127.0.0.1:{port}/mcp"
+            try:
+                ready=False
+                async with httpx.AsyncClient(timeout=.5) as http:
+                    for _ in range(100):
+                        if process.poll() is not None:
+                            self.fail(process.stderr.read().decode()[-2000:])
+                        try:
+                            response=await http.get(url)
+                            if response.status_code==401:
+                                ready=True
+                                break
+                        except httpx.HTTPError:
+                            pass
+                        await asyncio.sleep(.05)
+                    self.assertTrue(ready,"bound HTTP server did not become ready")
+                    denied=await http.post(url,headers={"Authorization":"Bearer wrong"},
+                        json={"jsonrpc":"2.0","id":1,"method":"tools/list"})
+                    self.assertEqual(denied.status_code,401)
+                async with httpx.AsyncClient(headers={"Authorization":"Bearer "+"b"*48}) as http:
+                    async with Client(streamable_http_client(url,http_client=http)) as client:
+                        state=await client.call_tool("browser_task_status",{},
+                            meta={"openai/session":"pretend-gpt1"})
+                        self.assertFalse(state.is_error,str(state))
+                        self.assertEqual(json.loads(state.content[0].text)["mailbox_binding"],
+                            dict(mode="HOST_BOUND",agent_id="gpt2",conversation_attested=False))
+                        denied=await client.call_tool("message_receive",{"agent_id":"gpt1"})
+                        self.assertTrue(denied.is_error)
+                        self.assertIn("MESSAGE_ROLE_DENIED",str(denied))
+                        allowed=await client.call_tool("message_receive",{"agent_id":"gpt2"})
+                        self.assertFalse(allowed.is_error,str(allowed))
+                        self.assertEqual(json.loads(allowed.content[0].text),{"messages":[]})
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+                if process.stderr is not None:
+                    process.stderr.close()
