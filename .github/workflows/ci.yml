@@ -79,6 +79,19 @@ jobs:
         env:
           AE_WEB18_CHROMIUM_SMOKE: '1'
         run: python -m unittest tests.test_browser_chatgpt_stdio_chromium -v
+      - name: Evaluate real Keycloak OAuth in disposable loopback fixture
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          fixture_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture_dir"' EXIT
+          curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --max-time 100 \
+            https://github.com/keycloak/keycloak/releases/download/26.8.2/keycloak-26.8.2.tar.gz \
+            -o "$fixture_dir/keycloak.tar.gz"
+          echo "dd124787283918bc597628887168333465ee2a811a389e0003569e52be7e487f  $fixture_dir/keycloak.tar.gz" | sha256sum -c -
+          tar -xzf "$fixture_dir/keycloak.tar.gz" -C "$fixture_dir"
+          python -m pip install -r requirements-siwc.txt
+          python -m scripts.keycloak_oauth_fixture "$fixture_dir/keycloak-26.8.2"
       - name: Build wheel with the pinned pyproject build backend
         run: python -m pip wheel --no-deps --wheel-dir "${{ runner.temp }}/wheels" .
       - name: Install only the locally built wheel
