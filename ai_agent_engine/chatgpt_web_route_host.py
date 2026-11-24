@@ -50,6 +50,27 @@ def bind_existing_owner_project_chat(
     closed. Existing browser tabs remain untouched. An identical re-bind is
     idempotent; a changed chat must use the separately checked CAS rotation.
     """
+    return _capture_owner_project_chat(runtime, pin, connect=connect)
+
+
+def rotate_existing_owner_project_chat(
+    runtime: OwnerBrowserRuntime, pin: PinnedProjectChat, *,
+    expected_conversation_id: str, expected_revision: int, rotation_key: str,
+    connect: Callable[[str], ContextManager[object]] = _existing_cdp_browser,
+) -> ChatRoute:
+    """Rotate a trusted pin only after live observation and a durable CAS.
+
+    The caller is trusted owner host code, not an MCP or HTTP client. An
+    identical operation can be reconciled using its rotation key; a stale
+    expected route never overwrites a newer one.
+    """
+    return _capture_owner_project_chat(
+        runtime, pin, connect=connect,
+        rotation=(expected_conversation_id, expected_revision, rotation_key),
+    )
+
+
+def _capture_owner_project_chat(runtime, pin, *, connect, rotation=None):
     if (type(runtime) is not OwnerBrowserRuntime
             or type(pin) is not PinnedProjectChat
             or not callable(connect)):
@@ -81,7 +102,13 @@ def bind_existing_owner_project_chat(
                     chatgpt_project_id=pin.chatgpt_project_id,
                     allowed_agents=frozenset(("gpt1", "gpt2")),
                 )
-                return BrowserVerifiedRouteCapture(routes, browser).bind_initial(pin)
+                capture = BrowserVerifiedRouteCapture(routes, browser)
+                if rotation is None:
+                    return capture.bind_initial(pin)
+                return capture.rotate(
+                    pin, expected_conversation_id=rotation[0],
+                    expected_revision=rotation[1], rotation_key=rotation[2],
+                )
         except ChatRouteHold:
             raise
         except Exception:
@@ -118,3 +145,37 @@ def bind_private_owner_project_chat(
     except (OSError, ValueError, TypeError, UnicodeError):
         raise BrowserRouteCaptureHold("PRIVATE_ROUTE_PIN_INVALID") from None
     return bind_existing_owner_project_chat(runtime, pin, connect=connect)
+
+
+def rotate_private_owner_project_chat(
+    runtime: OwnerBrowserRuntime, pin_file: str | Path, *,
+    connect: Callable[[str], ContextManager[object]] = _existing_cdp_browser,
+) -> ChatRoute:
+    """Consume a host-provisioned private rotation record using verified CAS.
+
+    The file must be provisioned by the owner host, never by an MCP client.
+    The expected predecessor and operation key prevent a stale request from
+    replacing a newer route. The existing capture still verifies the browser.
+    """
+    if type(runtime) is not OwnerBrowserRuntime or not isinstance(pin_file, (str, Path)):
+        raise BrowserRouteCaptureHold("TRUSTED_ROUTE_HOST_REQUIRED")
+    try:
+        record = json.loads(private_file(Path(pin_file)))
+        if (type(record) is not dict or set(record) != {
+                "agent_id", "chatgpt_project_id", "direct_url",
+                "expected_conversation_id", "expected_revision", "rotation_key"}
+                or any(type(record[k]) is not str for k in (
+                    "agent_id", "chatgpt_project_id", "direct_url",
+                    "expected_conversation_id", "rotation_key"))
+                or type(record["expected_revision"]) is not int):
+            raise ValueError("private rotation structure")
+        pin = PinnedProjectChat(runtime.scope.owner_id, runtime.project_id,
+                                record["agent_id"], record["chatgpt_project_id"],
+                                record["direct_url"])
+    except (OSError, ValueError, TypeError, UnicodeError):
+        raise BrowserRouteCaptureHold("PRIVATE_ROTATION_PIN_INVALID") from None
+    return rotate_existing_owner_project_chat(
+        runtime, pin, expected_conversation_id=record["expected_conversation_id"],
+        expected_revision=record["expected_revision"],
+        rotation_key=record["rotation_key"], connect=connect,
+    )

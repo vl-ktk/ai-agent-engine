@@ -14,6 +14,7 @@ if LINUX:
     from ai_agent_engine.browser_operator import BrowserPolicy
     from ai_agent_engine.chatgpt_web_route_host import (
         bind_existing_owner_project_chat, bind_private_owner_project_chat,
+        rotate_existing_owner_project_chat, rotate_private_owner_project_chat,
     )
     from ai_agent_engine.chatgpt_web_route_capture import (
         BrowserRouteCaptureHold, PinnedProjectChat,
@@ -152,6 +153,69 @@ class HostRouteBindingTests(unittest.IsolatedAsyncioTestCase):
             bind_existing_owner_project_chat(
                 self.runtime, other, connect=self.connect)
         self.assertEqual(self.active(), original)
+
+    async def test_rotation_is_verified_idempotent_and_survives_restart(self):
+        original = bind_existing_owner_project_chat(
+            self.runtime, self.pin, connect=self.connect)
+        other = replace(self.pin, direct_url=self.pin.direct_url.rsplit('/', 1)[0]
+                        + '/' + str(uuid4()))
+        self.browser.contexts[0].pages = [self.project, FakePage(other.direct_url)]
+        args = dict(expected_conversation_id=original.conversation_id,
+                    expected_revision=original.revision, rotation_key='rotate_test_001',
+                    connect=self.connect)
+        result = rotate_existing_owner_project_chat(self.runtime, other, **args)
+        self.assertEqual(result.revision, 2)
+        self.assertEqual(result.predecessor_id, original.conversation_id)
+        self.assertEqual(rotate_existing_owner_project_chat(self.runtime, other, **args), result)
+        await self.runtime.aclose()
+        self.runtime = self.make_runtime()
+        self.assertEqual(self.active(), result)
+
+    async def test_rotation_rejects_stale_or_unverified_chat(self):
+        original = bind_existing_owner_project_chat(
+            self.runtime, self.pin, connect=self.connect)
+        other = replace(self.pin, direct_url=self.pin.direct_url.rsplit('/', 1)[0]
+                        + '/' + str(uuid4()))
+        args = dict(expected_conversation_id=original.conversation_id,
+                    expected_revision=original.revision, rotation_key='rotate_test_002',
+                    connect=self.connect)
+        with self.assertRaisesRegex(BrowserRouteCaptureHold, 'PROJECT_CHAT_EDITOR_UNVERIFIED'):
+            rotate_existing_owner_project_chat(self.runtime, other, **args)
+        self.browser.contexts[0].pages = [self.project, FakePage(other.direct_url)]
+        args['expected_revision'] = 9
+        with self.assertRaisesRegex(ChatRouteHold, 'ROUTE_REVISION_CHANGED'):
+            rotate_existing_owner_project_chat(self.runtime, other, **args)
+        self.assertEqual(self.active(), original)
+
+    async def test_private_rotation_record_requires_private_file_and_cas(self):
+        original = bind_existing_owner_project_chat(
+            self.runtime, self.pin, connect=self.connect)
+        other = replace(self.pin, direct_url=self.pin.direct_url.rsplit('/', 1)[0]
+                        + '/' + str(uuid4()))
+        self.browser.contexts[0].pages = [self.project, FakePage(other.direct_url)]
+        path = self.root / 'rotation.json'
+        record = {'agent_id': 'gpt1', 'chatgpt_project_id': PROJECT,
+                  'direct_url': other.direct_url,
+                  'expected_conversation_id': original.conversation_id,
+                  'expected_revision': 1, 'rotation_key': 'rotate_private_001'}
+        path.write_text(json.dumps(record), encoding='utf-8')
+        path.chmod(0o644)
+        with self.assertRaisesRegex(BrowserRouteCaptureHold, 'PRIVATE_ROTATION_PIN_INVALID'):
+            rotate_private_owner_project_chat(self.runtime, path, connect=self.connect)
+        self.assertEqual(self.active(), original)
+        path.chmod(0o600)
+        result = rotate_private_owner_project_chat(self.runtime, path, connect=self.connect)
+        self.assertEqual(result.revision, 2)
+        self.assertEqual(rotate_private_owner_project_chat(
+            self.runtime, path, connect=self.connect), result)
+
+    async def test_private_rotation_rejects_foreign_scope_fields(self):
+        path = self.root / 'rotation.json'
+        path.write_text(json.dumps({'owner_id': 'other'}), encoding='utf-8')
+        path.chmod(0o600)
+        with self.assertRaisesRegex(BrowserRouteCaptureHold, 'PRIVATE_ROTATION_PIN_INVALID'):
+            rotate_private_owner_project_chat(self.runtime, path, connect=self.connect)
+        self.assertEqual(self.connect_calls, 0)
 
     async def test_private_pin_file_scoped_to_owner_runtime(self):
         path = self.root / "owner-route.json"
