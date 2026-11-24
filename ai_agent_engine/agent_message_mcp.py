@@ -47,9 +47,9 @@ def register_message_tools(server, bus: AgentMessageBus, principals: dict, *,
                     ttl_seconds=ttl_seconds,correlation_id=correlation_id)
 
     @server.tool()
-    async def message_receive(agent_id: str, limit: int = 20):
-        """Read pending messages; may repeat until ACK. Does not execute work."""
-        return {"messages": call(agent_id,bus.inbox,limit=limit)}
+    async def message_receive(agent_id: str, limit: int = 20, message_id: str | None = None):
+        """Read pending messages, optionally by exact message ID; no ACK or execution."""
+        return {"messages": call(agent_id,bus.inbox,limit=limit,message_id=message_id)}
 
     @server.tool()
     async def message_ack(agent_id: str, message_id: str, correlation_id: str | None = None):

@@ -257,10 +257,13 @@ class AgentMessageBus:
         return None
 
     def inbox(self, principal: MessagePrincipal,
-              *, limit: int = 20) -> list[dict[str, object]]:
+              *, limit: int = 20, message_id: str | None = None) -> list[dict[str, object]]:
         self._check_principal(principal)
         if type(limit) is not int or not 1 <= limit <= _MAX_PAGE:
             raise MailboxError("INVALID_LIMIT")
+        if message_id is not None and (type(message_id) is not str
+                or not _MSG_ID.fullmatch(message_id)):
+            raise MailboxError("INVALID_MESSAGE_ID")
         now = self._clock()
         with self._lock:
             records = self._db.execute(
@@ -269,9 +272,10 @@ class AgentMessageBus:
                    FROM ae_agent_messages
                    WHERE owner_id=? AND project_id=? AND recipient_id=?
                      AND acked_at IS NULL AND expires_at>?
+                     AND (? IS NULL OR message_id=?)
                    ORDER BY serial LIMIT ?""",
                 (self.owner_id,self.project_id,principal.agent_id,
-                 now,limit)).fetchall()
+                 now,message_id,message_id,limit)).fetchall()
         return [
             {"message_id":r[0],"from_agent":r[1],"to_agent":principal.agent_id,
              "kind":r[2],"body":r[3],"correlation_id":r[4],
