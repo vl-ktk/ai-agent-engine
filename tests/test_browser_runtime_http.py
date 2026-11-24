@@ -159,13 +159,24 @@ uvicorn.run(app,host="127.0.0.1",port=int(sys.argv[2]),access_log=False,log_leve
 
     async def test_two_credentials_select_distinct_mailboxes_on_one_runtime(self):
         child = """
-import sys,uvicorn
+import sys,json
 from pathlib import Path
-from tests.test_browser_runtime import fixture
-from ai_agent_engine.mailbox_http_binding import create_authenticated_mailbox_http
-runtime,_=fixture(Path(sys.argv[1]))
-app=create_authenticated_mailbox_http(runtime,mailbox_tokens={"gpt1":"a"*48,"gpt2":"b"*48})
-uvicorn.run(app,host="127.0.0.1",port=int(sys.argv[2]),access_log=False,log_level="warning")
+from ai_agent_engine.browser_runtime import main
+root=Path(sys.argv[1])
+for name in ("db","workspaces","leases"):
+ (root/name).mkdir(mode=0o700)
+for name in ("workspaces","leases"):
+ (root/name/"web18").mkdir(mode=0o700)
+config={"database":str(root/"db/tasks.sqlite"),"workspaces":str(root/"workspaces"),
+ "browser_leases":str(root/"leases"),"owner_id":"owner","project_id":"project",
+ "worker_id":"browser-worker","cdp_endpoint":"http://127.0.0.1:9222",
+ "port":int(sys.argv[2]),"grant_seconds":3600}
+for name,content in (("config",json.dumps(config)),("token","c"*48),
+ ("mailbox-tokens",json.dumps({"gpt1":"a"*48,"gpt2":"b"*48}))):
+ (root/name).write_text(content)
+ (root/name).chmod(0o600)
+main(["--config",str(root/"config"),"--token-file",str(root/"token"),
+      "--mailbox-credentials-file",str(root/"mailbox-tokens")])
 """
         with tempfile.TemporaryDirectory() as folder:
             with socket.socket() as listener:
@@ -187,6 +198,8 @@ uvicorn.run(app,host="127.0.0.1",port=int(sys.argv[2]),access_log=False,log_leve
                         await asyncio.sleep(.05)
                     else:
                         self.fail("credential router did not become ready")
+                    old_owner = await http.get(url, headers={"Authorization":"Bearer "+"c"*48})
+                    self.assertEqual(old_owner.status_code,401)  # no shared-owner fallback
                 async with httpx.AsyncClient(headers={"Authorization":"Bearer "+"a"*48}) as ha, \
                            httpx.AsyncClient(headers={"Authorization":"Bearer "+"b"*48}) as hb:
                     async with Client(streamable_http_client(url,http_client=ha)) as a, \

@@ -510,6 +510,7 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--token-file", type=Path, required=True)
     parser.add_argument("--owner-pinned-chat-file", type=Path, default=None)
+    parser.add_argument("--mailbox-credentials-file", type=Path, default=None)
     args = parser.parse_args(argv)
     config = json.loads(private_file(args.config))
     required = {"database", "workspaces", "browser_leases", "owner_id",
@@ -521,6 +522,16 @@ def main(argv=None):
     if type(port) is not int or not 1024 <= port <= 65535:
         raise SystemExit("INVALID_OWNER_PORT")
     token = private_file(args.token_file).decode("ascii").strip()
+    credentials = None
+    if args.mailbox_credentials_file is not None:
+        from .mailbox_http_binding import _validated_tokens
+        credentials = json.loads(private_file(args.mailbox_credentials_file))
+        if type(credentials) is not dict or set(credentials) != {"gpt1", "gpt2"}:
+            raise SystemExit("INVALID_MAILBOX_CREDENTIAL_CONFIGURATION")
+        try:
+            credentials = _validated_tokens(credentials)
+        except ValueError:
+            raise SystemExit("INVALID_MAILBOX_CREDENTIAL_CONFIGURATION") from None
     policy = BrowserPolicy(tuple(config.get("allowed_hosts", ())),
                            allowed_url_prefixes=tuple(config.get("allowed_url_prefixes", ())),
                            cdp_endpoint=config["cdp_endpoint"])
@@ -539,11 +550,19 @@ def main(argv=None):
             bind_private_owner_project_chat(runtime, args.owner_pinned_chat_file)
         except ChatRouteHold:
             raise SystemExit("OWNER_ROUTE_BIND_HOLD") from None
-    server = create_owner_runtime_mcp(runtime)
-    app = server.streamable_http_app(stateless_http=True, json_response=True)
+    if args.mailbox_credentials_file is None:
+        server = create_owner_runtime_mcp(runtime)
+        app = OwnerBearerASGI(server.streamable_http_app(
+            stateless_http=True, json_response=True), token)
+    else:
+        # Explicit host opt-in. Private credentials are never created by startup
+        # or accepted from MCP arguments. No fallback to the shared owner mode.
+        from .mailbox_http_binding import create_authenticated_mailbox_http
+        app = create_authenticated_mailbox_http(runtime, mailbox_tokens=credentials)
+        del credentials
     import uvicorn
     # Exactly one process. No reload/workers, no public listen, no access log.
-    uvicorn.run(OwnerBearerASGI(app, token), host="127.0.0.1", port=port,
+    uvicorn.run(app, host="127.0.0.1", port=port,
                 workers=1, access_log=False, log_level="warning")
 
 
