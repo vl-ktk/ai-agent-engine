@@ -157,7 +157,7 @@ uvicorn.run(app,host="127.0.0.1",port=int(sys.argv[2]),access_log=False,log_leve
                 if process.stderr is not None:
                     process.stderr.close()
 
-    async def test_two_credentials_select_distinct_mailboxes_on_one_runtime(self):
+    async def test_three_credentials_select_distinct_mailboxes_on_one_runtime(self):
         child = """
 import sys,json
 from pathlib import Path
@@ -172,7 +172,7 @@ config={"database":str(root/"db/tasks.sqlite"),"workspaces":str(root/"workspaces
  "worker_id":"browser-worker","cdp_endpoint":"http://127.0.0.1:9222",
  "port":int(sys.argv[2]),"grant_seconds":3600}
 for name,content in (("config",json.dumps(config)),("token","c"*48),
- ("mailbox-tokens",json.dumps({"gpt1":"a"*48,"gpt2":"b"*48}))):
+ ("mailbox-tokens",json.dumps({"gpt1":"a"*48,"gpt2":"b"*48,"qa-3":"d"*48}))):
  (root/name).write_text(content)
  (root/name).chmod(0o600)
 main(["--config",str(root/"config"),"--token-file",str(root/"token"),
@@ -221,6 +221,21 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         received = await b.call_tool("message_receive", dict(agent_id="gpt2",message_id=mid))
                         self.assertFalse(received.is_error, str(received))
                         self.assertEqual(json.loads(received.content[0].text)["messages"][0]["message_id"], mid)
+                        async with httpx.AsyncClient(headers={"Authorization":"Bearer "+"d"*48}) as hc:
+                            async with Client(streamable_http_client(url,http_client=hc)) as third:
+                                status = await third.call_tool("browser_task_status", {})
+                                self.assertFalse(status.is_error, str(status))
+                                self.assertEqual(json.loads(status.content[0].text)["mailbox_binding"]["agent_id"], "qa-3")
+                                denied = await third.call_tool("message_receive", {"agent_id":"gpt1"})
+                                self.assertTrue(denied.is_error)
+                                posted = await a.call_tool("message_send", dict(agent_id="gpt1",
+                                    recipient_id="qa-3", body="third-agent HTTP task", kind="task",
+                                    request_id="three-credential-http-002"))
+                                self.assertFalse(posted.is_error, str(posted))
+                                third_id = json.loads(posted.content[0].text)["message_id"]
+                                incoming = await third.call_tool("message_receive", dict(agent_id="qa-3", message_id=third_id))
+                                self.assertFalse(incoming.is_error, str(incoming))
+                                self.assertEqual(json.loads(incoming.content[0].text)["messages"][0]["message_id"], third_id)
             finally:
                 process.terminate()
                 try:

@@ -58,7 +58,7 @@ class MailboxHTTPBindingTests(unittest.IsolatedAsyncioTestCase):
             await self.request([(b'authorization', b'Bearer '+b'a'*48)])
 
     async def test_invalid_and_ambiguous_credentials_rejected(self):
-        for tokens in ({}, {'other': 'a'*48}, {'gpt1': 'short'},
+        for tokens in ({}, {'bad agent': 'a'*48}, {'gpt1': 'short'},
                        {'gpt1': 'a'*48, 'gpt2': 'a'*48}, {'gpt1': 5},
                        {'gpt1': 'a'*47+' '}, [('gpt1', 'a'*48)]):
             with self.assertRaisesRegex(ValueError, 'TRUSTED_DISTINCT') as error:

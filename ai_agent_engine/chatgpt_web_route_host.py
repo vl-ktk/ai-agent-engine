@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable, ContextManager, Iterator
 
 from .browser_runtime import OwnerBrowserRuntime, private_file
+from .mailbox_http_binding import LEGACY_MAILBOX_AGENTS, validated_mailbox_agents
 from .chatgpt_web_route_capture import (
     BrowserRouteCaptureHold, BrowserVerifiedRouteCapture, PinnedProjectChat,
 )
@@ -41,6 +42,7 @@ def _existing_cdp_browser(endpoint: str) -> Iterator[object]:
 def bind_existing_owner_project_chat(
     runtime: OwnerBrowserRuntime, pin: PinnedProjectChat, *,
     connect: Callable[[str], ContextManager[object]] = _existing_cdp_browser,
+    allowed_agents: frozenset[str] = LEGACY_MAILBOX_AGENTS,
 ) -> ChatRoute:
     """Bind one server-pinned, already-open chat on the existing TaskInbox writer.
 
@@ -54,10 +56,14 @@ def bind_existing_owner_project_chat(
             or type(pin) is not PinnedProjectChat
             or not callable(connect)):
         raise BrowserRouteCaptureHold("TRUSTED_ROUTE_HOST_REQUIRED")
+    try:
+        allowed_agents = validated_mailbox_agents(allowed_agents)
+    except ValueError:
+        raise BrowserRouteCaptureHold("UNTRUSTED_PROJECT_PIN") from None
     if (pin.owner_id != runtime.scope.owner_id
             or pin.project_id != runtime.project_id
             or pin.project_id not in runtime.scope.project_ids
-            or pin.agent_id not in ("gpt1", "gpt2")):
+            or pin.agent_id not in allowed_agents):
         raise BrowserRouteCaptureHold("UNTRUSTED_PROJECT_PIN")
     if runtime._busy or runtime.status()["status"] != "IDLE":
         raise BrowserRouteCaptureHold("BROWSER_TASK_ACTIVE")
@@ -79,7 +85,7 @@ def bind_existing_owner_project_chat(
                     owner_id=runtime.scope.owner_id,
                     project_id=runtime.project_id,
                     chatgpt_project_id=pin.chatgpt_project_id,
-                    allowed_agents=frozenset(("gpt1", "gpt2")),
+                    allowed_agents=allowed_agents,
                 )
                 return BrowserVerifiedRouteCapture(routes, browser).bind_initial(pin)
         except ChatRouteHold:
@@ -93,6 +99,7 @@ def bind_existing_owner_project_chat(
 def bind_private_owner_project_chat(
     runtime: OwnerBrowserRuntime, pin_file: str | Path, *,
     connect: Callable[[str], ContextManager[object]] = _existing_cdp_browser,
+    allowed_agents: frozenset[str] = LEGACY_MAILBOX_AGENTS,
 ) -> ChatRoute:
     """Owner-host startup hook; read pin only from pre-existing private 0600 file.
 
@@ -117,4 +124,5 @@ def bind_private_owner_project_chat(
         )
     except (OSError, ValueError, TypeError, UnicodeError):
         raise BrowserRouteCaptureHold("PRIVATE_ROUTE_PIN_INVALID") from None
-    return bind_existing_owner_project_chat(runtime, pin, connect=connect)
+    return bind_existing_owner_project_chat(runtime, pin, connect=connect,
+                                            allowed_agents=allowed_agents)

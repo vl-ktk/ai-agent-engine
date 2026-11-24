@@ -1,3 +1,13 @@
+# 24.11.2026 — 2.12 PARTIAL; multi-agent source candidate
+
+Владелец поручил убрать двухагентное ограничение до live opt-in. Изменены mailbox_http_binding.py (произвольный approved credential roster), browser_runtime.py (trusted roster -> fixed principal, peer set; legacy shared default совместим), chatgpt_web_route_host.py (тот же утверждённый roster, повторяемые private pin files через CLI). Два агента — пилот, не верхняя граница opt-in. Не меняли production secrets/config/permissions, никаких Send/create/ACK. Выбор: full-mesh только среди одобренных IDs текущего owner/project, с прежними проверками; finer permissions позже. Динамическая конфигурация применяется при штатном restart; автоматическое provision/hot reload ещё нет. private_file 64 KiB сохранён. Тесты 128 credential routes не являются нагрузочным тестом реальных чатов.
+
+Проверено в /tmp/aie-multi: 5/5 новых portable unittest (реальный ASGI router, 128 synthetic keys, изоляция, mock MCP factory + Starlette lifespan), compileall этих двух файлов. Полный git checkout невозможен DNS github.com; mcp SDK отсутствует. Добавлены новые SDK test и HTTP third-agent test, но они НЕ запускались здесь. Изменения browser_runtime/route_host и полный CI требуют проверки; candidate не выдавать за принятый release. Перед promotion проверить CI, текущий main и реальную live версию. Source baseline 8516cf90fe4a492d491fc28369246b0a8db34985; действующий runtime остаётся core/addon из последней проверки Codex ниже.
+
+Следующий строго 2.12: получить полный CI PASS на Linux/SDK/HTTP, затем отдельное решение владельца о production credentials/connector auth и rollout по согласованной процедуре (не считать поручение масштабирования разрешением изменения секретов/прав). Проверить допустимый wake и реальные agent bindings. Не начинать 2.13 до закрытия/согласованной отсрочки. [Процедура](./docs/STAGE2_12_MAILBOX_TRANSPORT.md). История прежнего HANDOFF сохранена ниже, её двухагентный pilot не является архитектурным пределом.
+
+---
+
 # 24.11.2026 — текущий только 2.12; live credential opt-in не включён
 
 **Новый результат:** PR #211 merged `baec6239d92264dbc7805b03bcdabadf56d196ba`: credential-selected MCP transport и явный CLI `--mailbox-credentials-file`. Два approved private credentials выбирают разные fixed principals независимо от path/query/tool args/meta; один runtime/SQLite writer/browser gate, оба lifespans; 401 при неверном/дублированном auth. Default startup прежний; opt-in не имеет shared-owner fallback. Source не создаёт ключи. PR #212 merged `8ba4f036e971cc6f991fe6095e2058b149469be6`: только private tunnel config shape в inventory.

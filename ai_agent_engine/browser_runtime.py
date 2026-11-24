@@ -410,16 +410,19 @@ class OwnerBearerASGI:
         return await self.app(scope, receive, send)
 
 
-def create_owner_runtime_mcp(runtime, *, bound_agent_id=None):
+def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, mailbox_agents=None):
     """Compose one host-selected mailbox on the existing writer.
 
     The authenticated transport host must select the binding, independently
     of tool arguments and client metadata. This does not attest a ChatGPT
     conversation or provide a way to activate one. None preserves the
-    existing shared-owner connector; CLI startup remains shared.
+    existing shared-owner connector when no explicit roster is supplied.
+    The credential-file opt-in supplies a trusted roster; no model input selects it.
     """
+    from .mailbox_http_binding import LEGACY_MAILBOX_AGENTS, validated_mailbox_agents
+    agents = validated_mailbox_agents(LEGACY_MAILBOX_AGENTS if mailbox_agents is None else mailbox_agents)
     if bound_agent_id is not None and (
-            type(bound_agent_id) is not str or bound_agent_id not in ("gpt1", "gpt2")):
+            type(bound_agent_id) is not str or bound_agent_id not in agents):
         raise ValueError("TRUSTED_MAILBOX_BINDING_REQUIRED")
     from mcp.server.mcpserver.exceptions import ToolError
     server = create_browser_chatgpt_mcp(runtime._session, trusted_bridge=runtime)
@@ -490,17 +493,15 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None):
         """
         return await invoke(runtime.end)
 
-    # Same authenticated owner may address both host-prebound logical agents.
+    # Only host-approved agents may address peers in the same project roster.
     # Roles identify mailboxes; they do not prove the originating ChatGPT chat.
     from .agent_message_bus import AgentMessageBus, MessagePrincipal
     from .agent_message_mcp import register_message_tools
     bus = AgentMessageBus(runtime.inbox._store._db(), runtime.inbox._lock,
                           owner_id=runtime.scope.owner_id, project_id=runtime.project_id)
+    selected = (bound_agent_id,) if bound_agent_id is not None else sorted(agents)
     principals = {agent: MessagePrincipal(runtime.scope.owner_id, runtime.project_id,
-                  agent, frozenset({peer})) for agent, peer in
-                  (("gpt1", "gpt2"), ("gpt2", "gpt1"))}
-    if bound_agent_id is not None:
-        principals = {bound_agent_id: principals[bound_agent_id]}
+                  agent, agents - {agent}) for agent in selected}
     register_message_tools(server, bus, principals, bound_agent_id=bound_agent_id)
     return server
 
@@ -509,7 +510,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Private owner-scoped WEB-18 MCP runtime")
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--token-file", type=Path, required=True)
-    parser.add_argument("--owner-pinned-chat-file", type=Path, default=None)
+    parser.add_argument("--owner-pinned-chat-file", type=Path, action="append", default=[])
     parser.add_argument("--mailbox-credentials-file", type=Path, default=None)
     args = parser.parse_args(argv)
     config = json.loads(private_file(args.config))
@@ -526,8 +527,6 @@ def main(argv=None):
     if args.mailbox_credentials_file is not None:
         from .mailbox_http_binding import _validated_tokens
         credentials = json.loads(private_file(args.mailbox_credentials_file))
-        if type(credentials) is not dict or set(credentials) != {"gpt1", "gpt2"}:
-            raise SystemExit("INVALID_MAILBOX_CREDENTIAL_CONFIGURATION")
         try:
             credentials = _validated_tokens(credentials)
         except ValueError:
@@ -542,12 +541,15 @@ def main(argv=None):
         inbox, scope, project_id=config["project_id"], worker_id=config["worker_id"],
         policy=policy, browser_lock_root=WorkspaceRoot(Path(config["browser_leases"])),
         browser_lock_name="web18", grant_seconds=config["grant_seconds"])
-    if args.owner_pinned_chat_file is not None:
+    if args.owner_pinned_chat_file:
         # Explicit owner-host startup opt-in, never a public MCP tool argument.
         from .chatgpt_web_route_host import bind_private_owner_project_chat
         from .chatgpt_web_routes import ChatRouteHold
         try:
-            bind_private_owner_project_chat(runtime, args.owner_pinned_chat_file)
+            from .mailbox_http_binding import LEGACY_MAILBOX_AGENTS
+            approved_agents = LEGACY_MAILBOX_AGENTS if credentials is None else frozenset(credentials)
+            for pin_file in args.owner_pinned_chat_file:
+                bind_private_owner_project_chat(runtime, pin_file, allowed_agents=approved_agents)
         except ChatRouteHold:
             raise SystemExit("OWNER_ROUTE_BIND_HOLD") from None
     if args.mailbox_credentials_file is None:
