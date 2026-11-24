@@ -20,3 +20,16 @@ Complete an autonomous GPT1 → kernel → GPT2 → kernel → GPT1 cycle throug
 Use a genuinely authorized execution interface that exposes the two registered chats and supports model turns; integrate the actual browser worker with the kernel, verify real response attribution and return to GPT1, then restart/recovery verification. Do not bypass connector host protections using owner-admin scripts, alternative drivers, or changed permissions. No new chat creation, no repeated manual test, no fake success. Status: PARTIAL / BLOCKED on supported execution channel.
 
 No production services, routes, secrets, working data, or releases were modified in this turn. Other executors' branches untouched. Historical detail remains in [previous HANDOFF](https://github.com/vl-ktk/ai-agent-engine/blob/8c381a713c32db2cd3deeee893f81bb3928b2297/HANDOFF.md).
+
+## Owner-requested history and browser operator change — 24.11.2026
+
+Local history rewrite excludes the two owner-specified commit objects from main.
+The foundational browser implementation and session-metadata safeguards remain
+necessary to preserve subsequent functionality. The generic operator's site,
+URL, loopback-CDP and original-tab restrictions are removed; explicit task gates
+and audits remain supported. See WEB18_BROWSER_OPERATOR.md for current behavior.
+The Chromium nested-heading fixture now builds its adversarial DOM explicitly.
+No Netcup services, private routes, deployment pins or working data were changed.
+Old deployed version SHA values above remain historical facts, not new deployment
+instructions. Backups are local Git bundles; GitHub pull-request refs are managed
+by GitHub and cannot be removed with a normal branch force-push.

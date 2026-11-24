@@ -40,7 +40,6 @@ def bind_owner_browser_session(
             or not isinstance(permission_gate, TaskPermissionGate)
             or permission_gate.inbox is not inbox
             or type(policy) is not BrowserPolicy
-            or not policy.allowed_url_prefixes
             or not isinstance(browser_lock_root, WorkspaceRoot)
             or not callable(connect)
             or (protected_host_gate is not None

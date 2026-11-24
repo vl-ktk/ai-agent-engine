@@ -44,18 +44,16 @@ class RealChromiumStdioMCPTests(unittest.IsolatedAsyncioTestCase):
             inventory = await client.list_tools()
             self.assertEqual(len(inventory.tools), 17)
 
-            # A real original tab exists but cannot be closed or mutated.
+            # Existing tabs can be selected directly; this smoke leaves its
+            # synthetic original intact to verify unrelated-tab preservation.
             initial = await client.call_tool("browser_tabs")
             self.assertFalse(initial.is_error)
             self.assertEqual(len(json.loads(initial.content[0].text)), 1)
-
-            original_close = await client.call_tool(
-                "browser_close_tab", {"tab_id": "tab-1"})
-            self.assertTrue(original_close.is_error)
-            self.assertIn("ORIGINAL_TAB_PROTECTED", original_close.content[0].text)
+            selected = await client.call_tool("browser_select_tab", {"tab_id": "tab-1"})
+            self.assertFalse(selected.is_error)
 
             denied = await client.call_tool("browser_open_tab", {
-                "url": "https://other.example/project-a/new"})
+                "url": "javascript:alert(1)"})
             self.assertTrue(denied.is_error)
             self.assertIn("OUT_OF_SCOPE", denied.content[0].text)
 

@@ -29,7 +29,7 @@ class BrowserMCPStdioTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(tabs.is_error)
 
             denied = await client.call_tool("browser_open_tab", {
-                "url": "https://other.example/project-a"})
+                "url": "javascript:alert(1)"})
             self.assertTrue(denied.is_error)
             self.assertIn("OUT_OF_SCOPE", denied.content[0].text)
 

@@ -158,7 +158,7 @@ class RealChromiumBrowserTests(unittest.TestCase):
                             frame = tools.visual_observe()
                             with self.assertRaises(BrowserHold):
                                 tools.visual_action(frame, "browser_navigate", {
-                                    "url": "https://example.com/project-b"})
+                                    "url": "javascript:alert(1)"})
                             # A new image is required after any attempted action.
                             frame = tools.visual_observe()
                             tools.visual_action(frame, "browser_close_tab", {

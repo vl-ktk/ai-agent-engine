@@ -1,3 +1,22 @@
+# Browser operator — owner-requested general access (24.11.2026)
+
+The owner requested removal of the operator's site/URL allowlists, loopback-only
+CDP requirement, original-tab write/close protection, independent ChatGPT host
+gate, default callback requirement, and tab count ceiling. The operator now
+accepts HTTP(S) pages on arbitrary hosts and ports and HTTP(S)/WS(S) CDP endpoints.
+Legacy configuration fields and the protected-host callback remain accepted for
+API compatibility but do not restrict these operations.
+
+An explicitly supplied `authorize` or `execute_effect` callback is still honored.
+The task orchestrator retains its task identity, RUNNING state, exclusive profile
+lease, grants and durable audit. Resource bounds, fresh screenshot tokens,
+strict tool schemas and uncertain-effect handling remain operational. This is
+an operator behavior change, not a deployment or verification of live ChatGPT
+Send/ACK. No Netcup environment changes are part of this work.
+
+The historical design below describes the previous behavior and is superseded
+by the behavior above.
+
 # WEB-18: универсальный браузерный оператор (source-only, 22.11.2026)
 
 ## Продолжение 23.11.2026: защита MCP от повторов и несанкционированной выдачи текста (candidate 0.3.48a0)

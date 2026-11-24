@@ -88,7 +88,17 @@ class StructuralRoleMatcherTests(unittest.TestCase):
         if self.browser is not None:
             page = self.browser.new_page()
             try:
-                page.set_content(f"<html><body><main>{body}</main></body></html>")
+                # HTML parsing repairs nested heading tags. Build this adversarial
+                # DOM explicitly so Chromium and the DOM test double see the same tree.
+                nested = "<h3><h4>ChatGPT said:</h4></h3>"
+                parsed_body = body.replace(nested, '<h3 id="nested-heading-fixture"></h3>')
+                page.set_content(f"<html><body><main>{parsed_body}</main></body></html>")
+                if nested in body:
+                    page.evaluate("""() => {
+                        const inner = document.createElement('h4');
+                        inner.textContent = 'ChatGPT said:';
+                        document.querySelector('#nested-heading-fixture').appendChild(inner);
+                    }""")
                 return page.evaluate(script)
             finally:
                 page.close()

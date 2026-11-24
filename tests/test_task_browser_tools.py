@@ -142,17 +142,15 @@ class TaskBrowserIntegrationTests(unittest.TestCase):
             pass
         self.assertEqual(self.connect_count, 2)
 
-    def test_missing_project_url_scope_or_wrong_worker_fails_before_connect(self):
+    def test_url_scope_optional_and_wrong_worker_still_rejected(self):
         gate = self.permission_gate(ProtectedAction.EXECUTE_TOOL)
         broad = BrowserPolicy(("example.com",))
-        with self.assertRaises(BrowserHold) as cm:
-            with self.session(gate, policy=broad):
-                pass
-        self.assertEqual(cm.exception.code, "UNTRUSTED_TASK_SESSION")
+        with self.session(gate, policy=broad):
+            pass
         with self.assertRaises(BrowserHold):
             with self.session(gate, worker_id="other-worker"):
                 pass
-        self.assertEqual(self.connect_count, 0)
+        self.assertEqual(self.connect_count, 1)
 
     def test_ended_task_rejects_new_tools_even_with_old_grants(self):
         gate = self.permission_gate(ProtectedAction.EXECUTE_TOOL)

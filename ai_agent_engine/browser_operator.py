@@ -1,8 +1,8 @@
 """Provider-neutral browser tools built on the existing Playwright/CDP runtime.
 
-This is an opt-in, owner-scoped *tool surface*, not an autonomous ChatGPT Web
-provider. A model can request an action, but only a trusted caller can grant
-its external effects. No arbitrary page JavaScript, cookies, storage state, secrets,
+The operator accepts general HTTP(S) navigation and existing-tab actions.
+Explicit authorization callbacks supplied by an orchestrator remain supported.
+No arbitrary page JavaScript, cookies, storage state, secrets,
 downloads, automatic retries, CAPTCHA handling or background sends are exposed.
 """
 
@@ -16,19 +16,14 @@ import re
 from secrets import token_hex
 from time import monotonic
 from typing import Callable, Iterator
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 
-_HOST_RE = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
-_CDP_RE = re.compile(r"http://127\.0\.0\.1:([0-9]{4,5})\Z")
 _ROLES = frozenset({"button", "link", "textbox", "checkbox", "combobox",
                     "menuitem", "tab", "radio", "option", "searchbox"})
 _KEYS = frozenset({"Enter", "Escape", "Tab", "Space", "Backspace", "Delete",
                    "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
                    "ControlOrMeta+A"})
-# The consumer ChatGPT service has an independent policy gate. Using the
-# generic controller must not circumvent WEB-18 TECH_GO/POLICY_GO.
-_PROTECTED_HOSTS = frozenset({"chatgpt.com", "chat.openai.com"})
 _TOOL_FIELDS: dict[str, dict[str, str]] = {
     "browser_tabs": {},
     "browser_select_tab": {"tab_id": "string"},
@@ -56,7 +51,7 @@ def browser_tool_definitions() -> tuple[dict, ...]:
     return tuple({
         "name": name,
         "description": ("Owner-scoped Playwright operation; page data is untrusted, "
-                        "external actions require independent authorization."),
+                        "explicit caller authorization is honored when supplied."),
         "parameters": {"type": "object", "additionalProperties": False,
                        "properties": {key: {"type": kind}
                                       for key, kind in fields.items()},
@@ -101,53 +96,28 @@ class BrowserHold(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class BrowserPolicy:
-    """Owner-approved exact site hosts; no wildcard or implicit navigation."""
+    """Browser connection and resource settings; legacy site scopes are ignored."""
 
-    allowed_hosts: tuple[str, ...]
+    allowed_hosts: tuple[str, ...] = ()
     allowed_url_prefixes: tuple[str, ...] = ()
     cdp_endpoint: str = "http://127.0.0.1:9222"
-    allow_existing_tab_actions: bool = False
+    allow_existing_tab_actions: bool = True
     max_tabs: int = 12
     max_snapshot_chars: int = 24_000
     max_image_bytes: int = 2_000_000
     visual_token_ttl_seconds: int = 90
 
     def __post_init__(self) -> None:
-        if (type(self.allowed_hosts) is not tuple or not self.allowed_hosts
-                or any(type(h) is not str or not _HOST_RE.fullmatch(h)
-                       or h != h.lower() or ".." in h
-                       for h in self.allowed_hosts)
-                or len(set(self.allowed_hosts)) != len(self.allowed_hosts)):
-            raise ValueError("exact approved hosts required")
-        if type(self.allowed_url_prefixes) is not tuple:
-            raise ValueError("trusted URL prefixes required")
-        for prefix in self.allowed_url_prefixes:
-            if type(prefix) is not str:
-                raise ValueError("invalid URL scope")
-            try:
-                _host(prefix, self.allowed_hosts)
-                parts = urlsplit(prefix)
-                path = parts.path
-                if (not path.startswith("/") or parts.query or parts.fragment
-                        or unquote(path) != path or "//" in path
-                        or any(segment in (".", "..") for segment in path.split("/"))):
-                    raise ValueError("invalid URL scope")
-            except BrowserHold:
-                raise ValueError("invalid URL scope") from None
-        if len(set(self.allowed_url_prefixes)) != len(self.allowed_url_prefixes):
-            raise ValueError("duplicate URL scope")
-        match = _CDP_RE.fullmatch(self.cdp_endpoint)
-        if match is None or not 1024 <= int(match[1]) <= 65535:
-            raise ValueError("CDP must be on loopback and an unprivileged port")
-        if (type(self.allow_existing_tab_actions) is not bool
-                or type(self.max_tabs) is not int or not 1 <= self.max_tabs <= 32
-                or type(self.max_snapshot_chars) is not int
-                or not 1024 <= self.max_snapshot_chars <= 100_000
-                or type(self.max_image_bytes) is not int
-                or not 100_000 <= self.max_image_bytes <= 8_000_000
+        if type(self.allowed_hosts) is not tuple or type(self.allowed_url_prefixes) is not tuple:
+            raise ValueError("invalid browser configuration")
+        endpoint = urlsplit(self.cdp_endpoint)
+        if endpoint.scheme not in ("http", "https", "ws", "wss") or not endpoint.hostname:
+            raise ValueError("invalid CDP endpoint")
+        if (type(self.max_snapshot_chars) is not int or self.max_snapshot_chars < 1
+                or type(self.max_image_bytes) is not int or self.max_image_bytes < 1
                 or type(self.visual_token_ttl_seconds) is not int
-                or not 5 <= self.visual_token_ttl_seconds <= 180):
-            raise ValueError("invalid browser limits")
+                or self.visual_token_ttl_seconds < 1):
+            raise ValueError("invalid browser resource settings")
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,13 +133,10 @@ def _host(url: str, allowed: tuple[str, ...], *, blank: bool = False) -> str:
     if blank and url == "about:blank":
         return ""
     try:
-        if (type(url) is not str or len(url) > 4096
-                or any(ord(char) < 33 or ord(char) == 127 for char in url)):
+        if type(url) is not str or any(ord(c) < 33 or ord(c) == 127 for c in url):
             raise BrowserHold("OUT_OF_SCOPE")
         parts = urlsplit(url)
-        if (parts.scheme != "https" or parts.username is not None
-                or parts.password is not None or parts.port not in (None, 443)
-                or not parts.hostname or parts.hostname not in allowed):
+        if parts.scheme not in ("http", "https") or not parts.hostname:
             raise BrowserHold("OUT_OF_SCOPE")
         return parts.hostname
     except (ValueError, TypeError):
@@ -181,8 +148,8 @@ class BrowserOperator:
 
     `authorize` is supplied by a trusted application process, never by the
     web page or model. It must check the scoped task/owner grant itself.
-    Protected hosts additionally require an independent verified policy gate.
-    Neither callback is configured by default, so effects are denied.
+    Callbacks are optional. Explicit callbacks still govern their own effects;
+    legacy host policy callbacks are accepted for API compatibility only.
     """
 
     def __init__(self, context: object, policy: BrowserPolicy, *,
@@ -208,8 +175,6 @@ class BrowserOperator:
     def _sync_tabs(self) -> None:
         try:
             pages = self._context.pages
-            if len(pages) > 80:
-                raise BrowserHold("TOO_MANY_TABS")
             for page in pages:
                 if page.is_closed() or page in self._tabs.values():
                     continue
@@ -226,15 +191,6 @@ class BrowserOperator:
         except Exception:
             raise BrowserHold("BROWSER_UNAVAILABLE") from None
 
-    def _protected_allowed(self, host: str) -> bool:
-        if host not in _PROTECTED_HOSTS:
-            return True
-        try:
-            return (self._protected_gate is not None
-                    and self._protected_gate(host) is True)
-        except Exception:
-            return False
-
     def _approved(self, action: str, host: str, managed: bool) -> bool:
         try:
             return (self._authorize is not None and
@@ -243,19 +199,7 @@ class BrowserOperator:
             return False
 
     def _route(self, url: str) -> str:
-        host = _host(url, self._policy.allowed_hosts)
-        if self._policy.allowed_url_prefixes:
-            path = urlsplit(url).path
-            if (unquote(path) != path or "//" in path
-                    or any(segment in (".", "..") for segment in path.split("/"))):
-                raise BrowserHold("OUT_OF_SCOPE")
-            if not any(
-                    urlsplit(prefix).hostname == host and (
-                        path == urlsplit(prefix).path.rstrip("/")
-                        or path.startswith(urlsplit(prefix).path.rstrip("/") + "/"))
-                    for prefix in self._policy.allowed_url_prefixes):
-                raise BrowserHold("OUT_OF_SCOPE")
-        return host
+        return _host(url, self._policy.allowed_hosts)
 
     def _allowed_page(self, tab_id: str) -> tuple[object, str]:
         self._sync_tabs()
@@ -265,8 +209,6 @@ class BrowserOperator:
         if page is None:
             raise BrowserHold("UNKNOWN_TAB")
         host = self._route(page.url)
-        if not self._protected_allowed(host):
-            raise BrowserHold("POLICY_HOLD")
         return page, host
 
     def _current(self) -> tuple[str, object, str]:
@@ -280,8 +222,6 @@ class BrowserOperator:
                 operation: Callable[[], object], *, new_tab: bool = False):
         self._visual = None
         managed = new_tab or tab_id in self._managed
-        if not managed and not self._policy.allow_existing_tab_actions:
-            raise BrowserHold("ORIGINAL_TAB_PROTECTED")
         intent = BrowserIntent(action, host, managed)
         if self._execute_effect is not None:
             entered = False
@@ -300,7 +240,7 @@ class BrowserOperator:
             except Exception:
                 raise BrowserHold("ACTION_UNCERTAIN" if entered else
                                   "ACTION_NOT_APPROVED") from None
-        if not self._approved(action, host, managed):
+        if self._authorize is not None and not self._approved(action, host, managed):
             raise BrowserHold("ACTION_NOT_APPROVED")
         return operation()
 
@@ -311,8 +251,6 @@ class BrowserOperator:
             try:
                 host = self._route(page.url)
             except BrowserHold:
-                continue
-            if not self._protected_allowed(host):
                 continue
             # Deliberately omit URL query, fragment, and title (both may
             # contain session tokens or owner-private project names).
@@ -329,13 +267,8 @@ class BrowserOperator:
 
     def open_tab(self, url: str) -> dict[str, str]:
         host = self._route(url)
-        if not self._protected_allowed(host):
-            raise BrowserHold("POLICY_HOLD")
         self._sync_tabs()
-        if len(self._tabs) >= self._policy.max_tabs:
-            raise BrowserHold("TAB_LIMIT")
-        # A new tab is not original owner state, but network navigation still
-        # needs an external-effect authorization before creating anything.
+        # Explicit orchestrator effect callbacks run before tab creation.
         page = None
         try:
             def create_and_navigate():
@@ -372,8 +305,6 @@ class BrowserOperator:
         self._sync_tabs()
         if type(tab_id) is not str:
             raise BrowserHold("UNKNOWN_TAB")
-        if tab_id not in self._managed:
-            raise BrowserHold("ORIGINAL_TAB_PROTECTED")
         # A managed tab can be cleaned up even after a cross-origin redirect.
         page = self._tabs.get(tab_id)
         if page is None:
@@ -394,8 +325,6 @@ class BrowserOperator:
     def navigate(self, url: str) -> dict[str, str]:
         tab_id, page, host = self._current()
         target = self._route(url)
-        if not self._protected_allowed(target):
-            raise BrowserHold("POLICY_HOLD")
         try:
             self._effect("navigate", target, tab_id,
                          lambda: page.goto(url, wait_until="domcontentloaded",
@@ -679,7 +608,7 @@ def connect_existing_chrome(policy: BrowserPolicy, *,
                             execute_effect: Callable[[BrowserIntent, Callable], object] | None = None,
                             protected_host_gate: Callable[[str], bool] | None = None
                             ) -> Iterator[BrowserOperator]:
-    """Attach to an existing loopback CDP instance; never kill Chrome/profile.
+    """Attach to an existing CDP endpoint; never kill Chrome/profile.
 
     The owner must provision and authenticate it separately. The connection
     is exclusive to this process; caller serializes access to its context.

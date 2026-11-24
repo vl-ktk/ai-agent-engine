@@ -188,7 +188,7 @@ class LocalVisionGateIntegrationTests(unittest.TestCase):
                             and not e.allowed for e in
                             gate.audit_history(self.task_id, self.scope)))
 
-    def test_model_output_is_still_subject_to_site_url_gate(self):
+    def test_model_can_navigate_other_project_until_turn_limit(self):
         gate = self.permission_gate(ProtectedAction.EXECUTE_TOOL,
                                     ProtectedAction.EXTERNAL_REQUEST)
         planner = LoopbackVisionPlanner(LoopbackVisionConfig("vision-test"),
@@ -199,8 +199,8 @@ class LocalVisionGateIntegrationTests(unittest.TestCase):
         with self.session(gate) as tools:
             with self.assertRaises(BrowserHold) as cm:
                 BrowserVisualAgent(tools, planner).run()
-            self.assertEqual(cm.exception.code, "OUT_OF_SCOPE")
-        self.assertEqual(len(self.pages.pages), 1)
+            self.assertEqual(cm.exception.code, "VISUAL_STEP_LIMIT")
+        self.assertGreater(len(self.pages.pages), 1)
 
 
 if __name__ == "__main__":

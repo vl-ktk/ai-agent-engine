@@ -65,7 +65,7 @@ class OwnerBrowserRuntime:
                  connect=connect_existing_chrome):
         if (not isinstance(inbox, TaskInbox) or not inbox.durable
                 or not isinstance(scope, OwnerScope) or project_id not in scope.project_ids
-                or type(policy) is not BrowserPolicy or not policy.allowed_url_prefixes
+                or type(policy) is not BrowserPolicy
                 or type(grant_seconds) is not int or not 60 <= grant_seconds <= 86400):
             raise ValueError("trusted owner browser configuration required")
         validate_worker(worker_id)

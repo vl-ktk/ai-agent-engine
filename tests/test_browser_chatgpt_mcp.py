@@ -152,13 +152,13 @@ class BrowserChatGPTMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(click.is_error)
             self.assertEqual(self.context.pages[-1].mouse.actions, [])
 
-    async def test_out_of_scope_request_does_not_touch_browser(self):
+    async def test_other_host_request_uses_same_mcp_tools(self):
         server, _ = self.make_server()
         async with Client(server) as client:
             result = await client.call_tool("browser_open_tab", {
                 "url": "https://other.example/project-a"})
-            self.assertTrue(result.is_error)
-            self.assertEqual(len(self.context.pages), 1)
+            self.assertFalse(result.is_error)
+            self.assertEqual(len(self.context.pages), 2)
 
     async def test_page_snapshot_disclosure_requires_separate_external_grant(self):
         self.context.pages[0]._locator._tree = "- textbox Owner private note: SECRET_OWNER_NOTE"

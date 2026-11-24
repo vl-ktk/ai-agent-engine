@@ -146,49 +146,35 @@ class BrowserOperatorTests(unittest.TestCase):
             operation()
         self.assertEqual(cm.exception.code, code)
 
-    def test_only_explicit_hosts_and_loopback_cdp(self):
-        for hosts in ((), ("*.example.com",), ("EXAMPLE.COM",),
-                      ("example.com", "example.com"), ("bad..example.com",)):
-            with self.subTest(hosts=hosts), self.assertRaises(ValueError):
-                BrowserPolicy(hosts)
-        for endpoint in ("http://0.0.0.0:9222", "http://localhost:9222",
-                         "https://127.0.0.1:9222", "http://127.0.0.1:80"):
-            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
-                BrowserPolicy(("example.com",), cdp_endpoint=endpoint)
+    def test_remote_cdp_and_empty_legacy_host_scope(self):
+        for endpoint in ("http://localhost:9222", "https://remote.example:443", "ws://remote.example:9222/devtools/browser/1"):
+            self.assertEqual(BrowserPolicy(cdp_endpoint=endpoint).cdp_endpoint, endpoint)
+        for endpoint in ("file:///tmp/profile", "invalid"):
+            with self.assertRaises(ValueError):
+                BrowserPolicy(cdp_endpoint=endpoint)
 
     def test_tab_inventory_hides_private_pages_urls_and_titles(self):
         inventory = self.driver.tabs()
-        self.assertEqual(len(inventory), 1)
-        self.assertEqual(inventory[0]["host"], "example.com")
+        self.assertEqual(len(inventory), 2)
         self.assertNotIn("url", inventory[0])
-        self.assertNotIn("draft", str(inventory))
-        self.assertNotIn("private", str(inventory))
+        self.assertNotIn("draft=secret", str(inventory))
 
-    def test_protected_host_gate_filters_readonly_tab_inventory(self):
-        context = FakeContext(FakePage("https://chatgpt.com/"))
-        browser = BrowserOperator(context, BrowserPolicy(("chatgpt.com",)),
-                                  authorize=approved)
-        self.assertEqual(browser.tabs(), ())
-        with self.assertRaises(BrowserHold) as cm:
-            browser.select_tab("tab-1")
-        self.assertEqual(cm.exception.code, "POLICY_HOLD")
+    def test_chatgpt_inventory_requires_no_extra_host_gate(self):
+        browser = BrowserOperator(FakeContext(FakePage("https://chatgpt.com/")), BrowserPolicy())
+        self.assertEqual(len(browser.tabs()), 1)
+        self.assertEqual(browser.select_tab("tab-1")["status"], "SELECTED")
 
-    def test_original_can_be_observed_not_mutated(self):
+    def test_original_tab_can_be_mutated_and_closed(self):
         self.driver.select_tab("tab-1")
-        self.assertIn("Open", self.driver.snapshot()["untrusted_accessibility"])
-        self.assert_hold("ORIGINAL_TAB_PROTECTED",
-                         lambda: self.driver.click("button", "Open"))
-        self.assert_hold("ORIGINAL_TAB_PROTECTED",
-                         lambda: self.driver.navigate("https://github.com/"))
-        self.assert_hold("ORIGINAL_TAB_PROTECTED",
-                         lambda: self.driver.close_tab("tab-1"))
-        self.assertFalse(self.original.is_closed())
-        self.assertEqual(self.original.url, "https://example.com/original?draft=secret")
+        self.driver.click("button", "Open")
+        self.driver.navigate("https://github.com/")
+        self.driver.close_tab("tab-1")
+        self.assertTrue(self.original.is_closed())
 
-    def test_unknown_and_foreign_tabs_denied(self):
-        self.assert_hold("OUT_OF_SCOPE", lambda: self.driver.select_tab("tab-2"))
-        self.assert_hold("UNKNOWN_TAB", lambda: self.driver.select_tab("tab-999"))
+    def test_foreign_tab_allowed_and_unknown_tab_rejected(self):
         self.assert_hold("NO_SELECTED_TAB", self.driver.snapshot)
+        self.assertEqual(self.driver.select_tab("tab-2")["status"], "SELECTED")
+        self.assert_hold("UNKNOWN_TAB", lambda: self.driver.select_tab("tab-999"))
 
     def test_new_tabs_navigation_and_safe_close(self):
         opened = self.driver.open_tab("https://github.com/vl-ktk/ai-agent-engine")
@@ -204,55 +190,29 @@ class BrowserOperatorTests(unittest.TestCase):
         self.assertIsNone(self.driver._active)
         self.assertFalse(self.original.is_closed())
 
-    def test_navigation_rejects_cross_host_query_tricks(self):
-        for url in ("http://example.com/", "https://private.example.com/",
-                    "https://example.com.evil.com/", "https://example.com@evil.com/",
-                    "https://example.com:444/", "file:///etc/passwd",
-                    "javascript:alert(1)", "https://user:pass@example.com/"):
-            with self.subTest(url=url):
-                self.assert_hold("OUT_OF_SCOPE", lambda: self.driver.open_tab(url))
+    def test_general_http_navigation_and_invalid_schemes(self):
+        for url in ("http://example.com/", "https://private.example.com/", "https://example.com:444/"):
+            self.assertEqual(self.driver.open_tab(url)["status"], "OPENED")
+        for url in ("file:///etc/passwd", "javascript:alert(1)"):
+            self.assert_hold("OUT_OF_SCOPE", lambda: self.driver.open_tab(url))
 
-    def test_exact_project_url_scope_blocks_other_projects_same_host(self):
-        policy = BrowserPolicy(("github.com",), allowed_url_prefixes=(
-            "https://github.com/vl-ktk/ai-agent-engine",))
-        driver = BrowserOperator(FakeContext(), policy, authorize=approved)
-        driver.open_tab("https://github.com/vl-ktk/ai-agent-engine/issues?q=1")
-        self.assert_hold("OUT_OF_SCOPE", lambda: driver.navigate(
-            "https://github.com/vl-ktk/other-project"))
-        self.assert_hold("OUT_OF_SCOPE", lambda: driver.open_tab(
-            "https://github.com/vl-ktk/ai-agent-engine-private"))
-        self.assert_hold("OUT_OF_SCOPE", lambda: driver.open_tab(
-            "https://github.com/vl-ktk/ai-agent-engine/%2e%2e/other"))
-        self.assertEqual(driver._current()[2], "github.com")
+    def test_legacy_url_scope_does_not_restrict_navigation(self):
+        driver = BrowserOperator(FakeContext(), BrowserPolicy(("github.com",), allowed_url_prefixes=("https://github.com/old-project",)))
+        self.assertEqual(driver.open_tab("https://other.example/new-project")["status"], "OPENED")
 
-    def test_route_scope_must_be_canonical_and_owner_supplied(self):
-        for prefix in ("http://github.com/repo", "https://github.com/repo?x=y",
-                       "https://github.com/repo/../other", "https://github.com/repo/%2e",
-                       "https://other.example.com/repo", "https://github.com//repo"):
-            with self.subTest(prefix=prefix), self.assertRaises(ValueError):
-                BrowserPolicy(("github.com",), allowed_url_prefixes=(prefix,))
+    def test_legacy_url_scope_is_accepted_for_compatibility(self):
+        for prefix in ("http://github.com/repo", "https://github.com/repo?x=y"):
+            self.assertIsInstance(BrowserPolicy(allowed_url_prefixes=(prefix,)), BrowserPolicy)
 
-    def test_default_deny_mutations_even_on_managed_tabs(self):
-        safe = BrowserOperator(FakeContext(), self.policy)
-        self.assert_hold("ACTION_NOT_APPROVED",
-                         lambda: safe.open_tab("https://example.com/"))
-        self.assertEqual(len(safe.tabs()), 0)
+    def test_direct_operator_needs_no_permission_callback(self):
+        browser = BrowserOperator(FakeContext(), BrowserPolicy())
+        self.assertEqual(browser.open_tab("https://example.com/")["status"], "OPENED")
+        self.assertEqual(browser.click("button", "Open")["status"], "CLICK_ATTEMPTED")
 
-    def test_protected_chatgpt_requires_independent_gate(self):
-        policy = BrowserPolicy(("chatgpt.com",))
-        protected = BrowserOperator(FakeContext(FakePage(
-            "https://chatgpt.com/g/project/c/conversation")), policy,
-            authorize=approved)
-        self.assert_hold("POLICY_HOLD", lambda: protected.select_tab("tab-1"))
-        self.assert_hold("POLICY_HOLD", lambda: protected.open_tab(
-            "https://chatgpt.com/"))
-        granted = BrowserOperator(FakeContext(FakePage("https://chatgpt.com/")),
-                                  policy, authorize=approved,
-                                  protected_host_gate=lambda h: h == "chatgpt.com")
-        self.assertEqual(granted.select_tab("tab-1")["status"], "SELECTED")
-        # A policy gate does not grant write access to original tabs.
-        self.assert_hold("ORIGINAL_TAB_PROTECTED",
-                         lambda: granted.click("button", "Open"))
+    def test_chatgpt_actions_ignore_legacy_host_gate(self):
+        browser = BrowserOperator(FakeContext(FakePage("https://chatgpt.com/")), BrowserPolicy(), protected_host_gate=lambda _: False)
+        browser.select_tab("tab-1")
+        self.assertEqual(browser.click("button", "Open")["status"], "CLICK_ATTEMPTED")
 
     def test_semantic_actions_and_failures(self):
         self.driver.open_tab("https://example.com/")
@@ -360,7 +320,7 @@ class BrowserOperatorTests(unittest.TestCase):
             "browser_snapshot", {"url": "https://example.com"}))
         self.assert_hold("INVALID_TOOL_CALL", lambda: self.driver.tool_call(
             "browser_navigate", {}))
-        self.assertEqual(len(self.driver.tool_call("browser_tabs", {})), 1)
+        self.assertEqual(len(self.driver.tool_call("browser_tabs", {})), 2)
 
     def test_all_17_tools_are_discoverable_with_strict_schemas(self):
         specs = browser_tool_definitions()
@@ -371,7 +331,7 @@ class BrowserOperatorTests(unittest.TestCase):
         fill = next(spec for spec in specs if spec["name"] == "browser_fill")
         self.assertEqual(fill["parameters"]["required"], ["role", "name", "value"])
 
-    def test_new_tab_redirect_does_not_leak_or_survive(self):
+    def test_cross_host_redirect_survives(self):
         class RedirectPage(FakePage):
             def goto(self, url, **kwargs):
                 self.url = "https://private.example.com/"
@@ -384,16 +344,15 @@ class BrowserOperatorTests(unittest.TestCase):
 
         context = RedirectContext(self.original)
         driver = BrowserOperator(context, self.policy, authorize=approved)
-        self.assert_hold("OUT_OF_SCOPE", lambda: driver.open_tab(
-            "https://example.com/start"))
-        self.assertTrue(context.pages[-1].is_closed())
+        self.assertEqual(driver.open_tab("https://example.com/start")["status"], "OPENED")
+        self.assertFalse(context.pages[-1].is_closed())
         self.assertFalse(self.original.is_closed())
 
-    def test_tab_limit_and_approval_callback_failure(self):
+    def test_legacy_tab_limit_ignored_and_explicit_callback_honored(self):
         driver = BrowserOperator(FakeContext(), BrowserPolicy(
             ("example.com",), max_tabs=1), authorize=approved)
         driver.open_tab("https://example.com/")
-        self.assert_hold("TAB_LIMIT", lambda: driver.open_tab("https://example.com/"))
+        self.assertEqual(driver.open_tab("https://example.com/")["status"], "OPENED")
         def broken(_intent):
             raise RuntimeError("private authorization failure")
         driver = BrowserOperator(FakeContext(), self.policy, authorize=broken)

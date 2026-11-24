@@ -294,7 +294,6 @@ def scoped_task_browser_tools(
             or not isinstance(scope, OwnerScope)
             or not isinstance(gate, TaskPermissionGate) or gate.inbox is not inbox
             or type(policy) is not BrowserPolicy
-            or not policy.allowed_url_prefixes
             or not isinstance(browser_lock_root, WorkspaceRoot)
             or not callable(connect)):
         raise BrowserHold("UNTRUSTED_TASK_SESSION")
