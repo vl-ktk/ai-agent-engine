@@ -56,6 +56,13 @@ class SendJournal:
                     ('UNKNOWN_SEND','SUBMITTED','NOT_SENT')),
                     PRIMARY KEY(owner_id,project_id,message_id),
                     UNIQUE(owner_id,project_id,attempt_sha256))''')
+                self._db.execute("""CREATE TABLE IF NOT EXISTS ae_send_only_retry_history (
+                    owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+                    message_id TEXT NOT NULL, attempt_sha256 TEXT NOT NULL,
+                    recipient_id TEXT NOT NULL, route_revision INTEGER NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    PRIMARY KEY(owner_id,project_id,message_id),
+                    UNIQUE(owner_id,project_id,attempt_sha256))""")
 
     def _ready(self):
         # Never commit a caller's transaction or use a non-durable memory DB.
@@ -104,12 +111,56 @@ class SendJournal:
             current = self._resolver.revalidate(resolved)
             p = current.request.pin
             self._legacy_fence(p.message_id, p.recipient_id)
+            self._unused_attempt(p.attempt_sha256)
             try:
                 with self._db:
                     self._db.execute('''INSERT INTO ae_send_only_journal VALUES
                         (?,?,?,?,?,?,?,'UNKNOWN_SEND')''',
                         (*self._scope,p.message_id,p.recipient_id,p.attempt_sha256,
                          p.route_revision,fingerprint(current)))
+            except sqlite3.IntegrityError:
+                raise SendJournalHold('ATTEMPT_ALREADY_FENCED') from None
+            return self.entry(p.message_id)
+
+    def _unused_attempt(self, attempt):
+        if self._db.execute("""SELECT 1 FROM ae_send_only_retry_history
+            WHERE owner_id=? AND project_id=? AND attempt_sha256=?""",
+            (*self._scope, attempt)).fetchone():
+            raise SendJournalHold('ATTEMPT_ALREADY_FENCED')
+
+    def retry_available(self, message_id):
+        with self._lock:
+            entry = self.entry(message_id)
+            return (entry is not None and entry.status == 'NOT_SENT'
+                    and not self._db.execute("""SELECT 1 FROM ae_send_only_retry_history
+                        WHERE owner_id=? AND project_id=? AND message_id=?""",
+                        (*self._scope,message_id)).fetchone())
+
+    def reclaim_not_sent(self, resolved: ResolvedSend):
+        """One bounded retry of a recorded no-effect outcome; preserve the old fence."""
+        with self._lock:
+            self._ready()
+            current = self._resolver.revalidate(resolved)
+            p = current.request.pin
+            old = self.entry(p.message_id)
+            if not self.retry_available(p.message_id):
+                raise SendJournalHold('RETRY_NOT_AVAILABLE')
+            if p.attempt_sha256 == old.attempt_sha256:
+                raise SendJournalHold('ATTEMPT_ALREADY_FENCED')
+            self._legacy_fence(p.message_id,p.recipient_id)
+            self._unused_attempt(p.attempt_sha256)
+            try:
+                with self._db:
+                    self._db.execute("""INSERT INTO ae_send_only_retry_history VALUES
+                        (?,?,?,?,?,?,?)""", (*self._scope,old.message_id,old.attempt_sha256,
+                        old.recipient_id,old.route_revision,old.fingerprint))
+                    changed = self._db.execute("""UPDATE ae_send_only_journal SET
+                        recipient_id=?,attempt_sha256=?,route_revision=?,fingerprint=?,status='UNKNOWN_SEND'
+                        WHERE owner_id=? AND project_id=? AND message_id=? AND status='NOT_SENT'
+                          AND attempt_sha256=?""", (p.recipient_id,p.attempt_sha256,p.route_revision,
+                        fingerprint(current),*self._scope,p.message_id,old.attempt_sha256)).rowcount
+                    if changed != 1:
+                        raise SendJournalHold('OUTCOME_CHANGED')
             except sqlite3.IntegrityError:
                 raise SendJournalHold('ATTEMPT_ALREADY_FENCED') from None
             return self.entry(p.message_id)
