@@ -3,6 +3,10 @@ name: Netcup external read-only network probe
 # A narrow connectivity test against this project's own Netcup VPS.
 # No SSH authentication, no secrets, no configuration changes, no port ranges.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/admin-requests/20261124233300000000000000000001.json'
   pull_request:
     paths:
       - '.github/workflows/netcup-external-network-probe.yml'
@@ -13,7 +17,7 @@ permissions:
 
 jobs:
   probe:
-    if: github.repository == 'vl-ktk/ai-agent-engine'
+    if: github.repository == 'vl-ktk/ai-agent-engine' && github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -69,4 +73,39 @@ jobs:
 
           if not ipv4_ssh or not ipv4_deny or ipv6_deny is False:
               sys.exit(1)
+          PY
+
+  https-ingress:
+    if: github.repository == 'vl-ktk/ai-agent-engine' && github.ref == 'refs/heads/main' && github.actor == 'vl-ktk' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - name: Check only approved IPv4 TCP443 while diagnostic listener is active
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import socket
+          import time
+
+          address = "62.83.131.128"
+          marker = b"AIE_HTTPS_INGRESS_PROBE_20261125"
+          with socket.create_connection((address, 22), timeout=10) as sock:
+              sock.settimeout(5)
+              if not sock.recv(64).startswith(b"SSH-"):
+                  raise SystemExit("SSH_POSITIVE_CONTROL_HOLD")
+          print("SSH22_POSITIVE_CONTROL_PASS", flush=True)
+          deadline = time.monotonic() + 420
+          while time.monotonic() < deadline:
+              try:
+                  with socket.create_connection((address, 443), timeout=4) as sock:
+                      sock.settimeout(3)
+                      sock.sendall(marker)
+                      if sock.recv(64) == b"AIE_HTTPS_INGRESS_OK":
+                          print("EXTERNAL_TCP443_PASS", flush=True)
+                          break
+              except OSError:
+                  pass
+              time.sleep(5)
+          else:
+              raise SystemExit("EXTERNAL_TCP443_NOT_VERIFIED")
           PY
