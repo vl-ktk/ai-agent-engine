@@ -1,3 +1,7 @@
+# 24.11.2026 — live provision подтверждён
+
+[Owner admin #45463647114](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45463647114): private_pair_created=true/private_pair_valid=true, auth inactive, credential values not exported, runtime/service/SQLite unchanged. Ключи существуют; не генерировать повторно. До настройки auth требуется согласованная candidate composition с сохранением owner connector и проверкой CI. Прежние указания «не provision до согласия» ниже исторические.
+
 # 24.11.2026 — решение владельца и фактический CI
 
 Владелец разрешил создание двух bootstrap credentials и настройку авторизации. Прежний запрос согласия ниже исторический. Текущий main CI [#45461389949](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45461389949): Linux и wheel PASS, 45 mandatory SDK/HTTP tests OK, Windows FAIL. В PR #213 подтверждён отдельный provision script; приёмка всех 6 POSIX tests, совпадение blobs, повторный локальный PASS. Этот script перенесён отдельно, не включая конфликтующую auth composition. Разрешённая операция создаёт только inactive private file; фактическое выполнение требует verified owner admin receipt. PR #213 сообщает, что manual bearer поле в Create MCP Connection отсутствует, и два transport bootstrap tunnel resources созданы; конфигурация/активация остаются отдельным действием. Сохранить работающий owner connector. Не считать наличие ключей доказательством live binding или wake.

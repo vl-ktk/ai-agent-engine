@@ -1,3 +1,11 @@
+# 24.11.2026 — 2.12: private bootstrap credentials provisioned, auth inactive
+
+Owner admin [#45463647114](https://github.com/vl-ktk/ai-agent-engine/actions/runs/45463647114) COMPLETED SUCCESS, request a2b5424c66bd26d9bb6ea8f950b82cf6c21fa1fa, reviewed source b0a0d70213c90f956fbaf01f156a82cd067ce09f. Реальный SSH job receipt: private_pair_created=true, private_pair_valid=true, credential_values_exported=false, runtime_auth_activated=false, service_changed=false, sqlite_changed=false, core_unchanged=true, addon_unchanged=true. Linux gate 2129 tests OK (61 skipped), script digest verified. Ключи GPT1/GPT2 созданы только в приватном server file; не повторять provision и не вращать их. Владелец уже разрешил создание и настройку авторизации. MCP после проверки IDLE. Core 0e04af007375d82daf8f7d3b36c71abb0c784e0b, addon 582532f588e6d29dc087bbc30182fe59de70aa66. Runtime auth не включён, rollback не выполнялся.
+
+Следующее в 2.12: согласовать конфликтующий PR #213 с текущим multi-agent main. Переиспользовать tested explicit peer graph и сохранение старого owner connector; сохранить general route roster. Проверить candidate в CI до активации. Прежний UI не имеет custom bearer field; потребуется штатная настройка уже созданных bootstrap tunnel connections, без экспорта ключей и обхода личного consent. Затем подтвердить действительную mailbox identity и допустимый ordinary-chat activation path. 2.12 остаётся PARTIAL. На 2.13 не переходить.
+
+---
+
 # 24.11.2026 — 2.12; owner approval received, inactive credential provisioning
 
 Владелец явно ответил «Даю все разрешения» на конкретный запрос создания ключей агентов и настройки их авторизации. Разрешение относится к текущему 2.12, включая два первоначальных gpt1/gpt2 credentials и подключение; повторно это же согласие не запрашивать. Не считать его разрешением на обход provider consent или произвольные unrelated changes.
