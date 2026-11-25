@@ -43,3 +43,21 @@ https://8.8.8.8 {
                      self.baseline().replace("admin off", "reverse_proxy")):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 render_agent_proxy("8.8.8.8", text)
+
+    def test_mcp_proxy_exact_resource_only(self):
+        from ai_agent_engine.agent_keycloak_proxy import render_mcp_proxy
+        base = render_agent_proxy("8.8.8.8", self.baseline())
+        result = render_mcp_proxy("8.8.8.8", base, port=9381)
+        self.assertIn("@agent_mcp path /mcp\n", result)
+        self.assertIn("rewrite * /agent-oauth/mcp", result)
+        self.assertIn("rewrite * /agent-oauth/.well-known/oauth-protected-resource/mcp", result)
+        self.assertEqual(result.count("reverse_proxy 127.0.0.1:9381"), 2)
+        self.assertNotIn("path /agent-oauth", result)
+        self.assertNotIn("path /mcp/*", result)
+        self.assertNotIn("/realms/master", result)
+        self.assertTrue(result.endswith("    handle {\n        respond 404\n    }\n}\n"))
+        for invalid in (0, 443, 65536, "9381"):
+            with self.assertRaises(ValueError):
+                render_mcp_proxy("8.8.8.8", base, port=invalid)
+        with self.assertRaises(ValueError):
+            render_mcp_proxy("8.8.8.8", result, port=9381)

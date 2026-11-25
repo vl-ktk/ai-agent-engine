@@ -379,3 +379,78 @@ main(args)
                     process.kill()
                     process.wait(timeout=5)
                 process.stderr.close()
+
+    async def test_oauth_private_config_cli_preserves_legacy_and_denies_unbound(self):
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        issuer = "https://issuer.example.invalid/realms/aie-agents"
+        resource = "https://mcp.example.invalid/mcp"
+        now = int(time.time())
+        token = jwt.encode(dict(iss=issuer, aud=resource, sub="unassigned",
+            client_id="fixture-client", iat=now, exp=now+120, jti="unassigned-001",
+            scope="agent.mailbox"), key, algorithm="RS256", headers={"typ":"at+jwt"})
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            for name in ("db", "workspaces", "leases"):
+                (root/name).mkdir(mode=0o700)
+            for name in ("workspaces", "leases"):
+                (root/name/"web18").mkdir(mode=0o700)
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1",0))
+                port=listener.getsockname()[1]
+            config=dict(database=str(root/"db/tasks.sqlite"),workspaces=str(root/"workspaces"),
+                browser_leases=str(root/"leases"),owner_id="owner",project_id="project",
+                worker_id="browser-worker",cdp_endpoint="http://127.0.0.1:9222",port=port,
+                grant_seconds=3600)
+            oauth=dict(issuer=issuer,resource=resource,client_id="fixture-client",
+                chatgpt_project_id="external",public_key_pem=key.public_key().public_bytes(
+                    Encoding.PEM,PublicFormat.SubjectPublicKeyInfo).decode("ascii"))
+            for name,value in (("config",json.dumps(config)),("token","c"*48),
+                ("credentials",json.dumps({"gpt1":"a"*48,"gpt2":"b"*48})),
+                ("oauth",json.dumps(oauth))):
+                (root/name).write_text(value)
+                (root/name).chmod(0o600)
+            process=subprocess.Popen([sys.executable,"-m","ai_agent_engine.browser_runtime",
+                "--config",str(root/"config"),"--token-file",str(root/"token"),
+                "--mailbox-credentials-file",str(root/"credentials"),"--preserve-owner-connector",
+                "--agent-oauth-config-file",str(root/"oauth")],
+                stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+            origin=f"http://127.0.0.1:{port}"
+            try:
+                async with httpx.AsyncClient(timeout=1) as http:
+                    for _ in range(100):
+                        if process.poll() is not None:
+                            self.fail(process.stderr.read().decode()[-2000:])
+                        try:
+                            response=await http.get(origin+"/agent-oauth/mcp")
+                            if response.status_code==401: break
+                        except httpx.HTTPError: pass
+                        await asyncio.sleep(.05)
+                    else: self.fail("OAuth CLI fixture did not become ready")
+                    self.assertIn("resource_metadata",response.headers["www-authenticate"])
+                    meta=await http.get(origin+"/agent-oauth/.well-known/oauth-protected-resource/mcp")
+                    self.assertEqual(meta.json()["resource"],resource)
+                    self.assertEqual(meta.json()["authorization_servers"],[issuer])
+                for role,credential in (("owner","c"*48),("gpt1","a"*48),("gpt2","b"*48)):
+                    async with httpx.AsyncClient(headers={"Authorization":"Bearer "+credential}) as http:
+                        async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as client:
+                            reply=await client.call_tool("browser_task_status",{})
+                            self.assertFalse(reply.is_error,str(reply))
+                            self.assertEqual(json.loads(reply.content[0].text)["mailbox_binding"]["agent_id"],
+                                None if role=="owner" else role)
+                        self.assertEqual((await http.get(origin+"/agent-oauth/mcp")).status_code,401)
+                async with httpx.AsyncClient(headers={"Authorization":"Bearer "+token}) as http:
+                    self.assertEqual((await http.get(origin+"/mcp")).status_code,401)
+                    async with Client(streamable_http_client(origin+"/agent-oauth/mcp",http_client=http)) as client:
+                        reply=await client.call_tool("agent_profile",{})
+                        self.assertTrue(reply.is_error)
+                        self.assertIn("CONNECTION_GRANT_DENIED",str(reply))
+            finally:
+                process.terminate()
+                try: process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+                if process.stderr is not None: process.stderr.close()

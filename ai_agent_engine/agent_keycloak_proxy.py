@@ -60,3 +60,42 @@ def render_agent_proxy(ip, baseline):
 }
 """ % (" ".join(PUBLIC_PATHS), ip, ip, TRUST_PATH)
     return baseline[:-len(marker)] + routes
+
+
+def render_mcp_proxy(ip, baseline, *, port):
+    """Add only the two exact public OAuth resource routes to the proven edge.
+
+    Internal legacy /mcp and all other runtime paths are not reachable from
+    this edge. Host is the loopback upstream; SDK authorization is unchanged.
+    """
+    if type(port) is not int or not 1024 <= port <= 65535:
+        raise ValueError("MCP_LOOPBACK_PORT_REQUIRED")
+    marker = "    handle {\n        respond 404\n    }\n}\n"
+    if (type(baseline) is not str or not baseline.endswith(marker)
+            or baseline.count(marker) != 1
+            or ("https://" + ip + " {\n") not in baseline
+            or ("    bind " + ip + "\n") not in baseline
+            or "reverse_proxy https://127.0.0.1:18443" not in baseline
+            or "agent-oauth" in baseline):
+        raise ValueError("EXACT_AGENT_PROXY_REQUIRED")
+    # Validate address before interpolation, not from a client argument.
+    address = ipaddress.IPv4Address(ip)
+    if not address.is_global or str(address) != ip:
+        raise ValueError("PUBLIC_IPV4_REQUIRED")
+    upstream = "127.0.0.1:" + str(port)
+    routes = """    @agent_mcp path /mcp
+    handle @agent_mcp {
+        rewrite * /agent-oauth/mcp
+        reverse_proxy %s {
+            header_up Host %s
+        }
+    }
+    @agent_mcp_metadata path /.well-known/oauth-protected-resource/mcp
+    handle @agent_mcp_metadata {
+        rewrite * /agent-oauth/.well-known/oauth-protected-resource/mcp
+        reverse_proxy %s {
+            header_up Host %s
+        }
+    }
+""" % (upstream, upstream, upstream, upstream)
+    return baseline[:-len(marker)] + routes + marker

@@ -513,6 +513,7 @@ def main(argv=None):
     parser.add_argument("--mailbox-credentials-file", type=Path, default=None)
     parser.add_argument("--mailbox-agent-peers-file", type=Path, default=None)
     parser.add_argument("--preserve-owner-connector", action="store_true")
+    parser.add_argument("--agent-oauth-config-file", type=Path, default=None)
     args = parser.parse_args(argv)
     config = json.loads(private_file(args.config))
     required = {"database", "workspaces", "browser_leases", "owner_id",
@@ -543,6 +544,15 @@ def main(argv=None):
                 raise ValueError('owner and mailbox credentials must differ')
         except ValueError:
             raise SystemExit("INVALID_MAILBOX_CREDENTIAL_CONFIGURATION") from None
+    oauth = None
+    if args.agent_oauth_config_file is not None:
+        from .agent_oauth_startup import read_oauth_config
+        try:
+            oauth = read_oauth_config(private_file(args.agent_oauth_config_file))
+        except (OSError, ValueError, TypeError, ImportError):
+            raise SystemExit("INVALID_AGENT_OAUTH_CONFIGURATION") from None
+        if credentials is not None and not args.preserve_owner_connector:
+            raise SystemExit("OAUTH_PRESERVE_OWNER_REQUIRED")
     policy = BrowserPolicy(tuple(config.get("allowed_hosts", ())),
                            allowed_url_prefixes=tuple(config.get("allowed_url_prefixes", ())),
                            cdp_endpoint=config["cdp_endpoint"])
@@ -576,6 +586,9 @@ def main(argv=None):
         app = create_authenticated_mailbox_http(runtime, mailbox_tokens=credentials,
             agent_peers=peers, owner_token=token if args.preserve_owner_connector else None)
         del credentials
+    if oauth is not None:
+        from .agent_oauth_startup import attach_oauth
+        app, _bindings = attach_oauth(runtime, oauth=oauth, agent_peers=peers, legacy_app=app)
     import uvicorn
     # Exactly one process. No reload/workers, no public listen, no access log.
     uvicorn.run(app, host="127.0.0.1", port=port,
