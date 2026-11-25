@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "20261125151800000000000000000001",
+  "source_sha": "79ca375390e99fa285d95372dc4c6b82c4182ef0",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_oauth_retry_diagnose.py",
+  "script_sha256": "ee792a08da3e54333b1784f8d3dc1a93b656a50ac8a86705c59ee0863c66dd66"
+}
