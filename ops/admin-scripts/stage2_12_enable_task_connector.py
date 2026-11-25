@@ -8,7 +8,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import pwd
 import re
 import secrets
 import stat
@@ -155,6 +154,7 @@ asyncio.run(main())
 
 
 def main():
+    import pwd
     need(os.geteuid()==0 and os.environ.get("AE_EXPECTED_CURRENT")==CORE
          and re.fullmatch("[0-9a-f]{32}",os.environ.get("AE_REQUEST_ID","")),"REQUEST_HOLD")
     base=helper("web18_authorized_project_bind")
