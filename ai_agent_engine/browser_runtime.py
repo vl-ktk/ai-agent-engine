@@ -596,4 +596,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    # Running with -m otherwise creates a second OwnerBrowserRuntime class
+    # under __main__. Use the canonical module's entrypoint so the strict
+    # same-runtime and same-writer checks keep their original semantics.
+    from ai_agent_engine.browser_runtime import main as canonical_main
+    canonical_main()
