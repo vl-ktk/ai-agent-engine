@@ -6,3 +6,6 @@ Private files on Netcup: /etc/ae-keycloak/chatgpt-client.secret and /etc/ae-keyc
 
 
 Owner requested assistance with the existing Netcup console, 25.11.2026. Prepared a one-time direct VT1 handoff of the existing client secret ONLY to a corroborated, unlocked local root login (loginctl/utmp, active VT, root-owned character device); no stdout/logs, no new secret, no auto-login, no port or permission changes. Refuse if no such login exists or another local session is active. Candidate not executed yet; don't claim delivery. Original handoff 200d8d383c3968c9b6718d856415f2c689120db2.
+
+
+Console handoff result: Netcup admin #45601133034 completed, 2200 tests OK (65 skipped), root job reached HOLD_EXISTING_CONSOLE_NOT_UNLOCKED_ROOT. No secret displayed; no authentication or service changes. Do not repeat job until an existing local root session is unlocked, or owner uses their authenticated terminal directly. ChatGPT connection still requires owner-side UI confirmation. Source rollback 665f8c08faf0b8faf6e9fa2bc1c04c6759b092e8.
