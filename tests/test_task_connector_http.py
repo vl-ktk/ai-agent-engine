@@ -86,11 +86,11 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                 async with httpx.AsyncClient(headers=headers("a")) as http:
                     async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as owner:
                         for sender,recipient in (("gpt2","gpt1"),("gpt1","gpt2")):
-                            queued=await owner.call_tool("message_send",{
-                                "agent_id":sender,"recipient_id":recipient,"kind":"task",
+                            queued=await owner.call_tool("task_assign",{
+                                "agent_id":sender,"recipient_id":recipient,
                                 "body":"fixture for "+recipient,"request_id":"task-fixture-"+recipient})
                             self.assertFalse(queued.is_error)
-                            task=json.loads(queued.content[0].text)["message_id"]
+                            task=json.loads(queued.content[0].text)["task_id"]
                             denied=await owner.call_tool("task_delegate",{
                                 "task_id":task,"agent_id":sender,"expected_generation":0})
                             self.assertTrue(denied.is_error)
@@ -105,7 +105,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                     async with httpx.AsyncClient(headers=headers(letter)) as http:
                         async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as legacy:
                             names={t.name for t in (await legacy.list_tools()).tools}
-                            self.assertFalse(names & {"task_delegate","task_revoke","task_collect"})
+                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect"})
                             self.assertTrue((await legacy.call_tool("task_collect",{"task_id":a["task_id"]})).is_error)
                 async with httpx.AsyncClient(headers=headers("b")) as http:
                     async with Client(streamable_http_client(origin+"/task-mcp",http_client=http)) as first, \
@@ -126,7 +126,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         tools={t.name for t in (await owner.list_tools()).tools}
                         self.assertIn("browser_task_status",tools)
                         self.assertNotIn("task_read",tools)
-                        self.assertTrue({"task_delegate","task_revoke","task_collect"} <= tools)
+                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect"} <= tools)
                         for cap in (a,b):
                             result=await owner.call_tool("task_collect",{"task_id":cap["task_id"]})
                             self.assertFalse(result.is_error)

@@ -15,7 +15,8 @@ import secrets
 import sqlite3
 import time
 
-from .agent_message_bus import AgentMessageBus
+from uuid import uuid4
+from .agent_message_bus import AgentMessageBus, MessagePrincipal, MailboxError, _identifier
 
 
 class CapabilityDenied(RuntimeError):
@@ -54,6 +55,56 @@ class TaskCapabilityStore:
                 revoked INTEGER NOT NULL DEFAULT 0,
                 result_kind TEXT, result_body TEXT, completed_at REAL,
                 PRIMARY KEY(owner_id,project_id,task_id))""")
+            self._db.execute("""CREATE TABLE IF NOT EXISTS ae_task_assignments (
+                owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+                task_id TEXT NOT NULL UNIQUE, sender_id TEXT NOT NULL,
+                recipient_id TEXT NOT NULL, body TEXT NOT NULL,
+                request_id TEXT NOT NULL, payload_sha256 TEXT NOT NULL,
+                expires_at REAL NOT NULL,
+                UNIQUE(owner_id,project_id,sender_id,request_id))""")
+
+    def assign(self, principal, *, recipient_id, body, request_id, ttl_seconds=900):
+        """Trusted core: reserve an independent task; never publish to legacy inbox."""
+        if (type(principal) is not MessagePrincipal
+                or (principal.owner_id, principal.project_id) != self._scope
+                or type(recipient_id) is not str or recipient_id not in principal.allowed_peers):
+            raise CapabilityDenied("ASSIGNMENT_DENIED")
+        try:
+            _identifier(recipient_id)
+            _identifier(request_id, key=True)
+        except MailboxError:
+            raise CapabilityDenied("INVALID_ASSIGNMENT") from None
+        if (type(body) is not str or not body.strip() or len(body)>8192 or "\x00" in body
+                or type(ttl_seconds) is not int or not 60<=ttl_seconds<=86400):
+            raise CapabilityDenied("INVALID_ASSIGNMENT")
+        try:
+            signature = AgentMessageBus._payload_sha(principal.agent_id,recipient_id,
+                "task",body,None,ttl_seconds)
+        except UnicodeError:
+            raise CapabilityDenied("INVALID_ASSIGNMENT") from None
+        with self._transaction():
+            now=self._now()
+            previous=self._db.execute("""SELECT task_id,payload_sha256 FROM ae_task_assignments
+                WHERE owner_id=? AND project_id=? AND sender_id=? AND request_id=?""",
+                (*self._scope,principal.agent_id,request_id)).fetchone()
+            if previous:
+                if previous[1]!=signature:
+                    raise CapabilityDenied("IDEMPOTENCY_CONFLICT")
+                return {"task_id":previous[0],"status":"ALREADY_RECORDED"}
+            pending=self._db.execute("""SELECT COUNT(*) FROM ae_task_assignments a
+                LEFT JOIN ae_task_capabilities c ON c.owner_id=a.owner_id AND c.project_id=a.project_id
+                    AND c.task_id=a.task_id WHERE a.owner_id=? AND a.project_id=?
+                    AND a.recipient_id=? AND a.expires_at>? AND c.completed_at IS NULL""",
+                (*self._scope,recipient_id,now)).fetchone()[0]
+            if pending>=256:
+                raise CapabilityDenied("RECIPIENT_QUEUE_FULL")
+            task_id="msg_"+uuid4().hex
+            if self._db.execute("SELECT 1 FROM ae_agent_messages WHERE message_id=?",(task_id,)).fetchone():
+                raise CapabilityDenied("TASK_ID_CONFLICT")
+            self._db.execute("""INSERT INTO ae_task_assignments VALUES(?,?,?,?,?,?,?,?,?)""",
+                (*self._scope,task_id,principal.agent_id,recipient_id,body,request_id,signature,now+ttl_seconds))
+            return {"task_id":task_id,"status":"ASSIGNED"}
+
 
     @contextmanager
     def _transaction(self):
@@ -87,8 +138,8 @@ class TaskCapabilityStore:
             raise CapabilityDenied("CAPABILITY_DENIED")
 
     def _assignment(self, task_id):
-        return self._db.execute("""SELECT recipient_id,sender_id,kind,body,correlation_id,expires_at
-            FROM ae_agent_messages WHERE owner_id=? AND project_id=? AND message_id=?""",
+        return self._db.execute("""SELECT recipient_id,sender_id,'task',body,task_id,expires_at
+            FROM ae_task_assignments WHERE owner_id=? AND project_id=? AND task_id=?""",
             (*self._scope, task_id)).fetchone()
 
     def _row(self, task_id):

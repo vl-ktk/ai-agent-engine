@@ -6,11 +6,17 @@ is returned once to the trusted issuer for private task delivery; never log
 it, publish it, or persist the raw bearer in the mailbox. No wake mechanism.
 """
 from .task_capabilities import TaskCapabilityStore, CapabilityDenied
+from .agent_message_bus import MessagePrincipal
 
 
-def register_task_owner_tools(server, store):
+def register_task_owner_tools(server, store, principals):
     if type(store) is not TaskCapabilityStore:
         raise ValueError("TRUSTED_TASK_CAPABILITY_STORE_REQUIRED")
+    if (type(principals) is not dict or not principals or any(
+            type(p) is not MessagePrincipal or p.agent_id!=a
+            or (p.owner_id,p.project_id)!=store._scope for a,p in principals.items())):
+        raise ValueError("TRUSTED_TASK_PRINCIPALS_REQUIRED")
+    principals=dict(principals)
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
 
@@ -21,6 +27,17 @@ def register_task_owner_tools(server, store):
             raise ToolError(str(exc)) from None
         except Exception:
             raise ToolError("TASK_SERVICE_UNAVAILABLE") from None
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                             idempotentHint=True, openWorldHint=False))
+    async def task_assign(agent_id: str, recipient_id: str, body: str,
+                          request_id: str, ttl_seconds: int=900):
+        """Owner only: reserve a capability-only task, never a legacy mailbox message."""
+        principal=principals.get(agent_id)
+        if principal is None:
+            raise ToolError("MESSAGE_ROLE_DENIED")
+        return invoke(store.assign,principal,recipient_id=recipient_id,body=body,
+                      request_id=request_id,ttl_seconds=ttl_seconds)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
                                              idempotentHint=False, openWorldHint=False))
