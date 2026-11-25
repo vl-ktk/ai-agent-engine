@@ -254,8 +254,22 @@ uvicorn.run(app,
                             self.assertFalse(profile.is_error,str(profile))
                             item=json.loads(profile.content[0].text)
                             self.assertEqual(item["name"],agent)
+                            self.assertEqual(profile.structured_content, item)
+                            self.assertTrue(item["id"].strip())
                             profiles.append(item["id"])
                             tools=await client.list_tools()
+                            descriptor=next(t for t in tools.tools if t.name=="agent_profile")
+                            schema=descriptor.output_schema
+                            self.assertEqual(schema["type"],"object")
+                            self.assertEqual(schema["properties"]["id"]["type"],"string")
+                            self.assertIn("id",schema["required"])
+                            self.assertEqual(schema["properties"]["id"]["minLength"],1)
+                            self.assertEqual(schema["properties"]["id"]["pattern"],r"\S")
+                            self.assertIs(schema["additionalProperties"],False)
+                            self.assertEqual(schema["properties"]["name"]["type"],"string")
+                            repeated=await client.call_tool("agent_profile",{})
+                            self.assertFalse(repeated.is_error)
+                            self.assertEqual(repeated.structured_content,item)
                             self.assertEqual({t.name for t in tools.tools},
                                 {"agent_profile","message_receive","message_status","message_send","message_ack"})
                             wrong=await client.call_tool("message_receive",{"agent_id":"beta" if agent=="alpha" else "alpha"},

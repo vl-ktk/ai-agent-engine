@@ -116,6 +116,13 @@ def create_agent_oauth_resource(bindings, bus, *, verifier):
     from mcp.server.auth.middleware.auth_context import get_access_token
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
+    from pydantic import BaseModel, ConfigDict, Field
+
+    class AgentProfile(BaseModel):
+        """Closed, typed OpenAI profile response; identity remains issuer-bound."""
+        model_config = ConfigDict(extra="forbid")
+        id: str = Field(min_length=1, pattern=r"\S")
+        name: str = ""
 
     issuer = _https(verifier.issuer)
     resource = _https(verifier.resource, resource=True)
@@ -147,13 +154,13 @@ def create_agent_oauth_resource(bindings, bus, *, verifier):
             raise ToolError("AGENT_OAUTH_SERVICE_UNAVAILABLE") from None
 
     @server.tool(meta={**metadata, "openai/profile": True}, annotations=read)
-    async def agent_profile() -> dict[str, str]:
+    async def agent_profile() -> AgentProfile:
         """Return the verified connection's stable profile ID, not chat identity."""
         def profile(principal):
             token = get_access_token()
             # Hash a structured pair, separated by a NUL not allowed in subjects.
             opaque = sha256((issuer + "\0" + token.subject).encode()).hexdigest()
-            return {"id": "prf_" + opaque, "name": principal.agent_id}
+            return AgentProfile(id="prf_" + opaque, name=principal.agent_id)
         return invoke(profile)
 
     @server.tool(meta=metadata, annotations=read)
