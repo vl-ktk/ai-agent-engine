@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "20261125003800000000000000000001",
+  "source_sha": "ba2a741b4e4b5f238cd194f35e48408091f0afb3",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_keycloak_realm_activate.py",
+  "script_sha256": "9972be88c9689a7aaf06ba99f50e84a62adadc7d87e4b46ec9ea1fa8f6485ca9"
+}
