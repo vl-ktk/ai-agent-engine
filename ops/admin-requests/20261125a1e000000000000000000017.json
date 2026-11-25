@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "20261125a1e000000000000000000017",
+  "source_sha": "4361e9f0135342dc20b832abbcfd4f8a9b5bb275",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_oauth_status_trace.py",
+  "script_sha256": "ebdf0d3d8479f11bd4850d21120365bf632817921d36de2c357c58f47118a4f9"
+}
