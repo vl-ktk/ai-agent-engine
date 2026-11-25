@@ -77,6 +77,27 @@ class CapabilityTests(unittest.TestCase):
             with self.assertRaisesRegex(CapabilityDenied,"ASSIGNMENT_DENIED"):
                 store.issue(legacy,agent_id="agent-0",expected_generation=1)
 
+    def test_upgrade_refuses_active_legacy_grant_until_expiry(self):
+        from hashlib import sha256
+        legacy=self.bus.post(self.sender,recipient_id="agent-0",kind="task",
+            body="unfinished",request_id="active-legacy-task",ttl_seconds=120)["message_id"]
+        with self.db:
+            self.db.execute("""INSERT INTO ae_task_capabilities
+                (owner_id,project_id,task_id,agent_id,correlation_id,generation,token_hash,expires_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                ("owner","project",legacy,"agent-0",legacy,1,sha256(b"x"*43).digest(),1060))
+        before=self.db.execute("SELECT * FROM ae_task_capabilities").fetchall()
+        with self.assertRaisesRegex(CapabilityDenied,"LEGACY_GRANTS_ACTIVE"):
+            TaskCapabilityStore(self.bus,clock=lambda:self.now)
+        self.assertEqual(self.db.execute("SELECT * FROM ae_task_capabilities").fetchall(),before)
+        self.assertFalse(self.db.in_transaction)
+        self.now=1060
+        store=TaskCapabilityStore(self.bus,clock=lambda:self.now)
+        self.assertIsNone(store.collect_result(legacy))
+        self.assertEqual(self.db.execute("SELECT * FROM ae_task_capabilities").fetchall(),before)
+        new=store.issue(self.a,agent_id="agent-0",expected_generation=0,ttl_seconds=30)
+        self.assertEqual(store.read_task(self.a,new.token)["agent_id"],"agent-0")
+
     def test_assignment_idempotency(self):
         again=self.store.assign(self.sender,recipient_id="agent-0",body="synthetic task 0",
                                 request_id="request-0",ttl_seconds=120)

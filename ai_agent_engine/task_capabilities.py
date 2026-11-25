@@ -62,6 +62,16 @@ class TaskCapabilityStore:
                 request_id TEXT NOT NULL, payload_sha256 TEXT NOT NULL,
                 expires_at REAL NOT NULL,
                 UNIQUE(owner_id,project_id,sender_id,request_id))""")
+            # The previous store grants access to legacy mailbox rows. Do not
+            # start the replacement while any such unfinished grant is live.
+            # This check shares the schema transaction; refusal preserves data.
+            if self._db.execute("""SELECT 1 FROM ae_task_capabilities c
+                WHERE c.owner_id=? AND c.project_id=? AND c.completed_at IS NULL
+                AND c.revoked=0 AND c.expires_at>? AND NOT EXISTS (
+                    SELECT 1 FROM ae_task_assignments a WHERE a.owner_id=c.owner_id
+                    AND a.project_id=c.project_id AND a.task_id=c.task_id)
+                LIMIT 1""", (*self._scope, self._now())).fetchone():
+                raise CapabilityDenied("LEGACY_GRANTS_ACTIVE")
 
     def assign(self, principal, *, recipient_id, body, request_id, ttl_seconds=900):
         """Trusted core: reserve an independent task; never publish to legacy inbox."""
