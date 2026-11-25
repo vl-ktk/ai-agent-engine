@@ -1,0 +1,75 @@
+"""Real MCP SDK, two clients and one restricted tool surface. No network."""
+import importlib.util
+import json
+import sqlite3
+import tempfile
+from pathlib import Path
+from threading import RLock
+import unittest
+
+from ai_agent_engine.agent_message_bus import AgentMessageBus, MessagePrincipal
+from ai_agent_engine.task_capabilities import TaskCapabilityStore
+from ai_agent_engine.task_capability_mcp import create_task_capability_mcp
+
+try:
+    from mcp import Client
+except ImportError:
+    Client = None
+
+
+@unittest.skipUnless(Client is not None, "optional MCP SDK v2")
+class CapabilityMCPTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        db = sqlite3.connect(Path(temp.name)/"tasks.db",check_same_thread=False)
+        self.addCleanup(db.close)
+        bus = AgentMessageBus(db,RLock(),owner_id="owner",project_id="project")
+        self.store = TaskCapabilityStore(bus)
+        sender = MessagePrincipal("owner","project","lead",frozenset({"a","b"}))
+        self.caps = []
+        for agent in ("a","b"):
+            task = bus.post(sender,recipient_id=agent,kind="task",
+                body="task for "+agent,request_id="request-"+agent)["message_id"]
+            self.caps.append(self.store.issue(task,agent_id=agent,expected_generation=0))
+        self.server = create_task_capability_mcp(self.store)
+
+    @staticmethod
+    def args(cap):
+        return {"task_id":cap.task_id,"capability":cap.token}
+
+    async def test_only_two_tools_and_two_isolated_clients(self):
+        a,b = self.caps
+        async with Client(self.server) as first, Client(self.server) as second:
+            for client in (first,second):
+                tools = (await client.list_tools()).tools
+                self.assertEqual({t.name for t in tools},{"task_read","task_submit"})
+                self.assertNotIn("agent_id",str([t.input_schema for t in tools]))
+            for client,cap in ((first,a),(second,b)):
+                result = await client.call_tool("task_read",self.args(cap))
+                self.assertFalse(result.is_error,str(result))
+                self.assertEqual(json.loads(result.content[0].text)["body"],"task for "+cap.agent_id)
+                wrong = await client.call_tool("task_read",{"task_id":b.task_id if cap==a else a.task_id,
+                                                            "capability":cap.token})
+                self.assertTrue(wrong.is_error)
+                self.assertNotIn(cap.token,str(wrong))
+                result = await client.call_tool("task_submit",dict(self.args(cap),kind="result",body="done "+cap.agent_id))
+                self.assertFalse(result.is_error,str(result))
+        self.assertEqual(self.store.collect_result(a.task_id)["body"],"done a")
+        self.assertEqual(self.store.collect_result(b.task_id)["body"],"done b")
+
+    async def test_revocation_and_replay(self):
+        a,b = self.caps
+        async with Client(self.server) as client:
+            self.store.revoke(a.task_id,expected_generation=a.generation)
+            self.assertTrue((await client.call_tool("task_read",self.args(a))).is_error)
+            values=dict(self.args(b),kind="result",body="once")
+            first=await client.call_tool("task_submit",values)
+            again=await client.call_tool("task_submit",values)
+            self.assertEqual(json.loads(first.content[0].text)["status"],"RECORDED")
+            self.assertEqual(json.loads(again.content[0].text)["status"],"ALREADY_RECORDED")
+            self.assertTrue((await client.call_tool("task_submit",dict(values,body="changed"))).is_error)
+
+    def test_untrusted_store_refused(self):
+        with self.assertRaisesRegex(ValueError,"TRUSTED_TASK_CAPABILITY_STORE_REQUIRED"):
+            create_task_capability_mcp(object())

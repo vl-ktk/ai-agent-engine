@@ -68,7 +68,7 @@ jobs:
       - name: Verify actual MCP browser protocol with real SQLite grants
         env:
           AE_WEB18_HTTP_REQUIRED: "1"
-        run: python -m unittest tests.test_browser_chatgpt_mcp tests.test_browser_runtime tests.test_browser_runtime_http tests.test_agent_message_mcp tests.test_ordinary_chat_mcp_session_meta tests.test_browser_runtime_session_hint -v
+        run: python -m unittest tests.test_browser_chatgpt_mcp tests.test_browser_runtime tests.test_browser_runtime_http tests.test_agent_message_mcp tests.test_ordinary_chat_mcp_session_meta tests.test_browser_runtime_session_hint tests.test_task_capability_mcp -v
       - name: Verify MCP private stdio subprocess with synthetic SQLite task
         run: python -m unittest tests.test_browser_chatgpt_stdio -v
       - name: Run real Chromium E2E with synthetic, locally fulfilled pages

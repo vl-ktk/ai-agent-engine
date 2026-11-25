@@ -1,5 +1,6 @@
 """Offline durable task delegation; no ChatGPT account or network."""
 import sqlite3
+from contextlib import closing
 import tempfile
 from pathlib import Path
 from threading import RLock
@@ -107,7 +108,7 @@ class CapabilityTests(unittest.TestCase):
     def test_reopen_persists(self):
         cap=self.issue()
         self.store.submit_result(self.a,cap.token,kind="result",body="persisted")
-        with sqlite3.connect(self.path) as other:
+        with closing(sqlite3.connect(self.path)) as other:
             store=TaskCapabilityStore(AgentMessageBus(other,RLock(),owner_id="owner",project_id="project"),
                                       clock=lambda:self.now)
             self.assertEqual(store.collect_result(self.a)["body"],"persisted")
