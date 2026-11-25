@@ -6,8 +6,8 @@
 - Admin run 45699146187, job 139504337655: ACTIVATED_PASS. All existing tunnels, routes and owner access preserved. Worker opt-in OFF.
 - Real SDK and HTTP fixture passed in run 45697393956. No live ordinary-chat acceptance yet.
 
-## Proposed change (await explicit owner consent)
-One shared worker connector for all agents. Reuse existing gpt2 pilot tunnel rather than create a new tunnel. Preserve owner and gpt1 paths during the pilot. This choice of pilot is a proposed implementation decision, not a user-approved change. No Keycloak, WorkOS, new public listener, paid API, provider credentials, or account/ACL change. No raw secret in chat, Git, CI logs, artifacts or command arguments.
+## Approved change (owner consent received 25.11.2026)
+One shared worker connector for all agents. Reuse existing gpt2 pilot tunnel rather than create a new tunnel. Preserve owner and gpt1 paths during the pilot. Owner explicitly approved one new worker key and reuse of the GPT2 tunnel. No Keycloak, WorkOS, new public listener, paid API, provider credentials, or account/ACL change. No raw secret in chat, Git, CI logs, artifacts or command arguments.
 
 1. Verify active pointers, exact effective service unit, all tunnel service/health states, route fingerprint, DB integrity, owner idle state, main HEAD, and exact pilot config. Stop on drift.
 2. Generate one random independent worker bearer on the host, in a new private mode-0600 file owned by ae-runtime. Do not rotate or overwrite any existing key. Validate distinction from every existing authority locally without exporting values. Stage a private Authorization header file for the tunnel client, keep the original pilot header file unchanged for rollback.
@@ -18,4 +18,4 @@ One shared worker connector for all agents. Reuse existing gpt2 pilot tunnel rat
 7. Independently verify supported activation/input delivery and return receipt; do not treat local fixture, tunnel readiness or tool invocation as evidence of autonomous chat wake. If no supported mechanism, record BLOCKED. Remain at 21/109 until acceptance criteria are met.
 
 ## Approval boundary
-No new worker bearer, access changes or pilot reassignment until owner explicitly approves steps 2–4. Changing provider/plugin permissions or disabling the other owner/legacy connectors requires separate approval. No secrets or live DB contents in the runbook. No production task writes in preflight.
+Owner approved steps 2–4 on 25.11.2026. New local key and GPT2 upstream change only; no broader access changes. Changing provider/plugin permissions or disabling the other owner/legacy connectors requires separate approval. No secrets or live DB contents in the runbook. No production task writes in preflight.
