@@ -29,8 +29,8 @@ class CapabilityMCPTests(unittest.IsolatedAsyncioTestCase):
         sender = MessagePrincipal("owner","project","lead",frozenset({"a","b"}))
         self.caps = []
         for agent in ("a","b"):
-            task = bus.post(sender,recipient_id=agent,kind="task",
-                body="task for "+agent,request_id="request-"+agent)["message_id"]
+            task = self.store.assign(sender,recipient_id=agent,
+                body="task for "+agent,request_id="request-"+agent)["task_id"]
             self.caps.append(self.store.issue(task,agent_id=agent,expected_generation=0))
         self.server = create_task_capability_mcp(self.store)
 

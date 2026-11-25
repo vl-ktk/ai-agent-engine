@@ -7,7 +7,7 @@ from threading import RLock
 from concurrent.futures import ThreadPoolExecutor
 import unittest
 
-from ai_agent_engine.agent_message_bus import AgentMessageBus, MessagePrincipal
+from ai_agent_engine.agent_message_bus import AgentMessageBus, MessagePrincipal, MailboxError
 from ai_agent_engine.task_capabilities import TaskCapabilityStore, CapabilityDenied
 
 
@@ -28,11 +28,83 @@ class CapabilityTests(unittest.TestCase):
         self.b = self.task("agent-1",1)
 
     def task(self, agent, index, kind="task"):
-        return self.bus.post(self.sender,recipient_id=agent,kind=kind,
-            body="synthetic task "+str(index),request_id="request-"+str(index),ttl_seconds=120)["message_id"]
+        if kind!="task":
+            return self.bus.post(self.sender,recipient_id=agent,kind=kind,
+                body="synthetic task "+str(index),request_id="request-"+str(index),ttl_seconds=120)["message_id"]
+        return self.store.assign(self.sender,recipient_id=agent,
+            body="synthetic task "+str(index),request_id="request-"+str(index),ttl_seconds=120)["task_id"]
 
     def issue(self, task=None, agent="agent-0", gen=0, ttl=60):
         return self.store.issue(task or self.a,agent_id=agent,expected_generation=gen,ttl_seconds=ttl)
+
+    def test_reserved_task_never_enters_legacy_queue(self):
+        recipient=MessagePrincipal("owner","project","agent-0",frozenset({"lead"}))
+        cap=self.issue()
+        self.assertEqual(self.bus.inbox(recipient),[])
+        self.assertIsNone(self.db.execute("SELECT message_id FROM ae_agent_messages WHERE message_id=?",(self.a,)).fetchone())
+        with self.assertRaises(MailboxError):
+            self.bus.ack(recipient,message_id=self.a)
+        with self.assertRaises(MailboxError):
+            self.bus.post(recipient,recipient_id="lead",kind="result",body="legacy",
+                          request_id="legacy-reply",in_reply_to=self.a)
+        self.store.submit_result(self.a,cap.token,kind="result",body="done")
+        self.assertEqual(self.bus.inbox(recipient),[])
+        legacy=self.bus.post(self.sender,recipient_id="agent-0",kind="task",body="legacy",
+                             request_id="legacy-task")["message_id"]
+        with self.assertRaisesRegex(CapabilityDenied,"ASSIGNMENT_DENIED"):
+            self.issue(legacy)
+        self.assertEqual(self.bus.inbox(recipient)[0]["message_id"],legacy)
+
+    def test_historical_legacy_result_preserved(self):
+        # Fixture of a result written by the previously deployed store.
+        legacy=self.bus.post(self.sender,recipient_id="agent-0",kind="task",body="legacy",
+                             request_id="old-legacy-task")["message_id"]
+        from hashlib import sha256
+        token="x"*43
+        with self.db:
+            self.db.execute("""INSERT INTO ae_task_capabilities
+                (owner_id,project_id,task_id,agent_id,correlation_id,generation,token_hash,
+                 expires_at,result_kind,result_body,completed_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                ("owner","project",legacy,"agent-0",legacy,1,sha256(token.encode()).digest(),
+                 1060,"result","42",1000))
+        with closing(sqlite3.connect(self.path)) as other:
+            store=TaskCapabilityStore(AgentMessageBus(other,RLock(),owner_id="owner",
+                project_id="project"),clock=lambda:self.now)
+            self.assertEqual(store.collect_result(legacy)["body"],"42")
+            with self.assertRaisesRegex(CapabilityDenied,"CAPABILITY_DENIED"):
+                store.read_task(legacy,token)
+            with self.assertRaisesRegex(CapabilityDenied,"ASSIGNMENT_DENIED"):
+                store.issue(legacy,agent_id="agent-0",expected_generation=1)
+
+    def test_upgrade_refuses_active_legacy_grant_until_expiry(self):
+        from hashlib import sha256
+        legacy=self.bus.post(self.sender,recipient_id="agent-0",kind="task",
+            body="unfinished",request_id="active-legacy-task",ttl_seconds=120)["message_id"]
+        with self.db:
+            self.db.execute("""INSERT INTO ae_task_capabilities
+                (owner_id,project_id,task_id,agent_id,correlation_id,generation,token_hash,expires_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                ("owner","project",legacy,"agent-0",legacy,1,sha256(b"x"*43).digest(),1060))
+        before=self.db.execute("SELECT * FROM ae_task_capabilities").fetchall()
+        with self.assertRaisesRegex(CapabilityDenied,"LEGACY_GRANTS_ACTIVE"):
+            TaskCapabilityStore(self.bus,clock=lambda:self.now)
+        self.assertEqual(self.db.execute("SELECT * FROM ae_task_capabilities").fetchall(),before)
+        self.assertFalse(self.db.in_transaction)
+        self.now=1060
+        store=TaskCapabilityStore(self.bus,clock=lambda:self.now)
+        self.assertIsNone(store.collect_result(legacy))
+        self.assertEqual(self.db.execute("SELECT * FROM ae_task_capabilities").fetchall(),before)
+        new=store.issue(self.a,agent_id="agent-0",expected_generation=0,ttl_seconds=30)
+        self.assertEqual(store.read_task(self.a,new.token)["agent_id"],"agent-0")
+
+    def test_assignment_idempotency(self):
+        again=self.store.assign(self.sender,recipient_id="agent-0",body="synthetic task 0",
+                                request_id="request-0",ttl_seconds=120)
+        self.assertEqual(again,{"task_id":self.a,"status":"ALREADY_RECORDED"})
+        with self.assertRaisesRegex(CapabilityDenied,"IDEMPOTENCY_CONFLICT"):
+            self.store.assign(self.sender,recipient_id="agent-0",body="changed",
+                              request_id="request-0",ttl_seconds=120)
 
     def test_two_tasks_isolated(self):
         a,b=self.issue(),self.issue(self.b,"agent-1")

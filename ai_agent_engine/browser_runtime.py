@@ -511,7 +511,7 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None, 
     register_message_tools(server, bus, principals, bound_agent_id=bound_agent_id)
     if task_capability_store is not None:
         from .task_capability_owner_mcp import register_task_owner_tools
-        register_task_owner_tools(server, task_capability_store)
+        register_task_owner_tools(server, task_capability_store, principals)
     return server
 
 
