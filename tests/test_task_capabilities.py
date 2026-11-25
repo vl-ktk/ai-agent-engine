@@ -55,6 +55,28 @@ class CapabilityTests(unittest.TestCase):
             self.issue(legacy)
         self.assertEqual(self.bus.inbox(recipient)[0]["message_id"],legacy)
 
+    def test_historical_legacy_result_preserved(self):
+        # Fixture of a result written by the previously deployed store.
+        legacy=self.bus.post(self.sender,recipient_id="agent-0",kind="task",body="legacy",
+                             request_id="old-legacy-task")["message_id"]
+        from hashlib import sha256
+        token="x"*43
+        with self.db:
+            self.db.execute("""INSERT INTO ae_task_capabilities
+                (owner_id,project_id,task_id,agent_id,correlation_id,generation,token_hash,
+                 expires_at,result_kind,result_body,completed_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                ("owner","project",legacy,"agent-0",legacy,1,sha256(token.encode()).digest(),
+                 1060,"result","42",1000))
+        with closing(sqlite3.connect(self.path)) as other:
+            store=TaskCapabilityStore(AgentMessageBus(other,RLock(),owner_id="owner",
+                project_id="project"),clock=lambda:self.now)
+            self.assertEqual(store.collect_result(legacy)["body"],"42")
+            with self.assertRaisesRegex(CapabilityDenied,"CAPABILITY_DENIED"):
+                store.read_task(legacy,token)
+            with self.assertRaisesRegex(CapabilityDenied,"ASSIGNMENT_DENIED"):
+                store.issue(legacy,agent_id="agent-0",expected_generation=1)
+
     def test_assignment_idempotency(self):
         again=self.store.assign(self.sender,recipient_id="agent-0",body="synthetic task 0",
                                 request_id="request-0",ttl_seconds=120)
