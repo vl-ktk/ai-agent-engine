@@ -15,6 +15,7 @@ class AgentKeycloakRealmTest(unittest.TestCase):
         realm = build_realm(**inputs)
         self.assertEqual(realm["realm"], "aie-agents")
         self.assertNotIn("users", realm)
+        self.assertEqual(realm["attributes"]["frontendUrl"], inputs["issuer_origin"])
         self.assertFalse(realm["registrationAllowed"])
         self.assertEqual(realm["accessTokenLifespan"], 120)
         resource, client = realm["clients"]
@@ -50,3 +51,8 @@ class AgentKeycloakRealmTest(unittest.TestCase):
     def test_callback_id_specific(self):
         inputs = {**self.options(), "callback": "https://chatgpt.com/connector/oauth/fixture-id_123"}
         self.assertEqual(build_realm(**inputs)["clients"][1]["redirectUris"], [inputs["callback"]])
+
+    def test_public_ip_realm_frontend(self):
+        origin = "https://8.8.8.8"
+        realm = build_realm(**{**self.options(), "issuer_origin": origin})
+        self.assertEqual(realm["attributes"]["frontendUrl"], origin)

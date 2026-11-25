@@ -33,6 +33,8 @@ def build_realm(*, issuer_origin, resource, callback, client_id, client_secret):
     return {
         "realm": "aie-agents", "enabled": True, "sslRequired": "all",
         "registrationAllowed": False, "resetPasswordAllowed": False,
+        # Realm-specific frontend keeps the master realm on its local hostname.
+        "attributes": {"frontendUrl": issuer_origin},
         "accessTokenLifespan": 120,
         "clientScopes": [{
             "name": SCOPE, "protocol": "openid-connect",
