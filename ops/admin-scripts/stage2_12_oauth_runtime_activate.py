@@ -37,7 +37,9 @@ import urllib.request,urllib.error,os
 from ai_agent_engine.browser_runtime import private_file
 state=Path("/var/lib/ai-agent-engine/web18-mcp")
 origin=os.environ["AE_OAUTH_ORIGIN"]
-op=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs): return None
+op=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
 owner=private_file(state/"owner-token").decode("ascii").strip()
 tokens=json.loads(private_file(state/"mailbox-credentials.json"))
 for token in [owner,*tokens.values()]:
@@ -118,8 +120,12 @@ def main():
     base.compare_main()
     # Use the exact source-pinned wheel produced by the admin workflow.
     interpreter = base.stage_new_release(source)
-    base.external([str(interpreter), "-m", "pip", "install", "--disable-pip-version-check",
-                   "PyJWT==2.15.1"], timeout=120)
+    previous_umask = os.umask(0o022)
+    try:
+        base.external([str(interpreter), "-m", "pip", "install", "--disable-pip-version-check",
+                       "PyJWT==2.15.1"], timeout=120)
+    finally:
+        os.umask(previous_umask)
     # Convert verified public issuer JWK to PEM in the new installed runtime.
     # Only public key material crosses this subprocess boundary.
     import subprocess
@@ -133,7 +139,7 @@ def main():
                   public_key_pem=result.stdout.decode("ascii").strip()+"\n",
                   chatgpt_project_id=base.PROJECT_ID), sort_keys=True).encode()+b"\n"
     # Validate startup config using the actual installed wheel as a non-root runtime.
-    result = subprocess.run([str(interpreter),"-I","-c",
+    result = subprocess.run(["/usr/sbin/runuser","-u","ae-runtime","--",str(interpreter),"-I","-c",
         "import sys;from ai_agent_engine.agent_oauth_startup import read_oauth_config;read_oauth_config(sys.stdin.buffer.read())"],
         input=config,capture_output=True,timeout=15,check=False)
     edge.need(result.returncode==0, "OAUTH_CONFIG_VALIDATION_HOLD")
