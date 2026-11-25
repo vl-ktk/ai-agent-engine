@@ -35,11 +35,8 @@ class WorkerCredentialTests(unittest.TestCase):
 class TaskConnectorHTTPTests(unittest.IsolatedAsyncioTestCase):
     async def test_worker_and_owner_routes_and_task_scope(self):
         child = '''
-import json,sys,sqlite3
+import json,sys
 from pathlib import Path
-from threading import RLock
-from ai_agent_engine.agent_message_bus import AgentMessageBus,MessagePrincipal
-from ai_agent_engine.task_capabilities import TaskCapabilityStore
 from ai_agent_engine.browser_runtime import main
 root=Path(sys.argv[1])
 for name in ("db","workspaces","leases"):
@@ -55,24 +52,6 @@ for name,content in (("config",json.dumps(config)),("token","a"*48),
  ("worker-token","b"*48),("mailbox-tokens",json.dumps({"gpt1":"c"*48,"gpt2":"d"*48}))):
  (root/name).write_text(content)
  (root/name).chmod(0o600)
-# Seed only the disposable database and close the fixture writer before runtime.
-from ai_agent_engine.task_db import SQLiteTaskStore
-from ai_agent_engine.task_api import TaskInbox
-from ai_agent_engine.task_assignment import WorkspaceRoot
-inbox=TaskInbox(store=SQLiteTaskStore(str(dbpath)),workspace_root=WorkspaceRoot(root/"workspaces"))
-db=inbox._store._db()
-bus=AgentMessageBus(db,inbox._lock,owner_id="owner",project_id="project")
-store=TaskCapabilityStore(bus)
-sender=MessagePrincipal("owner","project","lead",frozenset({"gpt1","gpt2"}))
-caps=[]
-for agent in ("gpt1","gpt2"):
- task=bus.post(sender,recipient_id=agent,kind="task",body="fixture for "+agent,
-               request_id="request-"+agent)["message_id"]
- c=store.issue(task,agent_id=agent,expected_generation=0)
- caps.append({"task_id":task,"capability":c.token})
-db.close()
-(root/"caps").write_text(json.dumps(caps))
-(root/"caps").chmod(0o600)
 main(["--config",str(root/"config"),"--token-file",str(root/"token"),
  "--mailbox-credentials-file",str(root/"mailbox-tokens"),"--preserve-owner-connector",
  "--task-connector-token-file",str(root/"worker-token")])
@@ -101,7 +80,33 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                     for path,letter in (("/mcp","b"),("/task-mcp","a"),("/task-mcp","c"),
                                         ("/task-mcp","d"),("/task-mcp","x"),("/task-mcp/","b")):
                         self.assertEqual((await http.get(origin+path,headers=headers(letter))).status_code,401)
-                a,b=json.loads((Path(folder)/"caps").read_text())
+                # Use the real authenticated owner interface, not a second
+                # writer or a pre-seeded token file. Only synthetic tasks.
+                caps=[]
+                async with httpx.AsyncClient(headers=headers("a")) as http:
+                    async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as owner:
+                        for sender,recipient in (("gpt2","gpt1"),("gpt1","gpt2")):
+                            queued=await owner.call_tool("message_send",{
+                                "agent_id":sender,"recipient_id":recipient,"kind":"task",
+                                "body":"fixture for "+recipient,"request_id":"task-fixture-"+recipient})
+                            self.assertFalse(queued.is_error)
+                            task=json.loads(queued.content[0].text)["message_id"]
+                            denied=await owner.call_tool("task_delegate",{
+                                "task_id":task,"agent_id":sender,"expected_generation":0})
+                            self.assertTrue(denied.is_error)
+                            granted=await owner.call_tool("task_delegate",{
+                                "task_id":task,"agent_id":recipient,"expected_generation":0})
+                            self.assertFalse(granted.is_error)
+                            cap=json.loads(granted.content[0].text)
+                            caps.append({"task_id":cap["task_id"],"capability":cap["capability"]})
+                a,b=caps
+                # Legacy agent credentials must never gain the owner tools.
+                for letter in ("c","d"):
+                    async with httpx.AsyncClient(headers=headers(letter)) as http:
+                        async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as legacy:
+                            names={t.name for t in (await legacy.list_tools()).tools}
+                            self.assertFalse(names & {"task_delegate","task_revoke","task_collect"})
+                            self.assertTrue((await legacy.call_tool("task_collect",{"task_id":a["task_id"]})).is_error)
                 async with httpx.AsyncClient(headers=headers("b")) as http:
                     async with Client(streamable_http_client(origin+"/task-mcp",http_client=http)) as first, \
                                Client(streamable_http_client(origin+"/task-mcp",http_client=http)) as second:
@@ -121,6 +126,11 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         tools={t.name for t in (await owner.list_tools()).tools}
                         self.assertIn("browser_task_status",tools)
                         self.assertNotIn("task_read",tools)
+                        self.assertTrue({"task_delegate","task_revoke","task_collect"} <= tools)
+                        for cap in (a,b):
+                            result=await owner.call_tool("task_collect",{"task_id":cap["task_id"]})
+                            self.assertFalse(result.is_error)
+                            self.assertEqual(json.loads(result.content[0].text)["result"]["body"],"done")
                         self.assertFalse((await owner.call_tool("browser_task_status",{})).is_error)
             finally:
                 process.terminate()

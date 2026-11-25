@@ -70,7 +70,8 @@ class CredentialMailboxASGI:
         return await selected(scope, receive, send)
 
 
-def create_authenticated_mailbox_http(runtime, *, mailbox_tokens, agent_peers=None, owner_token=None):
+def create_authenticated_mailbox_http(runtime, *, mailbox_tokens, agent_peers=None, owner_token=None,
+                                      task_capability_store=None):
     """Trusted host supplies existing approved credentials; default CLI unchanged.
 
     All MCP apps share runtime.inbox, its SQLite writer, locks and browser gate.
@@ -84,11 +85,14 @@ def create_authenticated_mailbox_http(runtime, *, mailbox_tokens, agent_peers=No
     if owner_token is not None and (type(owner_token) is not str or
             not re.fullmatch(r'[A-Za-z0-9_-]{43,256}', owner_token) or owner_token in tokens.values()):
         raise ValueError('DISTINCT_OWNER_CREDENTIAL_REQUIRED')
+    if task_capability_store is not None and owner_token is None:
+        raise ValueError("OWNER_TASK_CONNECTOR_REQUIRED")
     from starlette.applications import Starlette
     from .browser_runtime import create_owner_runtime_mcp
     apps = {a: create_owner_runtime_mcp(runtime, bound_agent_id=a, agent_peers=peers).streamable_http_app(
                 stateless_http=True, json_response=True) for a in sorted(tokens)}
-    owner_app = None if owner_token is None else create_owner_runtime_mcp(runtime).streamable_http_app(
+    owner_options = {} if task_capability_store is None else {"task_capability_store": task_capability_store}
+    owner_app = None if owner_token is None else create_owner_runtime_mcp(runtime, **owner_options).streamable_http_app(
         stateless_http=True, json_response=True)
 
     @asynccontextmanager

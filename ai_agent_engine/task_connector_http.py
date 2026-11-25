@@ -5,7 +5,6 @@ agent identity. Each operation additionally requires a task capability.
 Owner/legacy credentials must differ. Both MCP surfaces share one writer.
 No public listener, tunnel, new credential or provider action is created.
 """
-from contextlib import AsyncExitStack, asynccontextmanager
 import hashlib
 import hmac
 import re
@@ -66,12 +65,15 @@ class TaskConnectorRouter:
             await self._legacy(scope,receive,send)
 
 
-def attach_task_connector(runtime, legacy_app, *, worker_token, other_tokens):
-    validate_worker_token(worker_token,other_tokens=other_tokens)
+def build_task_store(runtime):
     bus=AgentMessageBus(runtime.inbox._store._db(),runtime.inbox._lock,
         owner_id=runtime.scope.owner_id,project_id=runtime.project_id)
-    store=TaskCapabilityStore(bus)
+    return TaskCapabilityStore(bus)
+
+
+def attach_task_connector(store, legacy_app, *, worker_token, other_tokens):
+    validate_worker_token(worker_token,other_tokens=other_tokens)
     worker=create_task_capability_mcp(store).streamable_http_app(
         stateless_http=True,json_response=True)
     return TaskConnectorRouter(legacy_app,worker,worker_token=worker_token,
-                               other_tokens=other_tokens),store
+                               other_tokens=other_tokens)
