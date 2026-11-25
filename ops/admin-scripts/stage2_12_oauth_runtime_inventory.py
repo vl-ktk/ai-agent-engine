@@ -72,14 +72,22 @@ def main():
     edge.need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
               stat.S_IMODE(info.st_mode) == 0o600, "CLIENT_SECRET_METADATA_HOLD")
     edge.need(not os.path.lexists(STATE / "agent-oauth.json"), "OAUTH_CONFIG_ALREADY_EXISTS")
-    edge.need(all(base.system_active(unit) for unit in (UNIT, base.TUNNEL, "ae-web18-chromium.service",
-              "ae-keycloak.service", "ae-oauth-edge.service")), "RUNTIME_UNIT_HOLD")
+    services = {unit: base.system_active(unit) for unit in (
+        UNIT, base.TUNNEL, "ae-web18-chromium.service", "ae-keycloak.service",
+        "ae-oauth-edge.service", "ae-web18-tunnel-gpt1.service", "ae-web18-tunnel-gpt2.service")}
+    print("OAUTH_RUNTIME_SERVICES " + json.dumps(dict(addon_release=target.split("/")[-1],
+          services=services), sort_keys=True), flush=True)
+    # Chromium is a separate dispatcher prerequisite, not part of the OAuth
+    # mailbox listener. Preserve its state; do not start, stop or attach it.
+    edge.need(all(services[unit] for unit in (UNIT, base.TUNNEL, "ae-keycloak.service",
+              "ae-oauth-edge.service")), "REQUIRED_OAUTH_UNIT_HOLD")
     base.compare_main()
     print("OAUTH_RUNTIME_INVENTORY " + json.dumps(dict(
         addon_release=target.split("/")[-1], exact_legacy_auth_unit=True,
         existing_routes_verified=True, legacy_owner_idle=True, issuer_metadata=True,
         signing_key_unique=True, public_mcp_not_exposed=True, client_secret_private=True,
         oauth_config_absent=True, read_only=True), sort_keys=True), flush=True)
+    return target.split("/")[-1], services, ip, keys[0]
 
 
 if __name__ == "__main__":
