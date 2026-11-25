@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "20261125a1e000000000000000000021",
+  "source_sha": "adfadc49ffff5db1c59b21c5f993858bec44c9f4",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_oauth_issuer_receipt.py",
+  "script_sha256": "3bc597c2bf61dece84559a904e5457fc4552cb84b5fb170c4c692528018ac80c"
+}
