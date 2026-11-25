@@ -24,9 +24,11 @@ import urllib.request
 
 from ai_agent_engine.agent_oauth_resource import JWTAccessVerifier, SCOPE
 from ai_agent_engine.agent_oauth_preflight import inspect_issuer_metadata
+from ai_agent_engine.agent_keycloak_realm import build_realm
 
 CLIENT = "fixture-mcp-client"
 RESOURCE = "https://mcp.example.invalid/mcp"
+CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
 
 
 class Hold(RuntimeError):
@@ -43,53 +45,21 @@ def report(code):
 
 
 def realm(origin, passwords, fixture_secret):
-    return {
-        "realm": "fixture", "enabled": True, "sslRequired": "all",
-        "registrationAllowed": False, "resetPasswordAllowed": False,
-        "accessTokenLifespan": 120,
-        "clientScopes": [{
-            "name": SCOPE, "protocol": "openid-connect",
-            "attributes": {"include.in.token.scope": "true"},
-            "protocolMappers": [{
-                "name": "authenticated-subject", "protocol": "openid-connect",
-                "protocolMapper": "oidc-sub-mapper",
-                "config": {"access.token.claim": "true", "introspection.token.claim": "true"}
-            }, {
-                "name": "resource-audience", "protocol": "openid-connect",
-                "protocolMapper": "oidc-audience-mapper",
-                "config": {"included.client.audience": "fixture-resource",
-                           "access.token.claim": "true", "id.token.claim": "false"}
-            }]
-        }],
-        "clients": [
-            {"clientId": "fixture-resource", "enabled": True, "protocol": "openid-connect",
-             "bearerOnly": True, "standardFlowEnabled": False,
-             "directAccessGrantsEnabled": False, "serviceAccountsEnabled": False,
-             "attributes": {"resource_url": RESOURCE}},
-            {"clientId": CLIENT, "enabled": True, "protocol": "openid-connect",
-             "publicClient": False, "clientAuthenticatorType": "client-secret",
-             "secret": fixture_secret, "standardFlowEnabled": True,
-             "directAccessGrantsEnabled": False, "serviceAccountsEnabled": False,
-             "redirectUris": [origin+"/fixture-callback"],
-             "defaultClientScopes": [SCOPE], "optionalClientScopes": [],
-             "attributes": {"pkce.code.challenge.method": "S256",
-                            "access.token.header.type.rfc9068": "true"},
-             "protocolMappers": [{
-                 "name": "client-id", "protocol": "openid-connect",
-                 "protocolMapper": "oidc-hardcoded-claim-mapper",
-                 "config": {"claim.name": "client_id", "claim.value": CLIENT,
-                            "jsonType.label": "String", "access.token.claim": "true",
-                            "id.token.claim": "false"}
-             }]}
-        ],
-        "users": [{"username": name, "enabled": True, "emailVerified": True,
-                   "firstName": "Fixture", "lastName": name,
-                   "email": name+"@example.invalid",
-                   "requiredActions": [],
-                   "credentials": [{"type": "password", "value": password,
-                                    "temporary": False}]}
-                  for name,password in passwords.items()]
-    }
+    # Exercise the actual deployment builder rather than a duplicate realm.
+    # Only disposable users are added; the exact production-form callback is
+    # intercepted locally and is never contacted.
+    document = build_realm(issuer_origin=origin, resource=RESOURCE,
+                           callback=CALLBACK, client_id=CLIENT,
+                           client_secret=fixture_secret)
+    document["users"] = [
+        {"username": name, "enabled": True, "emailVerified": True,
+         "firstName": "Fixture", "lastName": name,
+         "email": name+"@example.invalid", "requiredActions": [],
+         "credentials": [{"type": "password", "value": password,
+                          "temporary": False}]}
+        for name, password in passwords.items()
+    ]
+    return document
 
 
 class LoginForm(HTMLParser):
@@ -119,9 +89,10 @@ class LocalRedirect(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # Never navigate to any external site or actually invoke the callback.
-        require(newurl.startswith(self.origin+"/"), "REDIRECT_OUTSIDE_FIXTURE")
-        if urllib.parse.urlsplit(newurl).path == "/fixture-callback":
+        target = urllib.parse.urlsplit(newurl)
+        if urllib.parse.urlunsplit((target.scheme, target.netloc, target.path, "", "")) == CALLBACK:
             return None
+        require(newurl.startswith(self.origin+"/"), "REDIRECT_OUTSIDE_FIXTURE")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -145,7 +116,7 @@ def authorize(origin, issuer, context, user, password, *, resource=RESOURCE):
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     state = secrets.token_urlsafe(24)
     fields = {"client_id": CLIENT, "response_type": "code", "scope": "openid "+SCOPE,
-              "redirect_uri": origin+"/fixture-callback", "state": state,
+              "redirect_uri": CALLBACK, "state": state,
               "code_challenge": challenge, "code_challenge_method": "S256",
               "resource": resource}
     auth = issuer+"/protocol/openid-connect/auth?"+urllib.parse.urlencode(fields)
@@ -160,10 +131,11 @@ def authorize(origin, issuer, context, user, password, *, resource=RESOURCE):
     except urllib.error.HTTPError as err:
         require(err.code in (302,303), "LOGIN_HTTP_REJECTED")
         target = err.headers.get("Location","")
-        require(target.startswith(origin+"/fixture-callback?"), "LOGIN_CALLBACK_MISMATCH")
+        require(target.startswith(CALLBACK+"?"), "LOGIN_CALLBACK_MISMATCH")
         params = urllib.parse.parse_qs(urllib.parse.urlsplit(target).query)
         require(params.get("state") == [state] and len(params.get("code",[])) == 1,
                 "LOGIN_CODE_OR_STATE_MISSING")
+        require(params.get("iss") == [issuer], "RFC9207_CALLBACK_ISSUER_MISMATCH")
         return client, params["code"][0], verifier
 
 
@@ -171,7 +143,7 @@ def exchange(client, issuer, origin, code, verifier, fixture_secret, *, resource
     return data_request(client, issuer+"/protocol/openid-connect/token", {
         "grant_type": "authorization_code", "client_id": CLIENT,
         "client_secret": fixture_secret,
-        "redirect_uri": origin+"/fixture-callback", "code": code,
+        "redirect_uri": CALLBACK, "code": code,
         "code_verifier": verifier, "resource": resource})
 
 
@@ -246,7 +218,8 @@ def exercise(home, root):
         sock.bind(("127.0.0.1",0))
         port = sock.getsockname()[1]
     origin = f"https://127.0.0.1:{port}"
-    issuer = origin+"/realms/fixture"
+    issuer = origin+"/realms/aie-agents"
+    master_origin = f"https://localhost:{port}"
     cert, key = root/"cert.pem", root/"key.pem"
     subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes",
         "-keyout",str(key),"-out",str(cert),"-days","1","-subj","/CN=127.0.0.1",
@@ -257,7 +230,7 @@ def exercise(home, root):
     fixture_secret = secrets.token_urlsafe(48)
     imports = home/"data/import"
     imports.mkdir(parents=True,exist_ok=True)
-    config = imports/"fixture-realm.json"
+    config = imports/"aie-agents-realm.json"
     config.write_text(json.dumps(realm(origin,passwords,fixture_secret)),encoding="utf-8")
     config.chmod(0o600)
     env = dict(os.environ)
@@ -266,7 +239,7 @@ def exercise(home, root):
     # The archive is disposable; no privileged install, admin bootstrap or public listener.
     process = subprocess.Popen([str(home/"bin/kc.sh"),"start-dev","--import-realm",
         "--features=resource-indicators","--http-host=127.0.0.1","--http-enabled=false",
-        f"--https-port={port}",f"--hostname={origin}",
+        f"--https-port={port}",f"--hostname={master_origin}",
         f"--https-certificate-file={cert}",f"--https-certificate-key-file={key}"],
         env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     try:
@@ -288,6 +261,11 @@ def exercise(home, root):
         if issues:
             report("METADATA_HOLD_"+",".join(issues))
             raise Hold("ISSUER_METADATA")
+        require(metadata.get("authorization_response_iss_parameter_supported") is True,
+                "RFC9207_METADATA_MISSING")
+        master = data_request(client,origin+"/realms/master/.well-known/openid-configuration")
+        require(master.get("issuer") == master_origin+"/realms/master", "MASTER_HOSTNAME_CHANGED")
+        report("REALM_FRONTEND_AND_MASTER_ISOLATION_PASS")
         report("DISCOVERY_PASS")
         # A wrong PKCE proof must never obtain a token. Use a fresh code for success.
         c,code,v = authorize(origin,issuer,context,"alpha",passwords["alpha"])
@@ -333,6 +311,7 @@ def exercise(home, root):
             report("SIGNED_TOKEN_AND_REFRESH_PASS")
         require(len(set(subjects))==2,"SUBJECT_COLLISION")
         report("TWO_DISTINCT_SUBJECTS_PASS")
+        report("RFC9207_EXACT_CALLBACK_INTERCEPT_PASS")
     finally:
         import signal
         try: os.killpg(process.pid,signal.SIGTERM)
