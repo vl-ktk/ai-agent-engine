@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "6b53fdd608a1441582444e914e5d9bcf",
+  "source_sha": "6b53fdd608a1441582444e914e5d9bcf8dc42fb9",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_isolated_task_activate.py",
+  "script_sha256": "d8da17405aa8376dadb076af161788a3f18db8add98ee9525e1d8569ea7e27e2"
+}
