@@ -1,0 +1,198 @@
+"""Task-scoped delegation over existing durable mailbox assignments.
+
+A capability authorizes only reading one assigned task and recording its
+result. It does not authenticate a chat, authorize browser/owner operations,
+or grant access to an agent's inbox. Issuance/revocation/result collection
+are trusted core operations, not worker tools. No transport activation here.
+"""
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from hashlib import sha256
+import hmac
+import math
+import re
+import secrets
+import sqlite3
+import time
+
+from .agent_message_bus import AgentMessageBus
+
+
+class CapabilityDenied(RuntimeError):
+    """Fixed error categories; no task content or bearer material."""
+
+
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
+_TASK = re.compile(r"msg_[0-9a-f]{32}\Z")
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}\Z")
+_MAX_TTL = 3600
+
+
+@dataclass(frozen=True)
+class TaskCapability:
+    task_id: str
+    agent_id: str
+    generation: int
+    expires_at: float
+    token: str = field(repr=False)
+
+
+class TaskCapabilityStore:
+    def __init__(self, bus: AgentMessageBus, *, clock=time.time):
+        if type(bus) is not AgentMessageBus:
+            raise CapabilityDenied("TRUSTED_MAILBOX_REQUIRED")
+        self._db = bus._db
+        self._lock = bus._lock
+        self._scope = (bus.owner_id, bus.project_id)
+        self._clock = clock
+        with self._transaction():
+            self._db.execute("""CREATE TABLE IF NOT EXISTS ae_task_capabilities (
+                owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+                task_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+                correlation_id TEXT NOT NULL, generation INTEGER NOT NULL,
+                token_hash BLOB NOT NULL, expires_at REAL NOT NULL,
+                revoked INTEGER NOT NULL DEFAULT 0,
+                result_kind TEXT, result_body TEXT, completed_at REAL,
+                PRIMARY KEY(owner_id,project_id,task_id))""")
+
+    @contextmanager
+    def _transaction(self):
+        with self._lock:
+            db = self._db
+            if db.in_transaction:
+                raise CapabilityDenied("WRITER_TRANSACTION_ACTIVE")
+            path = next((r[2] for r in db.execute("PRAGMA database_list") if r[1] == "main"), "")
+            if (not path or db.execute("PRAGMA synchronous").fetchone()[0] < 2
+                    or db.execute("PRAGMA journal_mode").fetchone()[0] not in
+                    ("delete", "truncate", "persist", "wal")):
+                raise CapabilityDenied("DURABLE_WRITER_REQUIRED")
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def _now(self):
+        now = self._clock()
+        if type(now) not in (int, float) or not math.isfinite(now):
+            raise CapabilityDenied("CLOCK_UNAVAILABLE")
+        return now
+
+    @staticmethod
+    def _task_id(task_id):
+        if type(task_id) is not str or not _TASK.fullmatch(task_id):
+            raise CapabilityDenied("CAPABILITY_DENIED")
+
+    def _assignment(self, task_id):
+        return self._db.execute("""SELECT recipient_id,sender_id,kind,body,correlation_id,expires_at
+            FROM ae_agent_messages WHERE owner_id=? AND project_id=? AND message_id=?""",
+            (*self._scope, task_id)).fetchone()
+
+    def _row(self, task_id):
+        return self._db.execute("""SELECT agent_id,correlation_id,generation,token_hash,
+            expires_at,revoked,result_kind,result_body,completed_at
+            FROM ae_task_capabilities WHERE owner_id=? AND project_id=? AND task_id=?""",
+            (*self._scope, task_id)).fetchone()
+
+    def issue(self, task_id, *, agent_id, expected_generation, ttl_seconds=900):
+        """Trusted core only. CAS renewal invalidates the previous bearer."""
+        self._task_id(task_id)
+        if (type(agent_id) is not str or not _ID.fullmatch(agent_id)
+                or type(expected_generation) is not int or expected_generation < 0
+                or type(ttl_seconds) is not int or not 1 <= ttl_seconds <= _MAX_TTL):
+            raise CapabilityDenied("INVALID_ASSIGNMENT")
+        with self._transaction():
+            now = self._now()
+            assignment = self._assignment(task_id)
+            if (assignment is None or assignment[0] != agent_id
+                    or assignment[2] != "task" or assignment[5] <= now):
+                raise CapabilityDenied("ASSIGNMENT_DENIED")
+            row = self._row(task_id)
+            if (0 if row is None else row[2]) != expected_generation:
+                raise CapabilityDenied("GENERATION_CONFLICT")
+            if row is not None and row[6] is not None:
+                raise CapabilityDenied("TASK_ALREADY_COMPLETED")
+            if row is not None and row[:2] != (agent_id, assignment[4]):
+                raise CapabilityDenied("ASSIGNMENT_CHANGED")
+            token = secrets.token_urlsafe(32)
+            generation = expected_generation + 1
+            expires = min(now + ttl_seconds, assignment[5])
+            self._db.execute("""INSERT INTO ae_task_capabilities
+                (owner_id,project_id,task_id,agent_id,correlation_id,generation,token_hash,expires_at)
+                VALUES(?,?,?,?,?,?,?,?)
+                ON CONFLICT(owner_id,project_id,task_id) DO UPDATE SET
+                generation=excluded.generation,token_hash=excluded.token_hash,
+                expires_at=excluded.expires_at,revoked=0""",
+                (*self._scope,task_id,agent_id,assignment[4],generation,
+                 sha256(token.encode("ascii")).digest(),expires))
+            return TaskCapability(task_id,agent_id,generation,expires,token)
+
+    def revoke(self, task_id, *, expected_generation):
+        """Trusted core only. Stale revocation cannot revoke a newer grant."""
+        self._task_id(task_id)
+        if type(expected_generation) is not int or expected_generation < 1:
+            raise CapabilityDenied("GENERATION_CONFLICT")
+        with self._transaction():
+            row = self._row(task_id)
+            if row is None or row[2] != expected_generation:
+                raise CapabilityDenied("GENERATION_CONFLICT")
+            self._db.execute("""UPDATE ae_task_capabilities SET revoked=1
+                WHERE owner_id=? AND project_id=? AND task_id=?""",(*self._scope,task_id))
+
+    def _authorize(self, task_id, token):
+        self._task_id(task_id)
+        if type(token) is not str or not _TOKEN.fullmatch(token):
+            raise CapabilityDenied("CAPABILITY_DENIED")
+        now = self._now()
+        row = self._row(task_id)
+        digest = sha256(token.encode("ascii")).digest()
+        if (row is None or not hmac.compare_digest(digest,row[3])
+                or row[5] or now >= row[4]):
+            raise CapabilityDenied("CAPABILITY_DENIED")
+        assignment = self._assignment(task_id)
+        if (assignment is None or assignment[0] != row[0]
+                or assignment[2] != "task" or assignment[4] != row[1]
+                or assignment[5] <= now):
+            raise CapabilityDenied("CAPABILITY_DENIED")
+        return row, assignment, now
+
+    def read_task(self, task_id, token):
+        with self._transaction():
+            row, assignment, _ = self._authorize(task_id, token)
+            if row[6] is not None:
+                raise CapabilityDenied("TASK_ALREADY_COMPLETED")
+            return {"task_id":task_id,"agent_id":row[0],"project_id":self._scope[1],
+                    "correlation_id":row[1],"body":assignment[3],"expires_at":row[4]}
+
+    def submit_result(self, task_id, token, *, kind, body):
+        if (type(kind) is not str or kind not in ("result","error")
+                or type(body) is not str or not body.strip() or len(body)>8192 or "\x00" in body):
+            raise CapabilityDenied("INVALID_RESULT")
+        try:
+            body.encode("utf-8","strict")
+        except UnicodeError:
+            raise CapabilityDenied("INVALID_RESULT") from None
+        with self._transaction():
+            row, _, now = self._authorize(task_id, token)
+            if row[6] is not None:
+                if row[6:8] != (kind,body):
+                    raise CapabilityDenied("RESULT_CONFLICT")
+                return {"task_id":task_id,"status":"ALREADY_RECORDED"}
+            self._db.execute("""UPDATE ae_task_capabilities
+                SET result_kind=?,result_body=?,completed_at=?
+                WHERE owner_id=? AND project_id=? AND task_id=?""",
+                (kind,body,now,*self._scope,task_id))
+            return {"task_id":task_id,"status":"RECORDED"}
+
+    def collect_result(self, task_id):
+        """Trusted core only. A stored result is not a delivery or chat receipt."""
+        self._task_id(task_id)
+        with self._transaction():
+            row = self._row(task_id)
+            if row is None or row[6] is None:
+                return None
+            return {"task_id":task_id,"agent_id":row[0],"correlation_id":row[1],
+                    "kind":row[6],"body":row[7],"completed_at":row[8]}
