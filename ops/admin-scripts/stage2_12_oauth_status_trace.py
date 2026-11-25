@@ -150,6 +150,7 @@ def main():
     selftest()
     print("AIE_OAUTH_TRACE PRIVACY_SELFTEST_PASS", flush=True)
     RUN.mkdir(mode=0o755)
+    RUN.chmod(0o755)  # The edge DynamicUser must traverse this non-secret directory.
     CAND.write_text(old.replace(site, site + LOG, 1))
     CAND.chmod(0o644)
     helper = RUN / "restore.py"
