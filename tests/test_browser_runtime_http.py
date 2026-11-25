@@ -158,31 +158,30 @@ uvicorn.run(app,host="127.0.0.1",port=int(sys.argv[2]),access_log=False,log_leve
                     process.stderr.close()
 
     async def test_oauth_resource_two_verified_profiles_on_one_mcp(self):
-        # Real SDK HTTP auth with an explicit synthetic verifier, no real IdP.
+        # Real SDK HTTP auth and signed fixture tokens on the existing runtime writer.
         child = """
-import sqlite3,sys,threading,time,uvicorn
-from mcp.server.auth.provider import AccessToken
-from ai_agent_engine.agent_oauth_resource import create_agent_oauth_resource,connection_subject,SCOPE
-from ai_agent_engine.agent_connection_binding import AgentConnectionBindings,VerifiedConnection
+import sys,uvicorn
+from pathlib import Path
+from tests.test_browser_runtime import fixture
+from ai_agent_engine.browser_runtime import create_owner_runtime_mcp,OwnerBearerASGI
+from ai_agent_engine.agent_oauth_host import create_agent_oauth_host_http
+from ai_agent_engine.agent_oauth_resource import JWTAccessVerifier,connection_subject,SCOPE
+from ai_agent_engine.agent_connection_binding import VerifiedConnection
 from ai_agent_engine.chatgpt_web_routes import ChatGPTProjectRouteRegistry,BrowserChatObservation
-from ai_agent_engine.agent_message_bus import AgentMessageBus
-db=sqlite3.connect(sys.argv[1],check_same_thread=False)
-lock=threading.RLock()
+root=Path(sys.argv[1])
+runtime,_=fixture(root)
+db=runtime.inbox._store._db()
+lock=runtime.inbox._lock
 peers={'alpha':frozenset({'beta'}),'beta':frozenset({'alpha'})}
 routes=ChatGPTProjectRouteRegistry(db,lock,owner_id='owner',project_id='project',
     chatgpt_project_id='external',allowed_agents=frozenset(peers))
-bindings=AgentConnectionBindings(routes,agent_peers=peers)
-bus=AgentMessageBus(db,lock,owner_id='owner',project_id='project')
-class FixtureVerifier:
-    issuer='https://issuer.example.invalid'
-    resource='https://mcp.example.invalid/mcp'
-    async def verify_token(self,token):
-        subjects={'fixture-alpha':'profile-a','fixture-beta':'profile-b','fixture-other':'other'}
-        if token not in subjects: return None
-        return AccessToken(token=token,client_id='fixture-client',scopes=[SCOPE],
-            expires_at=int(time.time())+120,resource=self.resource,subject=subjects[token],
-            claims={'iss':self.issuer})
-verifier=FixtureVerifier()
+verifier=JWTAccessVerifier(issuer='https://issuer.example.invalid',
+    resource='https://mcp.example.invalid/mcp',public_key_pem=(root/'public.pem').read_bytes(),
+    client_ids=frozenset({'fixture-client'}))
+legacy=OwnerBearerASGI(create_owner_runtime_mcp(runtime,agent_peers=peers).streamable_http_app(
+    stateless_http=True,json_response=True),'c'*48)
+app,bindings=create_agent_oauth_host_http(runtime,routes=routes,agent_peers=peers,
+    verifier=verifier,legacy_app=legacy)
 for i,(agent,subject) in enumerate((('alpha','profile-a'),('beta','profile-b')),1):
     cid=f'00000000-0000-4000-8000-{i:012d}'
     routes.bind_initial(agent_id=agent,observation=BrowserChatObservation(
@@ -190,17 +189,29 @@ for i,(agent,subject) in enumerate((('alpha','profile-a'),('beta','profile-b')),
     provider,sub=connection_subject(verifier.issuer,subject)
     bindings.approve(agent_id=agent,identity=VerifiedConnection('owner',provider,sub),
         expected_generation=0,expected_route_revision=1)
-server=create_agent_oauth_resource(bindings,bus,verifier=verifier)
-uvicorn.run(server.streamable_http_app(stateless_http=True,json_response=True),
+uvicorn.run(app,
     host='127.0.0.1',port=int(sys.argv[2]),access_log=False,log_level='warning')
 """
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+        key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        def token(agent):
+            now=int(time.time())
+            subject={"alpha":"profile-a","beta":"profile-b","other":"other"}[agent]
+            return jwt.encode(dict(iss="https://issuer.example.invalid",sub=subject,
+                aud="https://mcp.example.invalid/mcp",client_id="fixture-client",
+                iat=now,exp=now+120,jti="fixture-"+agent,scope="agent.mailbox"),
+                key,algorithm="RS256",headers={"typ":"at+jwt"})
         with tempfile.TemporaryDirectory() as folder:
+            (Path(folder)/"public.pem").write_bytes(key.public_key().public_bytes(
+                Encoding.PEM,PublicFormat.SubjectPublicKeyInfo))
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1",0))
                 port=listener.getsockname()[1]
-            process=subprocess.Popen([sys.executable,"-c",child,str(Path(folder)/"fixture.db"),str(port)],
+            process=subprocess.Popen([sys.executable,"-c",child,folder,str(port)],
                 stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-            url=f"http://127.0.0.1:{port}/mcp"
+            url=f"http://127.0.0.1:{port}/agent-oauth/mcp"
             try:
                 async with httpx.AsyncClient(timeout=.5) as http:
                     for _ in range(100):
@@ -213,14 +224,28 @@ uvicorn.run(server.streamable_http_app(stateless_http=True,json_response=True),
                         await asyncio.sleep(.05)
                     else: self.fail("OAuth fixture not ready")
                     self.assertIn("resource_metadata",denied.headers["www-authenticate"])
-                    metadata=await http.get(f"http://127.0.0.1:{port}/.well-known/oauth-protected-resource/mcp")
+                    metadata=await http.get(f"http://127.0.0.1:{port}/agent-oauth/.well-known/oauth-protected-resource/mcp")
                     self.assertEqual(metadata.status_code,200)
                     self.assertEqual(metadata.json()["resource"],"https://mcp.example.invalid/mcp")
                     wrong=await http.get(url,headers={"Authorization":"Bearer invalid"})
                     self.assertEqual(wrong.status_code,401)
+                owner_url=f"http://127.0.0.1:{port}/mcp"
+                async with httpx.AsyncClient(headers={"Authorization":"Bearer "+"c"*48}) as http:
+                    async with Client(streamable_http_client(owner_url,http_client=http)) as owner:
+                        status=await owner.call_tool("browser_task_status",{})
+                        self.assertFalse(status.is_error,str(status))
+                        self.assertEqual(json.loads(status.content[0].text)["mailbox_binding"]["mode"],"SHARED_OWNER")
+                        sent=await owner.call_tool("message_send",dict(agent_id="alpha",recipient_id="beta",
+                            body="synthetic same writer",request_id="oauth-shared-writer-001"))
+                        self.assertFalse(sent.is_error,str(sent))
+                        mid=json.loads(sent.content[0].text)["message_id"]
+                    denied=await http.get(url)
+                    self.assertEqual(denied.status_code,401)
+                async with httpx.AsyncClient(headers={"Authorization":"Bearer "+token("alpha")}) as http:
+                    self.assertEqual((await http.get(owner_url)).status_code,401)
                 profiles=[]
                 for agent in ("alpha","beta","other"):
-                    async with httpx.AsyncClient(headers={"Authorization":"Bearer fixture-"+agent}) as http:
+                    async with httpx.AsyncClient(headers={"Authorization":"Bearer "+token(agent)}) as http:
                         async with Client(streamable_http_client(url,http_client=http)) as client:
                             profile=await client.call_tool("agent_profile",{})
                             if agent=="other":
@@ -239,6 +264,10 @@ uvicorn.run(server.streamable_http_app(stateless_http=True,json_response=True),
                             self.assertIn("CONNECTION_AGENT_DENIED",str(wrong))
                             allowed=await client.call_tool("message_receive",{"agent_id":agent})
                             self.assertFalse(allowed.is_error)
+                            if agent=="beta":
+                                received=await client.call_tool("message_receive",{"agent_id":agent,"message_id":mid})
+                                self.assertFalse(received.is_error,str(received))
+                                self.assertEqual(json.loads(received.content[0].text)["messages"][0]["message_id"],mid)
                 self.assertEqual(len(set(profiles)),2)
             finally:
                 process.terminate()
