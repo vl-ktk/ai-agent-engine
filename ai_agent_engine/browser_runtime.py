@@ -410,7 +410,7 @@ class OwnerBearerASGI:
         return await self.app(scope, receive, send)
 
 
-def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None):
+def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None, task_capability_store=None):
     """Compose one host-selected mailbox on the existing writer.
 
     The authenticated transport host must select the binding, independently
@@ -418,6 +418,13 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None):
     conversation or provide a way to activate one. None preserves the
     existing shared-owner connector; CLI startup remains shared.
     """
+    if task_capability_store is not None:
+        from .task_capabilities import TaskCapabilityStore
+        if (bound_agent_id is not None or type(task_capability_store) is not TaskCapabilityStore
+                or task_capability_store._db is not runtime.inbox._store._db()
+                or task_capability_store._lock is not runtime.inbox._lock
+                or task_capability_store._scope != (runtime.scope.owner_id, runtime.project_id)):
+            raise ValueError("OWNER_TASK_STORE_SCOPE_REQUIRED")
     from .agent_message_binding import host_agent_peers
     peers = host_agent_peers(agent_peers)
     if bound_agent_id is not None and (
@@ -502,6 +509,9 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None):
     principals = {agent: MessagePrincipal(runtime.scope.owner_id, runtime.project_id,
                   agent, peers[agent]) for agent in selected}
     register_message_tools(server, bus, principals, bound_agent_id=bound_agent_id)
+    if task_capability_store is not None:
+        from .task_capability_owner_mcp import register_task_owner_tools
+        register_task_owner_tools(server, task_capability_store)
     return server
 
 
@@ -513,6 +523,7 @@ def main(argv=None):
     parser.add_argument("--mailbox-credentials-file", type=Path, default=None)
     parser.add_argument("--mailbox-agent-peers-file", type=Path, default=None)
     parser.add_argument("--preserve-owner-connector", action="store_true")
+    parser.add_argument("--task-connector-token-file", type=Path, default=None)
     args = parser.parse_args(argv)
     config = json.loads(private_file(args.config))
     required = {"database", "workspaces", "browser_leases", "owner_id",
@@ -543,6 +554,17 @@ def main(argv=None):
                 raise ValueError('owner and mailbox credentials must differ')
         except ValueError:
             raise SystemExit("INVALID_MAILBOX_CREDENTIAL_CONFIGURATION") from None
+    worker_token = None
+    other_tokens = (token, *(credentials or {}).values())
+    if args.task_connector_token_file is not None:
+        from .task_connector_http import validate_worker_token
+        try:
+            worker_token = private_file(args.task_connector_token_file).decode("ascii").strip()
+            validate_worker_token(worker_token, other_tokens=other_tokens)
+            if credentials is not None and not args.preserve_owner_connector:
+                raise ValueError("owner connector required for task delegation")
+        except (OSError, ValueError, UnicodeError):
+            raise SystemExit("INVALID_TASK_CONNECTOR_CREDENTIAL") from None
     policy = BrowserPolicy(tuple(config.get("allowed_hosts", ())),
                            allowed_url_prefixes=tuple(config.get("allowed_url_prefixes", ())),
                            cdp_endpoint=config["cdp_endpoint"])
@@ -564,8 +586,12 @@ def main(argv=None):
                 bind_private_owner_project_chat(runtime, pin_file, allowed_agents=approved_agents)
         except ChatRouteHold:
             raise SystemExit("OWNER_ROUTE_BIND_HOLD") from None
+    task_store = None
+    if worker_token is not None:
+        from .task_connector_http import build_task_store
+        task_store = build_task_store(runtime)
     if args.mailbox_credentials_file is None:
-        server = create_owner_runtime_mcp(runtime)
+        server = create_owner_runtime_mcp(runtime, task_capability_store=task_store)
         app = OwnerBearerASGI(server.streamable_http_app(
             stateless_http=True, json_response=True), token)
     else:
@@ -574,8 +600,13 @@ def main(argv=None):
         # explicit preservation flag and its own distinct credential.
         from .mailbox_http_binding import create_authenticated_mailbox_http
         app = create_authenticated_mailbox_http(runtime, mailbox_tokens=credentials,
-            agent_peers=peers, owner_token=token if args.preserve_owner_connector else None)
+            agent_peers=peers, owner_token=token if args.preserve_owner_connector else None,
+            task_capability_store=task_store)
         del credentials
+    if worker_token is not None:
+        from .task_connector_http import attach_task_connector
+        app = attach_task_connector(task_store, app,
+            worker_token=worker_token, other_tokens=other_tokens)
     import uvicorn
     # Exactly one process. No reload/workers, no public listen, no access log.
     uvicorn.run(app, host="127.0.0.1", port=port,
