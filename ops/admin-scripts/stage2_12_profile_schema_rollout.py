@@ -3,6 +3,7 @@ Keep Keycloak, Caddy, core, grants, credentials, routes and Chromium unchanged.
 No model turns, owner credential reads or new user sessions. Roll back on failure.
 """
 import hashlib
+from datetime import datetime, timezone
 import importlib.util
 import json
 import os
@@ -76,7 +77,7 @@ def main():
     paths=(auth.UNIT_PATH,edge.CONF/"Caddyfile",STATE/"config.json",STATE/"agent-oauth.json")
     def fixed_state():
         return (os.readlink(ROOT/"current"),tuple(hashlib.sha256(p.read_bytes()).hexdigest() for p in paths),
-                rollout.fingerprint(),tuple(base.system_active(u) for u in SERVICES if u!=UNIT))
+                rollout.fingerprint(),tuple(base.system_active(u) for u in SERVICES if u!=UNIT and u not in TUNNELS))
     need(os.readlink(APP/"current")=="releases/"+OLD,"ADDON_RELEASE_HOLD")
     need(os.readlink(ROOT/"current")=="releases/"+CORE,"CORE_RELEASE_HOLD")
     need(all(base.system_active(u) for u in (UNIT,"ae-controller.service","ae-backup.timer","ae-keycloak.service","ae-oauth-edge.service")),"SERVICE_BASELINE_HOLD")
@@ -86,6 +87,35 @@ def main():
     base.compare_main()
     base.mcp_idle(old_python)
     public_checks()
+    # Prior accepted profile setup required all three tunnels active. The failed
+    # rollout stopped their Requires= MCP dependency; restore only the enabled
+    # units with an inactive transition in that specific failed attempt.
+    start=datetime(2026,11,25,14,38,53,tzinfo=timezone.utc).timestamp()
+    end=datetime(2026,11,25,14,39,6,tzinfo=timezone.utc).timestamp()
+    def unit_value(unit, field):
+        return base.external(["/usr/bin/systemctl","show",unit,"--property="+field,"--value"],timeout=12).decode().strip()
+    observed={u:base.system_active(u) for u in TUNNELS}
+    report("PRE_RECOVERY "+json.dumps({"addon_old":True,"mcp_active":True,"tunnels":observed},sort_keys=True))
+    for unit in TUNNELS:
+        if observed[unit]:
+            continue
+        need(unit_value(unit,"ActiveState")=="inactive" and unit_value(unit,"UnitFileState")=="enabled",
+             "TUNNEL_NOT_PRIOR_ENABLED_INACTIVE_HOLD")
+        stamp=unit_value(unit,"InactiveEnterTimestamp")
+        epoch=int(base.external(["/usr/bin/date","-d",stamp,"+%s"],timeout=10).decode().strip())
+        need(start<=epoch<=end,"TUNNEL_STOP_NOT_FROM_FAILED_ROLLOUT_HOLD")
+        dependencies=unit_value(unit,"Requires").split()
+        need(UNIT in dependencies,"TUNNEL_DEPENDENCY_CHANGED_HOLD")
+    def restore_tunnels():
+        for unit,port in zip(TUNNELS,(9382,9383,9384)):
+            if not base.system_active(unit):
+                ctl("start",unit)
+            tunnel.ready(port,attempts=45)
+            need(base.system_active(unit),"TUNNEL_RESTORE_HOLD")
+    base.compare_main()
+    restore_tunnels()
+    need(fixed_state()==before,"RECOVERY_BASELINE_HOLD")
+    report("ALL_THREE_EXISTING_TUNNELS_READY")
     schema(old_python,False)
     report("BASELINE_OLD_DEFECT_CONFIRMED")
     # Bind exact tested package files, not merely a version string.
@@ -113,8 +143,8 @@ def main():
         need(legacy.strip()==b"MAILBOX_AUTH_LOCAL_3_PASS","LEGACY_AUTH_HOLD")
         public_checks()
         for unit,port in zip(TUNNELS,(9382,9383,9384)):
-            if base.system_active(unit):
-                tunnel.ready(port,attempts=20)
+            need(base.system_active(unit),"TUNNEL_STATE_HOLD")
+            tunnel.ready(port,attempts=20)
         need(fixed_state()==before,"BASELINE_CHANGED_HOLD")
     base.compare_main()
     base.mcp_idle(old_python)
@@ -128,6 +158,7 @@ def main():
         rollout.swap(source)
         switched=True
         ctl("start",UNIT)
+        restore_tunnels()
         checks(interpreter)
         schema(interpreter,True)
         base.compare_main()
@@ -141,6 +172,7 @@ def main():
             if switched:
                 rollout.swap(OLD)
             ctl("start",UNIT)
+            restore_tunnels()
             checks(old_python)
             report("ROLLBACK_OLD_ADDON_RESTORED")
         raise
