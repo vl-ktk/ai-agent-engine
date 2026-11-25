@@ -15,3 +15,6 @@ Owner explicitly requested one-time display through the authenticated Netcup SCP
 
 
 Client-secret display live run #45621461045 SUCCESS, owner confirmed screen and reached actual Keycloak sign-in via ChatGPT plugin creation. OAuth callback/token exchange not yet confirmed. Owner asked where to get gpt1 password; prepared same bounded SCP display, reading existing profile file, showing only gpt1, no credential changes. Candidate pending live verification. Source rollback 8c2f09eabe8b06ce314bdb4172f592ecab9a917f.
+
+
+25.11.2026: GPT1 password display job #45624528747 SUCCESS; owner attempted actual OAuth, ChatGPT returned connection verification failed after redirect; plugin installed but authenticated connection not confirmed. Prepared read-only redacted journal/metadata diagnostic; no credential changes, no redeploy. Need distinguish token exchange failure from MCP/profile verification. Prior source 80cce9d3e50378d1ce13dd55e45df730cd97a4eb.
