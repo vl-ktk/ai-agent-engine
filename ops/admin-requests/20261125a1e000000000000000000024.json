@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "20261125a1e000000000000000000024",
+  "source_sha": "adb3b8ee114c683aed9abc9ee9f21df18a53eda7",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_retire_keycloak_phase1.py",
+  "script_sha256": "a598eb81798b5888e3658979e2bf177120f74eccefafbe17b1e76f8626129fe7"
+}
