@@ -9,3 +9,6 @@ Owner requested assistance with the existing Netcup console, 25.11.2026. Prepare
 
 
 Console handoff result: Netcup admin #45601133034 completed, 2200 tests OK (65 skipped), root job reached HOLD_EXISTING_CONSOLE_NOT_UNLOCKED_ROOT. No secret displayed; no authentication or service changes. Do not repeat job until an existing local root session is unlocked, or owner uses their authenticated terminal directly. ChatGPT connection still requires owner-side UI confirmation. Source rollback 665f8c08faf0b8faf6e9fa2bc1c04c6759b092e8.
+
+
+Owner explicitly requested one-time display through the authenticated Netcup SCP Screen without guest shell login. Second prior run #45609039502: 2200 tests OK (65 skipped), HOLD_EXISTING_CONSOLE_NOT_UNLOCKED_ROOT. New candidate uses a separate unallocated root-controlled VT8, no shell, no account changes, no network, no value in logs, checks kernel text buffer before read/display, bounded 600 seconds and screen clear/return; other authorized provider console viewers could see it. Existing graphical browser untouched. Candidate pending live acceptance. Source rollback b560e2f26775cbdc9daa6d88146f482c10b69632.
