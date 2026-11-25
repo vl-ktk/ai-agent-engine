@@ -11,7 +11,7 @@ import time
 
 
 def check_drain(path, direction, *, now=None):
-    if direction not in ("upgrade", "rollback"):
+    if direction not in ("upgrade", "rollback", "rollback_before_ingress"):
         raise ValueError("INVALID_TRANSITION")
     now = time.time() if now is None else now
     if type(now) not in (int, float) or not math.isfinite(now):
@@ -41,6 +41,8 @@ def check_drain(path, direction, *, now=None):
                 raise RuntimeError("LEGACY_GRANTS_ACTIVE")
         else:
             if not assignments:
+                if direction == "rollback_before_ingress":
+                    return  # startup did not create the new table; ingress stayed closed
                 raise RuntimeError("ASSIGNMENT_SCHEMA_HOLD")
             # Include unissued and revoked assignments: the new store can still
             # issue them. Only completed or expired tasks may be left behind.
@@ -57,6 +59,7 @@ def switch(*, old, new, stop, start_local, start_ingress, current, swap,
     """Only the pinned pointer changes. Never restore an old database snapshot."""
     if old == new or current() != old:
         raise RuntimeError("ADDON_BASELINE_HOLD")
+    ingress_attempted = False
     try:
         stop()
         stopped_check()
@@ -66,6 +69,7 @@ def switch(*, old, new, stop, start_local, start_ingress, current, swap,
         swap(new)
         start_local()
         verify_local(new)
+        ingress_attempted = True
         start_ingress()
         verify_ingress(new)
     except Exception:
@@ -76,11 +80,16 @@ def switch(*, old, new, stop, start_local, start_ingress, current, swap,
         stopped_check()
         if target == new:
             try:
-                drain("rollback")
+                drain("rollback" if ingress_attempted else "rollback_before_ingress")
             except Exception:
                 # Keep the new source when downgrade safety is uncertain.
-                start_local()
-                start_ingress()
+                try:
+                    start_local()
+                    verify_local(new)
+                    start_ingress()
+                    verify_ingress(new)
+                except Exception:
+                    stop()
                 raise RuntimeError("ROLLBACK_BLOCKED_NEW_SOURCE_RETAINED") from None
             if current() != new:
                 raise RuntimeError("ADDON_DRIFT")

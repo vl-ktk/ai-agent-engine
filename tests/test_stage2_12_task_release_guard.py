@@ -93,6 +93,15 @@ class DrainTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"ASSIGNMENT_SCHEMA_HOLD"):
             self.check("rollback")
 
+    def test_no_new_schema_before_ingress_can_rollback(self):
+        self.check("rollback_before_ingress")
+
+    def test_new_tasks_block_even_before_ingress(self):
+        self.assignments()
+        self.assign("new")
+        with self.assertRaisesRegex(RuntimeError,"NEW_ASSIGNMENTS_PENDING"):
+            self.check("rollback_before_ingress")
+
     def test_missing_database_not_created(self):
         p=self.path.with_name("missing.sqlite")
         with self.assertRaisesRegex(RuntimeError,"TASK_DB_HOLD"):
@@ -142,7 +151,7 @@ class SwitchTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"local failure"):
             self.run_switch(fail_local=True)
         self.assertEqual(self.pointer,"old")
-        self.assertLess(self.events.index(("drain","rollback")),
+        self.assertLess(self.events.index(("drain","rollback_before_ingress")),
                         self.events.index(("swap","old")))
 
     def test_pending_new_tasks_prevent_rollback(self):
@@ -150,4 +159,5 @@ class SwitchTests(unittest.TestCase):
             self.run_switch(fail_ingress=True,block="rollback")
         self.assertEqual(self.pointer,"new")
         self.assertNotIn(("swap","old"),self.events)
-        self.assertEqual(self.events[-2:],["start-local","start-ingress"])
+        self.assertEqual(self.events[-1],"stop")
+        self.assertEqual(self.events.count(("local","new")),2)

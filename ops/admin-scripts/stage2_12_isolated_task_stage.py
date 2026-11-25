@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 
 CORE="0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 OLD="d5e41e4ed45e4e5809b9116144762e961abc68f7"
@@ -15,6 +16,7 @@ VERSION="0.3.55a0"
 ROOT=Path("/opt/ai-agent-engine")
 APP=ROOT/"web18-mcp"
 STATE=Path("/var/lib/ai-agent-engine/web18-mcp")
+RECEIPT=APP/"staged-isolated-task-release.json"
 
 
 def helper(name):
@@ -77,6 +79,7 @@ def main():
             tunnel.ready(port,attempts=5)
     base.compare_main()
     verify_live()
+    need(not RECEIPT.exists() and not RECEIPT.is_symlink(),"STAGE_RECEIPT_EXISTS")
     base.compare_main()
     staged=base.stage_new_release(source)
     out=base.external([str(staged),"-I","-c",
@@ -87,6 +90,12 @@ def main():
     need(out.strip().decode()==VERSION,"STAGED_VERSION_HOLD")
     base.compare_main()
     verify_live()
+    # Root-only receipt binds the later activation to this reviewed wheel SHA.
+    fd=os.open(RECEIPT,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,"w",encoding="utf-8") as f:
+        json.dump({"source":source,"version":VERSION,"old":OLD,"core":CORE},f,sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
     print("ISOLATED_TASK_STAGE "+json.dumps({
         "status":"STAGED_PASS","version":VERSION,"source":source,
         "active_addon":OLD,"rollback":OLD,"activated":False,
