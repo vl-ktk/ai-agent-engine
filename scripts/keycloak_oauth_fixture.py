@@ -110,12 +110,12 @@ def data_request(client, url, fields=None):
     return json.loads(data)
 
 
-def authorize(origin, issuer, context, user, password, *, resource=RESOURCE):
+def authorize(origin, issuer, context, user, password, *, resource=RESOURCE, scope="openid "+SCOPE):
     client = opener(origin, context)
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     state = secrets.token_urlsafe(24)
-    fields = {"client_id": CLIENT, "response_type": "code", "scope": "openid "+SCOPE,
+    fields = {"client_id": CLIENT, "response_type": "code", "scope": scope,
               "redirect_uri": CALLBACK, "state": state,
               "code_challenge": challenge, "code_challenge_method": "S256",
               "resource": resource}
@@ -284,7 +284,7 @@ def exercise(home, root):
         jwks = data_request(client,metadata["jwks_uri"])["keys"]
         subjects = []
         for name,password in passwords.items():
-            c,code,v = authorize(origin,issuer,context,name,password)
+            c,code,v = authorize(origin,issuer,context,name,password,scope=SCOPE)
             token_data = exchange(c,issuer,origin,code,v,fixture_secret)
             token = token_data["access_token"]
             header = jwt.get_unverified_header(token)
