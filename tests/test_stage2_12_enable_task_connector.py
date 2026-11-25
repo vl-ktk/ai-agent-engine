@@ -18,6 +18,13 @@ class WorkerActivationTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 mod.desired_config(value,raw)
 
+    def test_unmanaged_polling_preserved(self):
+        raw=b"cloudflared:\n  managed: false\n"+mod.URL_OLD+mod.HEADER_OLD
+        actual=mod.desired_config(raw,raw)
+        self.assertEqual(actual,b"cloudflared:\n  managed: false\n"+mod.URL_NEW+mod.HEADER_NEW)
+        with self.assertRaises(RuntimeError):
+            mod.desired_config(raw,raw.replace(b"managed: false",b"managed: true"))
+
     def test_unit_exact_flag(self):
         self.assertEqual(mod.desired_unit(b"ExecStart=fixture\n","ExecStart=fixture"),
                          ("ExecStart=fixture"+mod.FLAG+"\n").encode())

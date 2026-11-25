@@ -170,9 +170,15 @@ def main():
     raw=auth.unit_bytes(auth.UNIT_PATH)
     desired=desired_unit(raw,auth.AUTH_EXEC)
     cfg=read(CONFIG)
-    next_cfg=desired_config(cfg,tunnel.config("gpt2"))
     raw1=read(STATE/"tunnel-gpt1/config.yaml")
     raw_owner=read(STATE/"tunnel/config.yaml")
+    # The previously approved pilot polling migration changed managed:true
+    # to managed:false. Reconstruct that exact baseline, not arbitrary YAML.
+    polling=helper("stage2_12_pilot_polling")
+    expected=polling.candidate(tunnel.config("gpt2"),tunnel.config("gpt2"),raw_owner)
+    need(raw1==polling.candidate(tunnel.config("gpt1"),tunnel.config("gpt1"),raw_owner),
+         "GPT1_CONFIG_DRIFT")
+    next_cfg=desired_config(cfg,expected)
     main_cfg=read(STATE/"config.json")
     routes=rollout.fingerprint()
     before={u:base.system_active(u) for u in KEEP}
