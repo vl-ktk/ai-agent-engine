@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "20261125164800000000000000000001",
+  "source_sha": "0aaa709b60173dc752951143badb7617ebab4245",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_profile_schema_rollout.py",
+  "script_sha256": "84aab7136bb4bbd30720cabff5fd7b4f2cb2ace333c8b691f17afb6badecad73"
+}
