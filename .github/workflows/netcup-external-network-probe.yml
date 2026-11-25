@@ -109,3 +109,55 @@ jobs:
           else:
               raise SystemExit("EXTERNAL_TCP443_NOT_VERIFIED")
           PY
+
+  oauth-public:
+    if: github.repository == 'vl-ktk/ai-agent-engine' && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Verify public TLS and OAuth discovery without credentials
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import ssl
+          import urllib.request
+          import urllib.error
+
+          origin = "https://62.83.131.128"
+          issuer = origin + "/realms/aie-agents"
+          resource = origin + "/mcp"
+          paths = {
+              "oidc": "/realms/aie-agents/.well-known/openid-configuration",
+              "rfc8414": "/.well-known/oauth-authorization-server/realms/aie-agents",
+              "resource": "/.well-known/oauth-protected-resource/mcp",
+          }
+          report = {}
+          for name, path in paths.items():
+              try:
+                  with urllib.request.urlopen(origin + path, timeout=8, context=ssl.create_default_context()) as response:
+                      doc = json.load(response)
+                      status = response.status
+                  report[name] = {
+                      "status": status,
+                      "issuer_match": doc.get("authorization_servers") == [issuer] if name == "resource" else doc.get("issuer") == issuer,
+                  }
+                  if name == "resource":
+                      report[name]["resource_match"] = doc.get("resource") == resource
+                  else:
+                      report[name]["pkce"] = "S256" in doc.get("code_challenge_methods_supported", [])
+                      report[name]["rfc9207"] = doc.get("authorization_response_iss_parameter_supported") is True
+              except urllib.error.HTTPError as e:
+                  report[name] = {"status": e.code}
+              except Exception as e:
+                  report[name] = {"failure": type(e).__name__, "tls_error": isinstance(getattr(e, "reason", None), ssl.SSLError)}
+          req = urllib.request.Request(resource, data=b'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"public-probe","version":"1"}}}', headers={"Content-Type":"application/json", "Accept":"application/json, text/event-stream"})
+          try:
+              with urllib.request.urlopen(req, timeout=8, context=ssl.create_default_context()) as response:
+                  report["mcp"] = {"status": response.status}
+          except urllib.error.HTTPError as e:
+              report["mcp"] = {"status": e.code, "resource_metadata_match": origin + paths["resource"] in e.headers.get("WWW-Authenticate", "")}
+          except Exception as e:
+              report["mcp"] = {"failure": type(e).__name__}
+          print("AIE_EXTERNAL_OAUTH " + json.dumps(report, sort_keys=True), flush=True)
+          PY
