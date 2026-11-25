@@ -513,6 +513,7 @@ def main(argv=None):
     parser.add_argument("--mailbox-credentials-file", type=Path, default=None)
     parser.add_argument("--mailbox-agent-peers-file", type=Path, default=None)
     parser.add_argument("--preserve-owner-connector", action="store_true")
+    parser.add_argument("--task-connector-token-file", type=Path, default=None)
     args = parser.parse_args(argv)
     config = json.loads(private_file(args.config))
     required = {"database", "workspaces", "browser_leases", "owner_id",
@@ -543,6 +544,15 @@ def main(argv=None):
                 raise ValueError('owner and mailbox credentials must differ')
         except ValueError:
             raise SystemExit("INVALID_MAILBOX_CREDENTIAL_CONFIGURATION") from None
+    worker_token = None
+    other_tokens = (token, *(credentials or {}).values())
+    if args.task_connector_token_file is not None:
+        from .task_connector_http import validate_worker_token
+        try:
+            worker_token = private_file(args.task_connector_token_file).decode("ascii").strip()
+            validate_worker_token(worker_token, other_tokens=other_tokens)
+        except (OSError, ValueError, UnicodeError):
+            raise SystemExit("INVALID_TASK_CONNECTOR_CREDENTIAL") from None
     policy = BrowserPolicy(tuple(config.get("allowed_hosts", ())),
                            allowed_url_prefixes=tuple(config.get("allowed_url_prefixes", ())),
                            cdp_endpoint=config["cdp_endpoint"])
@@ -576,6 +586,10 @@ def main(argv=None):
         app = create_authenticated_mailbox_http(runtime, mailbox_tokens=credentials,
             agent_peers=peers, owner_token=token if args.preserve_owner_connector else None)
         del credentials
+    if worker_token is not None:
+        from .task_connector_http import attach_task_connector
+        app, _task_capabilities = attach_task_connector(runtime, app,
+            worker_token=worker_token, other_tokens=other_tokens)
     import uvicorn
     # Exactly one process. No reload/workers, no public listen, no access log.
     uvicorn.run(app, host="127.0.0.1", port=port,
