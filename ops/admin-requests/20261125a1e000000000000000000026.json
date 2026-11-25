@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "20261125a1e000000000000000000026",
+  "source_sha": "d5e41e4ed45e4e5809b9116144762e961abc68f7",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_task_connector_stage.py",
+  "script_sha256": "7738b21863c594cb03bceb56b7219e83e1ffcb103388c5cca739bd402ae8a4a2"
+}
