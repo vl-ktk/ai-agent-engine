@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "20261125131000000000000000000001",
+  "source_sha": "5336eeab4976b8f174bd99d8ece834f1381fdb37",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_owner_console_secret.py",
+  "script_sha256": "18b25534c90dd1cbbd9ae0eb77d0fe6c357deff21ae65cc935824a96607f08fa"
+}
