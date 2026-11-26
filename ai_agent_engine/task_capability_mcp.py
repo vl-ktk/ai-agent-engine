@@ -43,4 +43,6 @@ def create_task_capability_mcp(store):
 
     from .native_ui_activation_probe import register_activation_probe
     register_activation_probe(server)
+    from .native_ui_lifecycle_probe import register_lifecycle_probe
+    register_lifecycle_probe(server)
     return server

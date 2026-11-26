@@ -43,7 +43,7 @@ class CapabilityMCPTests(unittest.IsolatedAsyncioTestCase):
         async with Client(self.server) as first, Client(self.server) as second:
             for client in (first,second):
                 tools = (await client.list_tools()).tools
-                self.assertEqual({t.name for t in tools},{"task_read","task_submit","render_activation_probe"})
+                self.assertEqual({t.name for t in tools},{"task_read","task_submit","render_activation_probe","render_panel_lifecycle_probe","sample_panel_lifecycle"})
                 self.assertNotIn("agent_id",str([t.input_schema for t in tools]))
             for client,cap in ((first,a),(second,b)):
                 result = await client.call_tool("task_read",self.args(cap))
@@ -73,6 +73,26 @@ class CapabilityMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("ui/message",HTML)
             self.assertIn("event.isTrusted",HTML)
             self.assertIn("send:true",HTML)
+            self.assertNotIn("fetch(",HTML)
+
+    async def test_lifecycle_probe_is_read_only_and_fixed(self):
+        from ai_agent_engine.native_ui_lifecycle_probe import URI, HTML, MARKER
+        async with Client(self.server) as client:
+            tools = {t.name:t for t in (await client.list_tools()).tools}
+            self.assertIn(URI,str(tools["render_panel_lifecycle_probe"]))
+            sample = tools["sample_panel_lifecycle"]
+            self.assertIn("visibility",str(sample))
+            self.assertIn("app",str(sample))
+            self.assertFalse(sample.input_schema.get("properties"))
+            result = await client.call_tool("sample_panel_lifecycle",{})
+            self.assertFalse(result.is_error,str(result))
+            value = json.loads(result.content[0].text)
+            self.assertEqual(value["marker"],MARKER)
+            self.assertIsInstance(value["server_unix_ms"],int)
+            self.assertIn("sample_panel_lifecycle",str(await client.read_resource(URI)))
+            self.assertIn("event.isTrusted",HTML)
+            self.assertIn("[0, 10000, 30000]",HTML)
+            self.assertNotIn("ui/message",HTML)
             self.assertNotIn("fetch(",HTML)
 
     async def test_revocation_and_replay(self):
