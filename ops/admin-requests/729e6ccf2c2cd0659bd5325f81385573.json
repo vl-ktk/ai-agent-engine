@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "729e6ccf2c2cd0659bd5325f81385573",
+  "source_sha": "729e6ccf2c2cd0659bd5325f8138557346996405",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_configured_registry_stage.py",
+  "script_sha256": "d8b5b72fa2db145b5babfb33eadf858bce4ab9c62fb31dd37e5a377414659227"
+}
