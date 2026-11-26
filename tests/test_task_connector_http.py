@@ -126,7 +126,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         tools={t.name for t in (await owner.list_tools()).tools}
                         self.assertIn("browser_task_status",tools)
                         self.assertNotIn("task_read",tools)
-                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect"} <= tools)
+                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","browser_open_registered_chat"} <= tools)
                         for cap in (a,b):
                             result=await owner.call_tool("task_collect",{"task_id":cap["task_id"]})
                             self.assertFalse(result.is_error)

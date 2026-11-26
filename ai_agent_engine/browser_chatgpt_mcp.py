@@ -60,10 +60,9 @@ class BrowserMCPBridge:
         return self._tools
 
     def _call(self, name: str, values: dict[str, object]):
-        from mcp.types import CallToolResult, ImageContent, TextContent
-
         tools = self._session()
         if name == "browser_observe":
+            from mcp.types import CallToolResult, ImageContent, TextContent
             if self._last_frame is not None:
                 tools.discard_visual_observation(self._last_frame)
                 self._last_frame = None
