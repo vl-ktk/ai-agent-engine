@@ -200,7 +200,10 @@ class DispatchTests(unittest.TestCase):
         d = CapabilityDispatcher(self.store,self.routes,port)
         def inspect():
             return inspect_agent_exchange(d,root)
+        from ai_agent_engine.task_exchange_state import inspect_owner_exchange
+        principals={"gpt1":self.sender,"gpt2":reverse}
         self.assertEqual(inspect().phase,"DISPATCH_PLANNING")
+        self.assertEqual(inspect_owner_exchange(self.store,principals,root),inspect())
         self.assertEqual(port.calls,0)
         d.dispatch(DispatchApproval(root,"gpt1",1))
         snapshot = inspect()
@@ -227,6 +230,10 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual((final.phase,final.execution_task_id,final.return_task_id),
                              ("COMPLETE",execution,returned))
             self.assertEqual(other.calls,0)
+            self.assertEqual(inspect_owner_exchange(store,principals,root),final)
+            from ai_agent_engine.task_capabilities import CapabilityDenied
+            with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_SOURCE_DENIED"):
+                inspect_owner_exchange(store,{"gpt1":self.sender},root)
 
     def test_exchange_snapshot_holds_unknown_send_and_manual_grant(self):
         from ai_agent_engine.task_exchange_state import inspect_agent_exchange

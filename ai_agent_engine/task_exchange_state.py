@@ -7,7 +7,8 @@ grant, reserves a task, or retries a send. Exact approvals remain external.
 from dataclasses import dataclass
 import json
 
-from .task_capabilities import CapabilityDenied
+from .task_capabilities import CapabilityDenied, TaskCapabilityStore
+from .agent_message_bus import MessagePrincipal
 from .task_capability_dispatch import CapabilityDispatcher
 from .task_agent_proposal import _object
 from .task_correlated_return import result_digest
@@ -34,7 +35,22 @@ def inspect_agent_exchange(dispatcher, planning_task_id):
     """
     if type(dispatcher) is not CapabilityDispatcher:
         raise CapabilityDenied("TRUSTED_DISPATCH_HOST_REQUIRED")
-    store = dispatcher._store
+    return _inspect_stored_exchange(dispatcher._store,
+                                    dispatcher._routes._allowed, planning_task_id)
+
+
+def inspect_owner_exchange(store, principals, planning_task_id):
+    """Trusted owner MCP inspection, without constructing an activation port."""
+    if (type(store) is not TaskCapabilityStore or type(principals) is not dict
+            or not principals or any(type(p) is not MessagePrincipal
+            or p.agent_id != agent or (p.owner_id,p.project_id) != store._scope
+            for agent,p in principals.items())):
+        raise CapabilityDenied("TRUSTED_EXCHANGE_SCOPE_REQUIRED")
+    return _inspect_stored_exchange(store, frozenset(principals), planning_task_id,
+                                    principals=principals)
+
+
+def _inspect_stored_exchange(store, allowed, planning_task_id, *, principals=None):
     store._task_id(planning_task_id)
     with store._transaction():
         root = store._assignment(planning_task_id)
@@ -46,10 +62,13 @@ def inspect_agent_exchange(dispatcher, planning_task_id):
         peer = plan["recipient_id"]
         if (plan["type"] != "agent_task_planning"
                 or not plan["objective"].strip() or peer == planner
-                or planner not in dispatcher._routes._allowed
-                or peer not in dispatcher._routes._allowed):
+                or planner not in allowed or peer not in allowed
+                or (principals is not None and (peer not in principals[planner].allowed_peers
+                    or planner not in principals[peer].allowed_peers))):
             raise CapabilityDenied("EXCHANGE_SOURCE_DENIED")
         execution = returned = None
+        dispatch_table = store._db.execute("""SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='ae_capability_dispatch'""").fetchone() is not None
 
         def state(phase, task=None, recipient=None, digest=None, reason=None):
             return ExchangeState(phase, planning_task_id, execution, returned,
@@ -58,7 +77,10 @@ def inspect_agent_exchange(dispatcher, planning_task_id):
         def inspect_task(task, recipient, label):
             assignment = store._assignment(task)
             grant = store._row(task)
-            entry = dispatcher._entry(task)
+            entry = store._db.execute("""SELECT recipient_id,route_revision,generation,
+                attempt_id,status FROM ae_capability_dispatch
+                WHERE owner_id=? AND project_id=? AND task_id=?""",
+                (*store._scope,task)).fetchone() if dispatch_table else None
             if assignment is None or assignment[0] != recipient:
                 return state("HOLD", task, recipient, reason="ASSIGNMENT_CHANGED"), None
             if entry is not None and (grant is None or entry[0] != recipient
