@@ -38,12 +38,12 @@ class CapabilityMCPTests(unittest.IsolatedAsyncioTestCase):
     def args(cap):
         return {"task_id":cap.task_id,"capability":cap.token}
 
-    async def test_only_two_tools_and_two_isolated_clients(self):
+    async def test_task_tools_probe_and_two_isolated_clients(self):
         a,b = self.caps
         async with Client(self.server) as first, Client(self.server) as second:
             for client in (first,second):
                 tools = (await client.list_tools()).tools
-                self.assertEqual({t.name for t in tools},{"task_read","task_submit"})
+                self.assertEqual({t.name for t in tools},{"task_read","task_submit","render_activation_probe"})
                 self.assertNotIn("agent_id",str([t.input_schema for t in tools]))
             for client,cap in ((first,a),(second,b)):
                 result = await client.call_tool("task_read",self.args(cap))
@@ -57,6 +57,23 @@ class CapabilityMCPTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(result.is_error,str(result))
         self.assertEqual(self.store.collect_result(a.task_id)["body"],"done a")
         self.assertEqual(self.store.collect_result(b.task_id)["body"],"done b")
+
+    async def test_probe_is_fixed_and_has_ui_resource(self):
+        from ai_agent_engine.native_ui_activation_probe import URI, HTML, MESSAGE
+        async with Client(self.server) as client:
+            tool=next(t for t in (await client.list_tools()).tools
+                      if t.name=="render_activation_probe")
+            self.assertIn(URI,str(tool))
+            self.assertFalse(tool.input_schema.get("properties"))
+            result=await client.call_tool("render_activation_probe",{})
+            self.assertFalse(result.is_error,str(result))
+            self.assertIn("no message has been sent",str(result))
+            resource=await client.read_resource(URI)
+            self.assertIn(MESSAGE,str(resource))
+            self.assertIn("ui/message",HTML)
+            self.assertIn("event.isTrusted",HTML)
+            self.assertIn("send:true",HTML)
+            self.assertNotIn("fetch(",HTML)
 
     async def test_revocation_and_replay(self):
         a,b = self.caps

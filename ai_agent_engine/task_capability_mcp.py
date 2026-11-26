@@ -41,4 +41,6 @@ def create_task_capability_mcp(store):
         """Record one result or error. Exact replay is idempotent."""
         return invoke(store.submit_result, task_id, capability, kind=kind, body=body)
 
+    from .native_ui_activation_probe import register_activation_probe
+    register_activation_probe(server)
     return server
