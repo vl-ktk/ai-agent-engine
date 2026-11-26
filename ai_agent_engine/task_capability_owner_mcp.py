@@ -9,6 +9,8 @@ from .task_capabilities import TaskCapabilityStore, CapabilityDenied
 from .agent_message_bus import MessagePrincipal
 from .task_correlated_return import reserve_correlated_return, result_digest
 from .task_agent_proposal import reserve_agent_proposal
+from .task_exchange_state import inspect_owner_exchange, advance_owner_exchange
+from dataclasses import asdict
 
 
 def register_task_owner_tools(server, store, principals):
@@ -104,3 +106,28 @@ def register_task_owner_tools(server, store, principals):
         return invoke(reserve_agent_proposal, store, principal,
                       parent_task_id=parent_task_id, expected_recipient_id=recipient_id,
                       approved_result_digest=approved_result_digest, ttl_seconds=ttl_seconds)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def task_exchange_status(planning_task_id: str):
+        """Owner only: recover current phase and next action of one proposal exchange.
+
+        Read-only; no approval, dispatch, task creation or retry. The returned
+        digest identifies a result requiring review, not an authorization.
+        No capability, browser route or task body is returned.
+        """
+        return asdict(invoke(inspect_owner_exchange, store, principals, planning_task_id))
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                             idempotentHint=True, openWorldHint=False))
+    async def task_exchange_advance(planning_task_id: str, expected_phase: str,
+                                    approved_result_digest: str, ttl_seconds: int=900):
+        """Owner only: reserve the next exact approved exchange step and read back state.
+
+        Accepts APPROVE_PROPOSAL or APPROVE_RETURN. The trusted caller must
+        approve the actual stored result digest. Derives both agent IDs
+        from durable records. A stale phase is rejected without a new task.
+        No browser activation or grant issuance.
+        """
+        return asdict(invoke(advance_owner_exchange, store, principals, planning_task_id,
+                      expected_phase=expected_phase, approved_result_digest=approved_result_digest,
+                      ttl_seconds=ttl_seconds))

@@ -106,6 +106,16 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                             "request_id":"task-proposal-fixture"})
                         self.assertFalse(plan.is_error)
                         plan_id=json.loads(plan.content[0].text)["task_id"]
+                        state=await owner.call_tool("task_exchange_status",{"planning_task_id":plan_id})
+                        self.assertFalse(state.is_error,str(state))
+                        snapshot=json.loads(state.content[0].text)
+                        self.assertEqual(snapshot["phase"],"DISPATCH_PLANNING")
+                        self.assertEqual(snapshot["next_task_id"],plan_id)
+                        self.assertNotIn("capability",snapshot)
+                        denied=await owner.call_tool("task_exchange_advance",{
+                            "planning_task_id":plan_id,"expected_phase":"APPROVE_PROPOSAL",
+                            "approved_result_digest":"0"*64})
+                        self.assertTrue(denied.is_error)
                         grant=await owner.call_tool("task_delegate",{
                             "task_id":plan_id,"agent_id":"gpt1","expected_generation":0})
                         self.assertFalse(grant.is_error)
@@ -117,7 +127,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                     async with httpx.AsyncClient(headers=headers(letter)) as http:
                         async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as legacy:
                             names={t.name for t in (await legacy.list_tools()).tools}
-                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","browser_rotate_registered_chat","browser_dispatch_capability_task"})
+                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","browser_rotate_registered_chat","browser_dispatch_capability_task"})
                             self.assertTrue((await legacy.call_tool("task_collect",{"task_id":a["task_id"]})).is_error)
                             self.assertTrue((await legacy.call_tool("task_reserve_return",{
                                 "parent_task_id":a["task_id"],"agent_id":"gpt1","recipient_id":"gpt2",
@@ -142,6 +152,11 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                                 "approved_result_digest":"0"*64})).is_error)
                             done=await client.call_tool("task_submit",dict(cap,kind="result",body="done"))
                             self.assertFalse(done.is_error)
+                        self.assertTrue((await first.call_tool("task_exchange_status",
+                            {"planning_task_id":plan_id})).is_error)
+                        self.assertTrue((await first.call_tool("task_exchange_advance",{
+                            "planning_task_id":plan_id,"expected_phase":"APPROVE_PROPOSAL",
+                            "approved_result_digest":"0"*64})).is_error)
                         plan_read=await first.call_tool("task_read",plan_cap)
                         self.assertFalse(plan_read.is_error)
                         self.assertEqual(json.loads(plan_read.content[0].text)["agent_id"],"gpt1")
@@ -158,8 +173,8 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         tools={t.name for t in (await owner.list_tools()).tools}
                         self.assertIn("browser_task_status",tools)
                         self.assertNotIn("task_read",tools)
-                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
-                        self.assertEqual(len(tools),36)
+                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
+                        self.assertEqual(len(tools),38)
                         denied=await owner.call_tool("browser_dispatch_capability_task",{
                             "task_id":a["task_id"],"recipient_id":"gpt1",
                             "expected_revision":1,"operation_id":"dispatch-idle-01"})
@@ -193,6 +208,15 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         self.assertFalse(grant.is_error)
                         cap=json.loads(grant.content[0].text)
                         reverse_cap={"task_id":cap["task_id"],"capability":cap["capability"]}
+                        state=await owner.call_tool("task_exchange_status",{"planning_task_id":plan_id})
+                        self.assertFalse(state.is_error,str(state))
+                        snapshot=json.loads(state.content[0].text)
+                        self.assertEqual((snapshot["phase"],snapshot["reason"]),
+                                         ("HOLD","UNTRACKED_RECEIPT"))
+                        denied=await owner.call_tool("task_exchange_advance",{
+                            "planning_task_id":plan_id,"expected_phase":"APPROVE_PROPOSAL",
+                            "approved_result_digest":"0"*64})
+                        self.assertTrue(denied.is_error)
                         plan_receipt=await owner.call_tool("task_collect",{"task_id":plan_id})
                         self.assertFalse(plan_receipt.is_error)
                         plan_result=json.loads(plan_receipt.content[0].text)

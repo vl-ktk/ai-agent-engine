@@ -169,3 +169,107 @@ class DispatchTests(unittest.TestCase):
             d.dispatch(self.approval)
         self.assertIsNone(self.store._row(self.task))
         self.assertEqual(p.calls,0)
+
+    def test_exchange_snapshot_recovers_each_step_without_sending(self):
+        from ai_agent_engine.task_exchange_state import (
+            inspect_agent_exchange, advance_owner_exchange)
+        from ai_agent_engine.task_capabilities import CapabilityDenied
+
+        reverse = MessagePrincipal("owner","project","gpt2",frozenset({"gpt1"}))
+        root = self.store.assign(reverse, recipient_id="gpt1",
+            body=json.dumps({"type":"agent_task_planning","recipient_id":"gpt2",
+                             "objective":"create a test"}),request_id="exchange-root-01")["task_id"]
+
+        class ProposalPort:
+            def __init__(self, store):
+                self.store, self.calls = store, 0
+            def activate(self, request):
+                self.calls += 1
+                task = request.approval.task_id
+                body = json.loads(self.store.read_task(task,request.grant.token)["body"])
+                if body["type"] == "agent_task_planning":
+                    result = json.dumps({"type":"agent_task_proposal","recipient_id":"gpt2",
+                                         "task":"Calculate 7*8"})
+                elif body["type"] == "approved_agent_task":
+                    result = "56"
+                else:
+                    result = "ACK: "+body["in_reply_to"]
+                self.store.submit_result(task,request.grant.token,kind="result",body=result)
+                return ActivationReceipt(request.attempt_id,SendStatus.SUBMITTED)
+
+        port = ProposalPort(self.store)
+        d = CapabilityDispatcher(self.store,self.routes,port)
+        def inspect():
+            return inspect_agent_exchange(d,root)
+        from ai_agent_engine.task_exchange_state import inspect_owner_exchange
+        principals={"gpt1":self.sender,"gpt2":reverse}
+        self.assertEqual(inspect().phase,"DISPATCH_PLANNING")
+        self.assertEqual(inspect_owner_exchange(self.store,principals,root),inspect())
+        self.assertEqual(port.calls,0)
+        d.dispatch(DispatchApproval(root,"gpt1",1))
+        snapshot = inspect()
+        self.assertEqual(snapshot.phase,"APPROVE_PROPOSAL")
+        self.assertEqual(snapshot.result_digest,result_digest(self.store.collect_result(root)))
+        def advance(phase, digest):
+            return advance_owner_exchange(self.store,principals,root,
+                expected_phase=phase,approved_result_digest=digest)
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_APPROVAL_CHANGED"):
+            advance("APPROVE_PROPOSAL","0"*64)
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_STEP_CHANGED"):
+            advance("APPROVE_RETURN",snapshot.result_digest)
+        next_state=advance("APPROVE_PROPOSAL",snapshot.result_digest)
+        execution=next_state.execution_task_id
+        self.assertEqual(next_state.phase,"DISPATCH_EXECUTION")
+        self.assertEqual(next_state.next_task_id,execution)
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_STEP_CHANGED"):
+            advance("APPROVE_PROPOSAL",snapshot.result_digest)
+        self.assertEqual(port.calls,1)
+        self.assertEqual(inspect().phase,"DISPATCH_EXECUTION")
+        d.dispatch(DispatchApproval(execution,"gpt2",1))
+        snapshot = inspect()
+        self.assertEqual(snapshot.phase,"APPROVE_RETURN")
+        self.assertEqual(snapshot.execution_task_id,execution)
+        next_state=advance("APPROVE_RETURN",snapshot.result_digest)
+        returned=next_state.return_task_id
+        self.assertEqual(next_state.phase,"DISPATCH_RETURN")
+        self.assertEqual(next_state.next_task_id,returned)
+        self.assertEqual(port.calls,2)
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_STEP_CHANGED"):
+            advance("APPROVE_RETURN",snapshot.result_digest)
+        self.assertEqual(inspect().phase,"DISPATCH_RETURN")
+        d.dispatch(DispatchApproval(returned,"gpt1",1))
+        self.assertEqual(inspect().phase,"COMPLETE")
+        self.assertEqual(port.calls,3)
+        with closing(sqlite3.connect(self.path)) as db:
+            store,routes=self.fixture(db,RLock())
+            other=ProposalPort(store)
+            recovered=CapabilityDispatcher(store,routes,other)
+            final=inspect_agent_exchange(recovered,root)
+            self.assertEqual((final.phase,final.execution_task_id,final.return_task_id),
+                             ("COMPLETE",execution,returned))
+            self.assertEqual(other.calls,0)
+            self.assertEqual(inspect_owner_exchange(store,principals,root),final)
+            with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_STEP_CHANGED"):
+                advance_owner_exchange(store,principals,root,expected_phase="APPROVE_RETURN",
+                    approved_result_digest=snapshot.result_digest)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ae_task_assignments").fetchone()[0],4)
+            with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_SOURCE_DENIED"):
+                inspect_owner_exchange(store,{"gpt1":self.sender},root)
+
+    def test_exchange_snapshot_holds_unknown_send_and_manual_grant(self):
+        from ai_agent_engine.task_exchange_state import inspect_agent_exchange
+        reverse=MessagePrincipal("owner","project","gpt2",frozenset({"gpt1"}))
+        body=json.dumps({"type":"agent_task_planning","recipient_id":"gpt2","objective":"test"})
+        root=self.store.assign(reverse,recipient_id="gpt1",body=body,
+                               request_id="exchange-unknown-01")["task_id"]
+        p=SyntheticPort(self.store,mode="unknown")
+        d=CapabilityDispatcher(self.store,self.routes,p)
+        d.dispatch(DispatchApproval(root,"gpt1",1))
+        for _ in range(2):
+            snapshot=inspect_agent_exchange(d,root)
+            self.assertEqual((snapshot.phase,snapshot.reason),("HOLD","UNKNOWN_SEND"))
+        self.assertEqual(p.calls,1)
+        root=self.store.assign(reverse,recipient_id="gpt1",body=body,
+                               request_id="exchange-manual-01")["task_id"]
+        self.store.issue(root,agent_id="gpt1",expected_generation=0)
+        self.assertEqual(inspect_agent_exchange(d,root).reason,"UNTRACKED_GRANT")
