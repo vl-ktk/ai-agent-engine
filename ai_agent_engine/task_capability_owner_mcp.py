@@ -175,3 +175,8 @@ def register_task_owner_tools(server, store, principals):
     async def task_chain_status(chain_id: str):
         """Owner only: read durable chain state and correlated completed cycles."""
         return invoke(chain.status,chain_id)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def panel_lifecycle_status():
+        """Owner only: read bounded diagnostic samples; no chat identity or task content."""
+        return store.panel_lifecycle_journal.status()

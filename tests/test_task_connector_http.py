@@ -162,7 +162,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                     async with httpx.AsyncClient(headers=headers(letter)) as http:
                         async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as legacy:
                             names={t.name for t in (await legacy.list_tools()).tools}
-                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","task_exchange_admit","task_chain_admit","task_chain_status","browser_rotate_registered_chat","browser_dispatch_capability_task"})
+                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","task_exchange_admit","task_chain_admit","task_chain_status","panel_lifecycle_status","browser_rotate_registered_chat","browser_dispatch_capability_task"})
                             self.assertTrue((await legacy.call_tool("task_collect",{"task_id":a["task_id"]})).is_error)
                             self.assertTrue((await legacy.call_tool("task_reserve_return",{
                                 "parent_task_id":a["task_id"],"agent_id":"gpt1","recipient_id":"gpt2",
@@ -180,6 +180,9 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                             sample=await client.call_tool("sample_panel_lifecycle",{})
                             self.assertFalse(sample.is_error,str(sample))
                             self.assertEqual(json.loads(sample.content[0].text)["marker"],"AIE_PANEL_SAMPLE")
+                            diagnostic=await client.call_tool("sample_panel_lifecycle",{"run_id":("a" if agent=="gpt1" else "b")*32,"sequence":1,"visibility":"visible"})
+                            self.assertFalse(diagnostic.is_error,str(diagnostic))
+                            self.assertTrue((await client.call_tool("panel_lifecycle_status",{})).is_error)
                             read=await client.call_tool("task_read",cap)
                             self.assertFalse(read.is_error)
                             self.assertEqual(json.loads(read.content[0].text)["agent_id"],agent)
@@ -226,7 +229,12 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         self.assertNotIn("task_read",tools)
                         self.assertNotIn("render_activation_probe",tools)
                         self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","task_exchange_admit","task_chain_admit","task_chain_status","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
-                        self.assertEqual(len(tools),41)
+                        self.assertEqual(len(tools),42)
+                        diagnostic=await owner.call_tool("panel_lifecycle_status",{})
+                        self.assertFalse(diagnostic.is_error,str(diagnostic))
+                        report=json.loads(diagnostic.content[0].text)
+                        self.assertEqual({x["run_id"] for x in report["runs"]},{"a"*32,"b"*32})
+                        self.assertFalse(report["identity_verified"])
                         chain_check=await owner.call_tool("task_chain_status",{"chain_id":chain_id})
                         self.assertFalse(chain_check.is_error)
                         snapshot_chain=json.loads(chain_check.content[0].text)

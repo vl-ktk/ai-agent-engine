@@ -49,6 +49,8 @@ class TaskCapabilityStore:
         self._clock = clock
         # A process-local wake hint only. Durable result rows are authoritative.
         self.result_ready = Event()
+        from .panel_lifecycle_journal import PanelLifecycleJournal
+        self.panel_lifecycle_journal = PanelLifecycleJournal()
         with self._transaction():
             self._db.execute("""CREATE TABLE IF NOT EXISTS ae_task_capabilities (
                 owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
