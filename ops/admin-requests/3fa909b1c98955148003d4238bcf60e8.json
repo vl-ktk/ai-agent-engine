@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "3fa909b1c98955148003d4238bcf60e8",
+  "source_sha": "3fa909b1c98955148003d4238bcf60e83061c237",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_native_ui_probe_stage.py",
+  "script_sha256": "83f422f8d43495513a110d0c5d8162477066d4d4416a8197a0c1d39aa80421fb"
+}
