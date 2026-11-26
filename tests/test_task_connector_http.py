@@ -4,6 +4,8 @@ All credentials are disposable test fixtures. No provider or external network.
 """
 import asyncio
 import json
+from hashlib import sha256
+import time
 import os
 from pathlib import Path
 import socket
@@ -99,10 +101,11 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                             self.assertFalse(granted.is_error)
                             cap=json.loads(granted.content[0].text)
                             caps.append({"task_id":cap["task_id"],"capability":cap["capability"]})
+                        plan_body=json.dumps({"type":"agent_task_planning",
+                                "recipient_id":"gpt2","objective":"Design a test exercise"})
                         plan=await owner.call_tool("task_assign",{
                             "agent_id":"gpt2","recipient_id":"gpt1",
-                            "body":json.dumps({"type":"agent_task_planning",
-                                "recipient_id":"gpt2","objective":"Design a test exercise"}),
+                            "body":plan_body,
                             "request_id":"task-proposal-fixture"})
                         self.assertFalse(plan.is_error)
                         plan_id=json.loads(plan.content[0].text)["task_id"]
@@ -112,6 +115,17 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         self.assertEqual(snapshot["phase"],"DISPATCH_PLANNING")
                         self.assertEqual(snapshot["next_task_id"],plan_id)
                         self.assertNotIn("capability",snapshot)
+                        admission={"planning_task_id":plan_id,
+                            "planning_body_sha256":sha256(plan_body.encode()).hexdigest(),
+                            "planner_id":"gpt1","executor_id":"gpt2",
+                            "planner_route_revision":1,"executor_route_revision":1,
+                            "approved_task":"Calculate 29 * 17.","expires_at":time.time()+800}
+                        admitted=await owner.call_tool("task_exchange_admit",admission)
+                        self.assertFalse(admitted.is_error,str(admitted))
+                        self.assertEqual(json.loads(admitted.content[0].text)["status"],"RECORDED")
+                        denied=await owner.call_tool("task_exchange_admit",
+                            dict(admission,approved_task="Different task"))
+                        self.assertTrue(denied.is_error)
                         denied=await owner.call_tool("task_exchange_advance",{
                             "planning_task_id":plan_id,"expected_phase":"APPROVE_PROPOSAL",
                             "approved_result_digest":"0"*64})
@@ -127,7 +141,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                     async with httpx.AsyncClient(headers=headers(letter)) as http:
                         async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as legacy:
                             names={t.name for t in (await legacy.list_tools()).tools}
-                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","browser_rotate_registered_chat","browser_dispatch_capability_task"})
+                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","task_exchange_admit","browser_rotate_registered_chat","browser_dispatch_capability_task"})
                             self.assertTrue((await legacy.call_tool("task_collect",{"task_id":a["task_id"]})).is_error)
                             self.assertTrue((await legacy.call_tool("task_reserve_return",{
                                 "parent_task_id":a["task_id"],"agent_id":"gpt1","recipient_id":"gpt2",
@@ -157,6 +171,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         self.assertTrue((await first.call_tool("task_exchange_advance",{
                             "planning_task_id":plan_id,"expected_phase":"APPROVE_PROPOSAL",
                             "approved_result_digest":"0"*64})).is_error)
+                        self.assertTrue((await first.call_tool("task_exchange_admit",admission)).is_error)
                         plan_read=await first.call_tool("task_read",plan_cap)
                         self.assertFalse(plan_read.is_error)
                         self.assertEqual(json.loads(plan_read.content[0].text)["agent_id"],"gpt1")
@@ -173,8 +188,8 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         tools={t.name for t in (await owner.list_tools()).tools}
                         self.assertIn("browser_task_status",tools)
                         self.assertNotIn("task_read",tools)
-                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
-                        self.assertEqual(len(tools),38)
+                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","task_exchange_admit","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
+                        self.assertEqual(len(tools),39)
                         denied=await owner.call_tool("browser_dispatch_capability_task",{
                             "task_id":a["task_id"],"recipient_id":"gpt1",
                             "expected_revision":1,"operation_id":"dispatch-idle-01"})
