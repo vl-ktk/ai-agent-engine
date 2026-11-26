@@ -58,16 +58,47 @@ def helper():
 
 
 def fingerprint():
-    with closing(sqlite3.connect('file:'+str(STATE/'tasks.sqlite')+'?mode=ro',uri=True,timeout=5)) as db:
+    """Fingerprint all registered agents and their complete route histories.
+
+    A rotation retains the preceding row. The number of rows is therefore
+    neither the number of agents nor a valid deployment prerequisite.
+    Read a consistent snapshot; never change routes, credentials or data.
+    """
+    with closing(sqlite3.connect((STATE/'tasks.sqlite').resolve().as_uri()+'?mode=ro',
+                                 uri=True,timeout=5)) as db:
         db.execute('PRAGMA query_only=ON')
-        if db.execute('PRAGMA quick_check').fetchone()[0] != 'ok':
+        db.execute('BEGIN')
+        if db.execute('PRAGMA quick_check').fetchone()!=('ok',):
             raise RuntimeError('OWNER_DB_INTEGRITY_HOLD')
-        rows=db.execute('''SELECT * FROM ae_chatgpt_routes WHERE owner_id=? AND project_id=?
-            ORDER BY agent_id''',('vl-ktk','ai-agent-engine')).fetchall()
-        agents=db.execute('''SELECT agent_id FROM ae_chatgpt_routes WHERE owner_id=? AND project_id=?
-            ORDER BY agent_id''',('vl-ktk','ai-agent-engine')).fetchall()
-        if agents != [('gpt1',),('gpt2',)]:
-            raise RuntimeError('OWNER_TWO_ROUTES_REQUIRED')
+        rows=db.execute('''SELECT owner_id,project_id,agent_id,chatgpt_project_id,
+            conversation_id,direct_url,revision,predecessor_id,rotation_key,created_at
+            FROM ae_chatgpt_routes WHERE owner_id=? AND project_id=?
+            ORDER BY agent_id,revision''',('vl-ktk','ai-agent-engine')).fetchall()
+        if not rows:
+            raise RuntimeError('OWNER_ROUTES_REQUIRED')
+        latest={}
+        conversations=set()
+        rotation_keys=set()
+        for row in rows:
+            _,_,agent,project,conversation,url,revision,predecessor,key,_=row
+            previous=latest.get(agent)
+            if (not isinstance(agent,str) or not agent
+                    or not isinstance(project,str) or not project
+                    or not isinstance(conversation,str) or not conversation
+                    or not isinstance(url,str) or not url
+                    or type(revision) is not int or conversation in conversations):
+                raise RuntimeError('OWNER_ROUTE_HISTORY_HOLD')
+            if previous is None:
+                if revision!=1 or predecessor is not None or key is not None:
+                    raise RuntimeError('OWNER_ROUTE_HISTORY_HOLD')
+            elif (project!=previous[0] or revision!=previous[2]+1
+                    or predecessor!=previous[1] or not isinstance(key,str)
+                    or not key or (agent,key) in rotation_keys):
+                raise RuntimeError('OWNER_ROUTE_HISTORY_HOLD')
+            if key is not None:
+                rotation_keys.add((agent,key))
+            conversations.add(conversation)
+            latest[agent]=(project,conversation,revision)
         return sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()
 
 
