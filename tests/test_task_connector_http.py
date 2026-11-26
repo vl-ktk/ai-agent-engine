@@ -101,6 +101,26 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                             self.assertFalse(granted.is_error)
                             cap=json.loads(granted.content[0].text)
                             caps.append({"task_id":cap["task_id"],"capability":cap["capability"]})
+                        chain_args={"request_id":"http-chain-fixture","planner_id":"gpt1",
+                            "executor_id":"gpt2","objective":"Calculate synthetic sum and mean.",
+                            "max_cycles":2}
+                        admitted_chain=await owner.call_tool("task_chain_admit",chain_args)
+                        self.assertFalse(admitted_chain.is_error,str(admitted_chain))
+                        chain_state=json.loads(admitted_chain.content[0].text)
+                        chain_id=chain_state["chain_id"]
+                        self.assertEqual(chain_state["phase"],"DISPATCH_PLANNING")
+                        self.assertEqual(chain_state["recipient_id"],"gpt1")
+                        self.assertNotIn("capability",chain_state)
+                        replay=await owner.call_tool("task_chain_admit",chain_args)
+                        self.assertFalse(replay.is_error)
+                        self.assertEqual(json.loads(replay.content[0].text),chain_state)
+                        self.assertTrue((await owner.call_tool("task_chain_admit",
+                            dict(chain_args,objective="Different objective"))).is_error)
+                        chain_cap_response=await owner.call_tool("task_delegate",{
+                            "task_id":chain_state["next_task_id"],"agent_id":"gpt1","expected_generation":0})
+                        self.assertFalse(chain_cap_response.is_error)
+                        chain_grant=json.loads(chain_cap_response.content[0].text)
+                        chain_cap={"task_id":chain_grant["task_id"],"capability":chain_grant["capability"]}
                         plan_body=json.dumps({"type":"agent_task_planning",
                                 "recipient_id":"gpt2","objective":"Design a test exercise"})
                         plan=await owner.call_tool("task_assign",{
@@ -141,7 +161,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                     async with httpx.AsyncClient(headers=headers(letter)) as http:
                         async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as legacy:
                             names={t.name for t in (await legacy.list_tools()).tools}
-                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","task_exchange_admit","browser_rotate_registered_chat","browser_dispatch_capability_task"})
+                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","task_exchange_admit","task_chain_admit","task_chain_status","browser_rotate_registered_chat","browser_dispatch_capability_task"})
                             self.assertTrue((await legacy.call_tool("task_collect",{"task_id":a["task_id"]})).is_error)
                             self.assertTrue((await legacy.call_tool("task_reserve_return",{
                                 "parent_task_id":a["task_id"],"agent_id":"gpt1","recipient_id":"gpt2",
@@ -172,6 +192,14 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                             "planning_task_id":plan_id,"expected_phase":"APPROVE_PROPOSAL",
                             "approved_result_digest":"0"*64})).is_error)
                         self.assertTrue((await first.call_tool("task_exchange_admit",admission)).is_error)
+                        self.assertTrue((await first.call_tool("task_chain_admit",chain_args)).is_error)
+                        self.assertTrue((await first.call_tool("task_chain_status",{"chain_id":chain_id})).is_error)
+                        chain_read=await first.call_tool("task_read",chain_cap)
+                        self.assertFalse(chain_read.is_error)
+                        self.assertIn("Calculate synthetic sum and mean.",
+                                      json.loads(chain_read.content[0].text)["body"])
+                        self.assertFalse((await first.call_tool("task_submit",dict(chain_cap,kind="result",
+                            body=json.dumps({"type":"agent_task_proposal","recipient_id":"gpt2","task":"Sum values"})))).is_error)
                         plan_read=await first.call_tool("task_read",plan_cap)
                         self.assertFalse(plan_read.is_error)
                         self.assertEqual(json.loads(plan_read.content[0].text)["agent_id"],"gpt1")
@@ -188,8 +216,13 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         tools={t.name for t in (await owner.list_tools()).tools}
                         self.assertIn("browser_task_status",tools)
                         self.assertNotIn("task_read",tools)
-                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","task_exchange_admit","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
-                        self.assertEqual(len(tools),39)
+                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","task_exchange_admit","task_chain_admit","task_chain_status","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
+                        self.assertEqual(len(tools),41)
+                        chain_check=await owner.call_tool("task_chain_status",{"chain_id":chain_id})
+                        self.assertFalse(chain_check.is_error)
+                        snapshot_chain=json.loads(chain_check.content[0].text)
+                        self.assertEqual((snapshot_chain["phase"],snapshot_chain["reason"]),
+                                         ("HOLD","UNTRACKED_RECEIPT"))
                         denied=await owner.call_tool("browser_dispatch_capability_task",{
                             "task_id":a["task_id"],"recipient_id":"gpt1",
                             "expected_revision":1,"operation_id":"dispatch-idle-01"})

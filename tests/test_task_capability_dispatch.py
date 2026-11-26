@@ -641,3 +641,76 @@ class DispatchTests(unittest.TestCase):
         self.store.submit_result(grant.task_id,grant.token,kind="result",body="untracked")
         held=chain.reconcile_internal()[current["chain_id"]]
         self.assertEqual((held["phase"],held["reason"]),("HOLD","UNTRACKED_RECEIPT"))
+
+
+    def test_chain_rework_and_wrong_correlation_do_not_create_unrelated_task(self):
+        from ai_agent_engine.task_chain import TaskChain
+        from ai_agent_engine.task_capabilities import CapabilityDenied
+        principals={"gpt1":self.sender,"gpt2":MessagePrincipal(
+            "owner","project","gpt2",frozenset({"gpt1"}))}
+        chain=TaskChain(self.store,principals)
+        current=chain.admit(request_id="chain-rework",planner_id="gpt1",executor_id="gpt2",
+                            objective="Compute and check 2+4.",max_cycles=3)
+        chain_id=current["chain_id"]
+        class Port:
+            def activate(port,request):
+                data=json.loads(self.store.read_task(request.approval.task_id,request.grant.token)["body"])
+                if data["type"]=="agent_task_planning":
+                    answer={"type":"agent_task_proposal","recipient_id":"gpt2","task":"2+4"}
+                elif data["type"]=="approved_agent_task":
+                    answer={"sum":5 if data["task"]=="2+4" else 6}
+                else:
+                    first=data["cycle"]==1
+                    answer={"type":"chain_review","in_reply_to":data["in_reply_to"] if first else self.task,
+                            "decision":"continue" if first else "finish",
+                            "review":"Wrong sum, correct it" if first else "Verified",
+                            "next_task":"Correct 2+4 using actual arithmetic" if first else ""}
+                self.store.submit_result(request.approval.task_id,request.grant.token,
+                                         kind="result",body=json.dumps(answer))
+                return ActivationReceipt(request.attempt_id,SendStatus.SUBMITTED)
+        dispatcher=CapabilityDispatcher(self.store,self.routes,Port())
+        for expected in ("DISPATCH_PLANNING","DISPATCH_EXECUTION","DISPATCH_REVIEW",
+                         "DISPATCH_EXECUTION","DISPATCH_REVIEW"):
+            self.assertEqual(current["phase"],expected)
+            dispatcher.dispatch(DispatchApproval(current["next_task_id"],current["recipient_id"],1))
+            current=chain.reconcile_internal()[chain_id]
+        self.assertEqual((current["phase"],current["reason"]),("HOLD","CHAIN_REVIEW_INVALID"))
+        with self.assertRaisesRegex(CapabilityDenied,"CHAIN_REVIEW_INVALID"):
+            chain.status(chain_id)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM ae_task_assignments").fetchone()[0],6)
+
+    def test_chain_recovery_between_cycles_uses_existing_review_receipt(self):
+        from ai_agent_engine.task_chain import TaskChain
+        principals={"gpt1":self.sender,"gpt2":MessagePrincipal(
+            "owner","project","gpt2",frozenset({"gpt1"}))}
+        chain=TaskChain(self.store,principals)
+        current=chain.admit(request_id="chain-reopen",planner_id="gpt1",executor_id="gpt2",
+                            objective="Two calculations",max_cycles=2)
+        chain_id=current["chain_id"]
+        class Port:
+            def activate(port,request):
+                data=json.loads(self.store.read_task(request.approval.task_id,request.grant.token)["body"])
+                if data["type"]=="agent_task_planning":
+                    answer={"type":"agent_task_proposal","recipient_id":"gpt2","task":"First calculation"}
+                elif data["type"]=="approved_agent_task":
+                    answer={"value":10}
+                else:
+                    answer={"type":"chain_review","in_reply_to":data["in_reply_to"],
+                            "decision":"continue","review":"First correct","next_task":"Use value 10"}
+                self.store.submit_result(request.approval.task_id,request.grant.token,
+                                         kind="result",body=json.dumps(answer))
+                return ActivationReceipt(request.attempt_id,SendStatus.SUBMITTED)
+        dispatcher=CapabilityDispatcher(self.store,self.routes,Port())
+        for expected in ("DISPATCH_PLANNING","DISPATCH_EXECUTION","DISPATCH_REVIEW"):
+            self.assertEqual(current["phase"],expected)
+            dispatcher.dispatch(DispatchApproval(current["next_task_id"],current["recipient_id"],1))
+            if expected!="DISPATCH_REVIEW":
+                current=chain.reconcile_internal()[chain_id]
+        self.assertEqual(chain.status(chain_id)["phase"],"READY_EXECUTION")
+        with closing(sqlite3.connect(self.path)) as db:
+            store,routes=self.fixture(db,RLock())
+            recovered=TaskChain(store,principals)
+            after=recovered.reconcile_internal()[chain_id]
+            self.assertEqual((after["phase"],after["cycle"]),("DISPATCH_EXECUTION",2))
+            self.assertEqual(recovered.reconcile_internal()[chain_id],after)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ae_task_assignments").fetchone()[0],5)

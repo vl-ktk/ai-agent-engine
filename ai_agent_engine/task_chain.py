@@ -39,6 +39,7 @@ class TaskChain:
     def admit(self, *, request_id, planner_id, executor_id, objective,
               max_cycles, ttl_seconds=900):
         if (type(request_id) is not str or not re.fullmatch("[A-Za-z0-9_.:-]{1,100}",request_id)
+                or type(planner_id) is not str or type(executor_id) is not str
                 or planner_id not in self.principals or executor_id not in self.principals
                 or planner_id == executor_id
                 or executor_id not in self.principals[planner_id].allowed_peers
@@ -112,12 +113,13 @@ class TaskChain:
                         AND sender_id=? AND request_id=?""",
                         (*self.store._scope,sender,key)).fetchone()
                 if row is None:
-                    if expired:
+                    remaining=int(spec["expires_at"]-self.store._now())
+                    if expired or remaining<60:
                         return state("HOLD",cycle,reason="CHAIN_EXPIRED"),None,None
                     if not advance:
                         return state("READY_"+label,cycle,recipient_id=recipient),None,None
                     task=self.store.assign(self.principals[sender],recipient_id=recipient,
-                        body=body,request_id=key,ttl_seconds=spec["ttl_seconds"])["task_id"]
+                        body=body,request_id=key,ttl_seconds=min(spec["ttl_seconds"],remaining))["task_id"]
                 else:
                     task=row[0]
                     if row[1:]!=(recipient,body):
@@ -165,17 +167,11 @@ class TaskChain:
                 raise CapabilityDenied("CHAIN_PROPOSAL_INVALID")
             task_text=proposal["task"]
             for cycle in range(1,spec["max_cycles"]+1):
-                if expired and advance:
-                    # Existing receipts can still be inspected without authorizing a new step.
-                    advance=False
                 waiting,execution,execution_id=step(cycle,"EXECUTION",planner,worker,{
                     "type":"approved_agent_task","from_agent":planner,"in_reply_to":source,
                     "task":task_text})
                 if waiting:
                     return waiting
-                if expired:
-                    # A completed review can be read back after expiry, but no new review is reserved.
-                    advance=False
                 waiting,review,review_id=step(cycle,"REVIEW",worker,planner,{
                     "type":"chain_result_review","chain_id":chain_id,"cycle":cycle,
                     "max_cycles":spec["max_cycles"],"objective":objective,
