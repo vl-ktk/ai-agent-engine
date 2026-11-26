@@ -1,0 +1,35 @@
+"""Offline probe and immutable-release checks for the owner rotation addon."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1] / "ops/admin-scripts"
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / (name + ".py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+class RotationReleaseTests(unittest.TestCase):
+    def test_new_owner_tool_without_worker_or_legacy_changes(self):
+        worker = load("stage2_12_enable_task_connector")
+        old = load("stage2_12_isolated_task_activate").new_probe(worker.PROBE)
+        registered = load("stage2_12_registered_chat_activate").new_probe(old)
+        new = load("stage2_12_chat_rotation_activate").new_probe(registered)
+        self.assertIn('admin={"task_assign","task_delegate","task_revoke","task_collect","browser_open_registered_chat","browser_rotate_registered_chat"}', new)
+        self.assertIn("len(names)==33", new)
+        self.assertIn("len(names)==27", new)
+        self.assertIn('=={"task_read","task_submit"}', new)
+        compile(new, "rotation-probe", "exec")
+
+    def test_pinned_rollback_and_distinct_receipt(self):
+        stage = load("stage2_12_chat_rotation_stage")
+        old = load("stage2_12_registered_chat_stage")
+        self.assertEqual(stage.VERSION, "0.3.57a0")
+        self.assertEqual(stage.OLD, "726e5d51f5209dbd270a4b630d5c06f56db99ce9")
+        self.assertEqual(stage.CORE, old.CORE)
+        self.assertNotEqual(stage.RECEIPT, old.RECEIPT)
+
+    def test_probe_drift_refused(self):
+        with self.assertRaisesRegex(RuntimeError, "PROBE_DRIFT"):
+            load("stage2_12_chat_rotation_activate").new_probe("unknown")
