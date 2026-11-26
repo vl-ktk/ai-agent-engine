@@ -103,6 +103,12 @@ class BrowserMCPBridge:
                 if set(values) != {"url"} or type(values["url"]) is not str:
                     raise BrowserHold("INVALID_TOOL_CALL")
                 return tools.open_registered_url(values["url"])
+            if name == "_dispatch_capability_task":
+                if (set(values) != {"task_id","recipient_id","expected_revision"}
+                        or any(type(values[k]) is not str for k in ("task_id","recipient_id"))
+                        or type(values["expected_revision"]) is not int):
+                    raise BrowserHold("INVALID_TOOL_CALL")
+                return tools.dispatch_capability_task(**values)
             if name == "_rotate_registered_chat":
                 if (set(values) != {"agent_id", "expected_revision",
                                     "successor_url", "rotation_key"}

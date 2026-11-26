@@ -1,0 +1,129 @@
+"""Capability dispatch acceptance with an explicitly synthetic activation port."""
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+from threading import RLock
+import tempfile
+import unittest
+from uuid import UUID
+
+from ai_agent_engine.agent_message_bus import AgentMessageBus, MessagePrincipal
+from ai_agent_engine.task_capabilities import TaskCapabilityStore
+from ai_agent_engine.chatgpt_web_routes import ChatGPTProjectRouteRegistry, BrowserChatObservation
+from ai_agent_engine.chatgpt_web_send_only import SendStatus
+from ai_agent_engine.task_capability_dispatch import (
+    CapabilityDispatcher, DispatchApproval, DispatchHold, ActivationReceipt,
+)
+
+
+class SyntheticPort:
+    def __init__(self, store, *, mode="result"):
+        self.store = store
+        self.mode = mode
+        self.calls = 0
+        self.fenced = False
+
+    def activate(self, request):
+        self.calls += 1
+        task = request.approval.task_id
+        self.fenced = self.store._db.execute(
+            "SELECT status FROM ae_capability_dispatch WHERE task_id=?", (task,)
+        ).fetchone() == ("UNKNOWN_SEND",)
+        if self.mode == "crash":
+            raise KeyboardInterrupt()
+        if self.mode == "unknown":
+            raise RuntimeError("synthetic transport failure")
+        if self.mode == "not_sent":
+            return ActivationReceipt(request.attempt_id, SendStatus.NOT_SENT)
+        if self.mode == "wrong_receipt":
+            return ActivationReceipt("wrong", SendStatus.SUBMITTED)
+        read = self.store.read_task(task, request.grant.token)
+        self.store.submit_result(task, request.grant.token, kind="result",
+                                 body=read["body"]+" completed")
+        return ActivationReceipt(request.attempt_id, SendStatus.SUBMITTED)
+
+
+class DispatchTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)/"tasks.db"
+        self.db = sqlite3.connect(self.path)
+        self.addCleanup(self.db.close)
+        self.lock = RLock()
+        self.now = 1000.0
+        self.store, self.routes = self.fixture(self.db,self.lock)
+        for n, agent in enumerate(("gpt1","gpt2"),1):
+            cid = str(UUID(int=n))
+            url = "https://chatgpt.com/g/g-p-fixture/c/"+cid
+            self.routes.bind_initial(agent_id=agent,observation=BrowserChatObservation(
+                "owner","project",agent,"g-p-fixture",cid,url,True))
+        self.sender = MessagePrincipal("owner","project","gpt1",frozenset({"gpt2"}))
+        self.task = self.store.assign(self.sender,recipient_id="gpt2",
+            body="synthetic",request_id="dispatch-case-01")["task_id"]
+        self.approval = DispatchApproval(self.task,"gpt2",1)
+
+    def fixture(self, db, lock):
+        bus = AgentMessageBus(db,lock,owner_id="owner",project_id="project",
+                              clock=lambda:self.now)
+        return (TaskCapabilityStore(bus,clock=lambda:self.now),
+                ChatGPTProjectRouteRegistry(db,lock,owner_id="owner",project_id="project",
+                    chatgpt_project_id="g-p-fixture",allowed_agents=frozenset({"gpt1","gpt2"})))
+
+    def test_complete_without_legacy_queue_or_duplicate_send(self):
+        port = SyntheticPort(self.store)
+        d = CapabilityDispatcher(self.store,self.routes,port)
+        self.assertEqual(d.dispatch(self.approval).status,"RESULT_RECORDED")
+        self.assertTrue(port.fenced)
+        self.assertEqual(self.store.collect_result(self.task)["body"],"synthetic completed")
+        self.assertEqual(d.dispatch(self.approval).status,"RESULT_RECORDED")
+        self.assertEqual(port.calls,1)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM ae_agent_messages").fetchone()[0],0)
+        self.assertNotIn("token",str(self.db.execute("PRAGMA table_info(ae_capability_dispatch)").fetchall()))
+
+    def test_crash_restart_keeps_unknown_fence_and_grant(self):
+        port = SyntheticPort(self.store,mode="crash")
+        d = CapabilityDispatcher(self.store,self.routes,port)
+        with self.assertRaises(KeyboardInterrupt):
+            d.dispatch(self.approval)
+        with closing(sqlite3.connect(self.path)) as db:
+            store,routes = self.fixture(db,RLock())
+            other = SyntheticPort(store)
+            recovered = CapabilityDispatcher(store,routes,other)
+            self.assertEqual(recovered.dispatch(self.approval).status,"UNKNOWN_SEND")
+            self.assertEqual(other.calls,0)
+            self.assertEqual(recovered.state(self.task).generation,1)
+
+    def test_unknown_or_not_sent_never_implicitly_retried(self):
+        for n,mode in enumerate(("unknown","not_sent","wrong_receipt")):
+            task = self.store.assign(self.sender,recipient_id="gpt2",
+                body="synthetic",request_id="dispatch-mode-"+str(n))["task_id"]
+            approval = DispatchApproval(task,"gpt2",1)
+            p = SyntheticPort(self.store,mode=mode)
+            d = CapabilityDispatcher(self.store,self.routes,p)
+            expected = "NOT_SENT" if mode=="not_sent" else "UNKNOWN_SEND"
+            self.assertEqual(d.dispatch(approval).status,expected)
+            self.assertEqual(d.dispatch(approval).status,expected)
+            self.assertEqual(p.calls,1)
+
+    def test_reject_wrong_recipient_revision_and_preexisting_grant(self):
+        port = SyntheticPort(self.store)
+        d = CapabilityDispatcher(self.store,self.routes,port)
+        for approval,code in ((DispatchApproval(self.task,"gpt1",1),"ASSIGNMENT_DENIED"),
+                              (DispatchApproval(self.task,"gpt2",2),"ROUTE_REVISION_CHANGED")):
+            with self.assertRaisesRegex(DispatchHold,code):
+                d.dispatch(approval)
+        self.assertIsNone(self.store._row(self.task))
+        self.store.issue(self.task,agent_id="gpt2",expected_generation=0)
+        with self.assertRaisesRegex(DispatchHold,"GRANT_ALREADY_ISSUED"):
+            d.dispatch(self.approval)
+        self.assertEqual(port.calls,0)
+
+    def test_expired_assignment_has_no_effect(self):
+        p = SyntheticPort(self.store)
+        d = CapabilityDispatcher(self.store,self.routes,p)
+        self.now += 1000
+        with self.assertRaisesRegex(DispatchHold,"ASSIGNMENT_DENIED"):
+            d.dispatch(self.approval)
+        self.assertIsNone(self.store._row(self.task))
+        self.assertEqual(p.calls,0)

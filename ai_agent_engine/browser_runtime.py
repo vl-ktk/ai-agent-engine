@@ -257,7 +257,8 @@ class OwnerBrowserRuntime:
                         "ROUTE_REVISION_CHANGED", "WORKER_GRANT_ACTIVE",
                         "WORKER_GRANT_STATE_UNAVAILABLE", "SUCCESSOR_CHAT_UNVERIFIED",
                         "CHAT_URL_PIN_INVALID", "ROTATION_REQUIRES_NEW_CHAT",
-                        "CONVERSATION_ALREADY_ASSIGNED", "ROTATION_KEY_CONFLICT"}:
+                        "CONVERSATION_ALREADY_ASSIGNED", "ROTATION_KEY_CONFLICT",
+                        "CAPABILITY_DISPATCH_HOLD", "REGISTERED_ROUTE_UNAVAILABLE"}:
                     self._record(task_id, operation_id, "rejected", digest(exc.code))
                 raise
             if write:
@@ -309,6 +310,22 @@ class OwnerBrowserRuntime:
                                  expected_revision=expected_revision,
                                  successor_url=successor_url,
                                  rotation_key=rotation_key, operation_id=operation_id)
+
+    async def dispatch_capability_task(self, task_id, recipient_id, expected_revision,
+                                       operation_id, *, allowed_agents):
+        """Trusted host entry, no public tool or automatic activation permission."""
+        from .task_capabilities import TaskCapabilityStore, CapabilityDenied
+        if type(recipient_id) is not str or recipient_id not in allowed_agents:
+            raise BrowserHold("REGISTERED_AGENT_DENIED")
+        try:
+            TaskCapabilityStore._task_id(task_id)
+        except CapabilityDenied:
+            raise BrowserHold("INVALID_TOOL_CALL") from None
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise BrowserHold("INVALID_TOOL_CALL")
+        return await self.invoke("_dispatch_capability_task",task_id=task_id,
+            recipient_id=recipient_id,expected_revision=expected_revision,
+            operation_id=operation_id)
 
     async def deliver_project_mail(self, worker, message_id: str, *, operation_id: str):
         """Trusted host entry: one assigned task, writer, profile lease and audit.
