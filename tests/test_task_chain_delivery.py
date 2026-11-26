@@ -122,3 +122,66 @@ class ChainDeliveryTests(unittest.TestCase):
         self.assertEqual(state["phase"],"WAIT_PLANNING")
         self.assertEqual(c.run_ready(),state)
         self.assertEqual(port.calls,1)
+
+
+    def test_async_chain_uses_existing_journal_and_waits_for_actual_receipt(self):
+        import asyncio
+        from ai_agent_engine.task_chain_delivery import AsyncChainDeliveryCoordinator
+        chain, auth = self._setup_chain()
+        port = self._port()
+        d = CapabilityDispatcher(self.store,self.routes,port)
+        calls = []
+        async def send(approval,operation_id):
+            calls.append(operation_id)
+            d.dispatch(approval)
+        c = AsyncChainDeliveryCoordinator(chain,d,auth,lambda a,p: True,send)
+        state = asyncio.run(c.run_until_wait_deadline(wait_seconds=0))
+        self.assertEqual((state["phase"],state["completed_cycles"]),("COMPLETE",2))
+        self.assertEqual(len(set(calls)),5)
+        self.assertEqual(port.calls,5)
+        self.assertEqual(asyncio.run(c.run_ready_async()),state)
+        self.assertEqual(len(calls),5)
+
+    def test_async_chain_lost_callback_before_journal_is_not_retried(self):
+        import asyncio
+        from ai_agent_engine.task_chain_delivery import AsyncChainDeliveryCoordinator
+        chain,auth=self._setup_chain()
+        port=self._port()
+        d=CapabilityDispatcher(self.store,self.routes,port)
+        calls=[]
+        async def lost(approval,operation_id):
+            calls.append(operation_id)
+            raise RuntimeError("uncertain host callback")
+        c=AsyncChainDeliveryCoordinator(chain,d,auth,lambda a,p: True,lost)
+        state=asyncio.run(c.run_ready_async())
+        self.assertEqual((state["phase"],state["reason"]),
+                         ("HOLD","CHAIN_DELIVERY_OUTCOME_UNCERTAIN"))
+        with closing(sqlite3.connect(self.path)) as db:
+            store,routes=self.fixture(db,RLock())
+            recovered=TaskChain(store,chain.principals)
+            other=self._port()
+            c=AsyncChainDeliveryCoordinator(recovered,CapabilityDispatcher(store,routes,other),
+                                            auth,lambda a,p: True,lost)
+            self.assertEqual(asyncio.run(c.run_ready_async()),state)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(port.calls,0)
+
+    def test_async_chain_yields_at_wait_and_does_not_redispatch(self):
+        import asyncio
+        from ai_agent_engine.task_chain_delivery import AsyncChainDeliveryCoordinator
+        chain,auth=self._setup_chain()
+        port=self._port("wait")
+        d=CapabilityDispatcher(self.store,self.routes,port)
+        async def send(approval,operation_id):
+            d.dispatch(approval)
+        c=AsyncChainDeliveryCoordinator(chain,d,auth,lambda a,p: True,send)
+        state=asyncio.run(c.run_until_wait_deadline(wait_seconds=0))
+        self.assertEqual(state["phase"],"WAIT_PLANNING")
+        self.assertEqual(asyncio.run(c.run_ready_async()),state)
+        self.assertEqual(port.calls,1)
+        self.store.submit_result(port.request.approval.task_id,port.request.grant.token,
+            kind="result",body=json.dumps({"type":"agent_task_proposal",
+            "recipient_id":"gpt2","task":"sum 2 and 4"}))
+        state=asyncio.run(c.run_ready_async())
+        self.assertEqual(state["phase"],"WAIT_EXECUTION")
+        self.assertEqual(port.calls,2)

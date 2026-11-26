@@ -132,3 +132,108 @@ class ChainDeliveryCoordinator:
                 return self._hold(state, "CHAIN_DELIVERY_NO_PROGRESS")
             state = next_state
         return state
+
+
+class AsyncChainDeliveryCoordinator(ChainDeliveryCoordinator):
+    """Adapter for an already-authorized asynchronous host transport.
+
+    The callback receives an exact DispatchApproval and deterministic operation
+    ID. It must use the existing dispatcher journal and its own authorization.
+    No provider-specific transport is instantiated or enabled here. Persist
+    a separate intent before calling the port: even a crash before its journal
+    is visible is not a reason to retry the callback.
+    """
+    def __init__(self, chain, dispatcher, authorization, authorize, dispatch_async):
+        super().__init__(chain, dispatcher, authorization, authorize)
+        if not callable(dispatch_async):
+            raise CapabilityDenied("CHAIN_DELIVERY_HOST_REQUIRED")
+        self.dispatch_async = dispatch_async
+        with chain.store._transaction():
+            chain.store._db.execute("""CREATE TABLE IF NOT EXISTS ae_chain_delivery_intents (
+                owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+                chain_id TEXT NOT NULL, task_id TEXT NOT NULL,
+                recipient_id TEXT NOT NULL, route_revision INTEGER NOT NULL,
+                PRIMARY KEY(owner_id,project_id,chain_id,task_id))""")
+
+    def _pending_intent(self, state):
+        if not state["phase"].startswith("DISPATCH_"):
+            return False
+        store = self.chain.store
+        with store._transaction():
+            row = store._db.execute("""SELECT 1 FROM ae_chain_delivery_intents
+                WHERE owner_id=? AND project_id=? AND chain_id=? AND task_id=?""",
+                (*store._scope,self.authorization.chain_id,state["next_task_id"])).fetchone()
+        return row is not None
+
+    async def tick_async(self):
+        from hashlib import sha256
+        state = self._inspect()
+        phase = state["phase"]
+        if phase.startswith("READY_"):
+            self.chain._walk(self.authorization.chain_id, advance=True)
+            return self._inspect()
+        if not phase.startswith("DISPATCH_"):
+            return state
+        if self._pending_intent(state):
+            return self._hold(state, "CHAIN_DELIVERY_OUTCOME_UNCERTAIN")
+        recipient = state["recipient_id"]
+        if recipient not in self._revisions():
+            return self._hold(state, "CHAIN_DELIVERY_RECIPIENT_DENIED")
+        approval = DispatchApproval(state["next_task_id"], recipient,
+                                    self._revisions()[recipient])
+        try:
+            allowed = self.authorize(self.authorization, approval)
+        except Exception:
+            allowed = False
+        if allowed is not True:
+            return self._hold(state, "CHAIN_DELIVERY_TRANSPORT_NOT_AUTHORIZED")
+        store = self.chain.store
+        with store._lock:
+            if self._inspect() != state:
+                return self._hold(state, "CHAIN_DELIVERY_STATE_CHANGED")
+            with store._transaction():
+                inserted = store._db.execute("""INSERT OR IGNORE INTO ae_chain_delivery_intents
+                    VALUES(?,?,?,?,?,?)""", (*store._scope,self.authorization.chain_id,
+                    approval.task_id,recipient,approval.route_revision)).rowcount
+            if inserted != 1:
+                return self._hold(state, "CHAIN_DELIVERY_OUTCOME_UNCERTAIN")
+        operation_id = "chain_" + sha256(
+            (self.authorization.chain_id + ":" + approval.task_id).encode()).hexdigest()
+        try:
+            await self.dispatch_async(approval, operation_id)
+        except Exception:
+            # A callback can fail after sending. Only its durable journal or
+            # an actual correlated receipt can resolve that uncertain intent.
+            pass
+        next_state = self._inspect()
+        if next_state == state or self._pending_intent(next_state):
+            return self._hold(next_state, "CHAIN_DELIVERY_OUTCOME_UNCERTAIN")
+        return next_state
+
+    async def run_ready_async(self):
+        state = self._inspect()
+        while state["phase"].startswith(("DISPATCH_", "READY_")):
+            nxt = await self.tick_async()
+            if nxt == state:
+                return self._hold(state, "CHAIN_DELIVERY_NO_PROGRESS")
+            state = nxt
+        return state
+
+    async def run_until_wait_deadline(self, *, wait_seconds, poll_seconds=0.25):
+        """One bounded host invocation; waits only on durable internal state.
+
+        Return WAIT on caller deadline; no cancellation of assignments, automatic
+        transport retry, provider polling, or permission extension.
+        """
+        import asyncio
+        if (type(wait_seconds) not in (int,float) or not math.isfinite(wait_seconds)
+                or wait_seconds < 0 or type(poll_seconds) not in (int,float)
+                or not math.isfinite(poll_seconds) or poll_seconds <= 0):
+            raise CapabilityDenied("CHAIN_DELIVERY_WAIT_INVALID")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time()+wait_seconds
+        state = await self.run_ready_async()
+        while state["phase"].startswith("WAIT_") and loop.time()<deadline:
+            await asyncio.sleep(min(poll_seconds,max(0,deadline-loop.time())))
+            state = await self.run_ready_async()
+        return state
