@@ -61,6 +61,30 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     def start(self, key="request_0001"):
         return self.runtime.start(key, "Browser task", "Inspect approved pages")
 
+    async def test_open_registered_chat_uses_exact_stored_url(self):
+        from ai_agent_engine.chatgpt_web_routes import ChatGPTProjectRouteRegistry, BrowserChatObservation
+        from uuid import UUID
+        routes=ChatGPTProjectRouteRegistry(self.runtime.inbox._store._db(),self.runtime.inbox._lock,
+            owner_id="owner",project_id="project",chatgpt_project_id="g-p-fixture",
+            allowed_agents=frozenset({"gpt1","gpt2"}))
+        for i,agent in enumerate(("gpt1","gpt2"),1):
+            cid=str(UUID(int=i))
+            url="https://chatgpt.com/g/g-p-fixture/c/"+cid
+            routes.bind_initial(agent_id=agent,observation=BrowserChatObservation(
+                "owner","project",agent,"g-p-fixture",cid,url,True))
+            self.context.pages.append(FakePage(url))
+        self.start()
+        target=routes.active(agent_id="gpt2")
+        result=await self.runtime.open_registered_chat("gpt2","route_open_1",
+            allowed_agents=frozenset({"gpt1","gpt2"}))
+        self.assertEqual(json.loads(result)["status"],"SELECTED")
+        self.assertEqual(len(self.context.pages),3)
+        self.assertNotIn(target.direct_url,result)
+        self.assertTrue(json.loads(await self.runtime.invoke("browser_tabs"))[2]["selected"])
+        with self.assertRaisesRegex(BrowserHold,"REGISTERED_AGENT_DENIED"):
+            await self.runtime.open_registered_chat("foreign","route_open_2",
+                allowed_agents=frozenset({"gpt1","gpt2"}))
+
     async def test_admission_idempotency_and_fixed_scope(self):
         first = self.start()
         self.assertEqual(first["status"], "RUNNING")
