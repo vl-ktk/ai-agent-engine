@@ -34,7 +34,7 @@ def _existing_cdp_browser(endpoint: str) -> Iterator[object]:
             browser = playwright.chromium.connect_over_cdp(endpoint, timeout=10_000)
             # Closing Playwright's CDP connection must not close original tabs.
             yield browser
-    except BrowserRouteCaptureHold:
+    except ChatRouteHold:
         raise
     except Exception:
         raise BrowserRouteCaptureHold("OWNER_BROWSER_UNAVAILABLE") from None
@@ -91,7 +91,6 @@ def _owner_project_capture(
         lease.close()
 
 
-
 def bind_existing_owner_project_chat(
     runtime: OwnerBrowserRuntime, pin: PinnedProjectChat, *,
     connect: Callable[[str], ContextManager[object]] = _existing_cdp_browser,
@@ -120,6 +119,9 @@ def rotate_existing_owner_project_chat(
                                 allowed_agents=allowed_agents) as capture:
         with runtime.inbox._lock:
             db = runtime.inbox._store._db()
+            active = capture._routes.active(agent_id=pin.agent_id)
+            if active.chatgpt_project_id != pin.chatgpt_project_id:
+                raise BrowserRouteCaptureHold("UNTRUSTED_PROJECT_PIN")
             # A completed, revoked or expired grant cannot execute unfinished
             # work in the old conversation. A live grant must be resolved by
             # the owner first; never silently revoke or redispatch it.
@@ -141,6 +143,7 @@ def rotate_existing_owner_project_chat(
                 pin, expected_conversation_id=expected_conversation_id,
                 expected_revision=expected_revision, rotation_key=rotation_key,
             )
+
 
 def bind_private_owner_project_chat(
     runtime: OwnerBrowserRuntime, pin_file: str | Path, *,
