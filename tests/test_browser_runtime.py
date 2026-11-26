@@ -151,6 +151,36 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(routes.history(agent_id="gpt1")), 2)
         self.assertIsNone(successor.last_navigation)
 
+    async def test_owner_runtime_accepts_same_project_url_alias_and_opens_actual_url(self):
+        routes, _, successor = self.rotation_fixture()
+        sidebar_url = successor.url
+        successor.url = sidebar_url.replace("/g-p-fixture/", "/g-p-fixture-ai-agent-engine/")
+        await self.runtime.invoke("browser_select_tab", tab_id="tab-4",
+                                  operation_id="select_alias_01")
+        self.assertEqual((await self.rotate_fixture(sidebar_url))["revision"], 2)
+        self.assertEqual(routes.active(agent_id="gpt1").direct_url, successor.url)
+        result = json.loads(await self.runtime.open_registered_chat(
+            "gpt1", "open_alias_01", allowed_agents=frozenset({"gpt1", "gpt2"})))
+        self.assertEqual(result, {"status": "SELECTED", "tab_id": "tab-4"})
+        self.assertEqual(len(self.context.pages), 4)
+
+    async def test_owner_runtime_refuses_duplicate_alias_and_foreign_project(self):
+        routes, _, successor = self.rotation_fixture()
+        old = routes.active(agent_id="gpt1")
+        sidebar_url = successor.url
+        successor.url = sidebar_url.replace("/g-p-fixture/", "/g-p-fixture-ai-agent-engine/")
+        duplicate = FakePage(sidebar_url)
+        self.context.pages.append(duplicate)
+        await self.runtime.invoke("browser_select_tab", tab_id="tab-4",
+                                  operation_id="select_alias_02")
+        with self.assertRaisesRegex(BrowserHold, "SUCCESSOR_CHAT_UNVERIFIED"):
+            await self.rotate_fixture(sidebar_url)
+        self.context.pages.remove(duplicate)
+        successor.url = sidebar_url.replace("/g-p-fixture/", "/g-p-foreign/")
+        with self.assertRaisesRegex(BrowserHold, "SUCCESSOR_CHAT_UNVERIFIED"):
+            await self.rotate_fixture(sidebar_url, op="rotation_alias_02")
+        self.assertEqual(routes.active(agent_id="gpt1"), old)
+
     async def test_owner_runtime_refuses_wrong_selected_page_or_missing_link(self):
         routes, _, successor = self.rotation_fixture()
         old = routes.active(agent_id="gpt1")
