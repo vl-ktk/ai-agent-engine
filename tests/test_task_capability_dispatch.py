@@ -273,3 +273,108 @@ class DispatchTests(unittest.TestCase):
                                request_id="exchange-manual-01")["task_id"]
         self.store.issue(root,agent_id="gpt1",expected_generation=0)
         self.assertEqual(inspect_agent_exchange(d,root).reason,"UNTRACKED_GRANT")
+
+
+    def coordinator_fixture(self, port_mode="complete", approved="Calculate 7*8"):
+        from hashlib import sha256
+        from ai_agent_engine.task_exchange_coordinator import (
+            ExchangeAuthorization, ExchangeCoordinator)
+        reverse=MessagePrincipal("owner","project","gpt2",frozenset({"gpt1"}))
+        principals={"gpt1":self.sender,"gpt2":reverse}
+        body=json.dumps({"type":"agent_task_planning","recipient_id":"gpt2",
+                         "objective":"Formulate the approved arithmetic task"})
+        root=self.store.assign(reverse,recipient_id="gpt1",body=body,
+                               request_id="coordinator-root-01")["task_id"]
+        authorization=ExchangeAuthorization("owner","project",root,
+            sha256(body.encode()).hexdigest(),"gpt1","gpt2",1,1,
+            approved,self.now+800)
+
+        class Port:
+            def __init__(self,store):
+                self.store,self.calls,self.pending=store,0,None
+            def activate(self,request):
+                self.calls+=1
+                if port_mode=="unknown":
+                    return ActivationReceipt(request.attempt_id,SendStatus.UNKNOWN_SEND)
+                task=request.approval.task_id
+                data=json.loads(self.store.read_task(task,request.grant.token)["body"])
+                if data["type"]=="agent_task_planning":
+                    result=json.dumps({"type":"agent_task_proposal","recipient_id":"gpt2",
+                                      "task":"Calculate 7*8"})
+                elif data["type"]=="approved_agent_task":
+                    result="56"
+                else:
+                    result="ACK: "+data["in_reply_to"]
+                if port_mode=="async":
+                    self.pending=(task,request.grant.token,result)
+                else:
+                    self.store.submit_result(task,request.grant.token,kind="result",body=result)
+                return ActivationReceipt(request.attempt_id,SendStatus.SUBMITTED)
+            def complete(self):
+                task,token,result=self.pending
+                self.store.submit_result(task,token,kind="result",body=result)
+                self.pending=None
+        port=Port(self.store)
+        d=CapabilityDispatcher(self.store,self.routes,port)
+        return ExchangeCoordinator(d,principals,authorization),port,Port
+
+    def test_coordinator_runs_approved_exchange_and_recovers_without_repeat(self):
+        from ai_agent_engine.task_exchange_coordinator import ExchangeCoordinator
+        c,p,Port=self.coordinator_fixture()
+        final=c.run_ready()
+        self.assertEqual(final.phase,"COMPLETE")
+        self.assertEqual(p.calls,3)
+        self.assertEqual(c.run_ready(),final)
+        self.assertEqual(p.calls,3)
+        with closing(sqlite3.connect(self.path)) as db:
+            store,routes=self.fixture(db,RLock())
+            port=Port(store)
+            recovered=ExchangeCoordinator(CapabilityDispatcher(store,routes,port),
+                                          c.principals,c.authorization)
+            self.assertEqual(recovered.run_ready(),final)
+            self.assertEqual(port.calls,0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ae_task_assignments").fetchone()[0],4)
+
+    def test_coordinator_yields_until_each_real_result(self):
+        c,p,_=self.coordinator_fixture(port_mode="async")
+        for index,phase in enumerate(("WAIT_PLANNING","WAIT_EXECUTION","WAIT_RETURN"),1):
+            self.assertEqual(c.run_ready().phase,phase)
+            self.assertEqual(p.calls,index)
+            self.assertEqual(c.run_ready().phase,phase)
+            self.assertEqual(p.calls,index)
+            p.complete()
+        self.assertEqual(c.run_ready().phase,"COMPLETE")
+        self.assertEqual(p.calls,3)
+
+    def test_coordinator_holds_unknown_and_unapproved_proposal(self):
+        c,p,_=self.coordinator_fixture(port_mode="unknown")
+        self.assertEqual(c.run_ready().reason,"UNKNOWN_SEND")
+        self.assertEqual(c.run_ready().reason,"UNKNOWN_SEND")
+        self.assertEqual(p.calls,1)
+
+    def test_coordinator_rejects_proposal_outside_approved_content(self):
+        c,p,_=self.coordinator_fixture(approved="Calculate 8*9")
+        state=c.run_ready()
+        self.assertEqual((state.phase,state.reason),("HOLD","PROPOSAL_OUTSIDE_APPROVED_TASK"))
+        self.assertIsNone(state.execution_task_id)
+        self.assertEqual(p.calls,1)
+        self.assertEqual(c.run_ready(),state)
+
+    def test_coordinator_binds_scope_root_expiry_and_route(self):
+        from dataclasses import replace
+        from ai_agent_engine.task_exchange_coordinator import ExchangeCoordinator
+        from ai_agent_engine.task_capabilities import CapabilityDenied
+        c,p,_=self.coordinator_fixture()
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_AUTHORIZATION_DENIED"):
+            ExchangeCoordinator(c.dispatcher,c.principals,replace(c.authorization,project_id="other"))
+        wrong=ExchangeCoordinator(c.dispatcher,c.principals,
+                                   replace(c.authorization,planning_body_sha256="0"*64))
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_AUTHORIZATION_CHANGED"):
+            wrong.run_ready()
+        expired=ExchangeCoordinator(c.dispatcher,c.principals,
+                                     replace(c.authorization,expires_at=self.now))
+        self.assertEqual(expired.run_ready().reason,"EXCHANGE_AUTHORIZATION_EXPIRED")
+        stale=ExchangeCoordinator(c.dispatcher,c.principals,
+                                   replace(c.authorization,planner_route_revision=2))
+        self.assertEqual(stale.run_ready().reason,"ROUTE_REVISION_CHANGED")
+        self.assertEqual(p.calls,0)
