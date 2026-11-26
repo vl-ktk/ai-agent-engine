@@ -75,7 +75,7 @@ class CapabilityMCPTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("send:true",HTML)
             self.assertNotIn("fetch(",HTML)
 
-    async def test_lifecycle_probe_is_read_only_and_fixed(self):
+    async def test_lifecycle_probe_records_only_bounded_samples(self):
         from ai_agent_engine.native_ui_lifecycle_probe import URI, HTML, MARKER
         async with Client(self.server) as client:
             tools = {t.name:t for t in (await client.list_tools()).tools}
@@ -83,12 +83,18 @@ class CapabilityMCPTests(unittest.IsolatedAsyncioTestCase):
             sample = tools["sample_panel_lifecycle"]
             self.assertIn("visibility",str(sample))
             self.assertIn("app",str(sample))
-            self.assertFalse(sample.input_schema.get("properties"))
+            self.assertEqual(set(sample.input_schema.get("properties",{})),{"run_id","sequence","visibility"})
             result = await client.call_tool("sample_panel_lifecycle",{})
             self.assertFalse(result.is_error,str(result))
             value = json.loads(result.content[0].text)
             self.assertEqual(value["marker"],MARKER)
             self.assertIsInstance(value["server_unix_ms"],int)
+            self.assertEqual(self.store.panel_lifecycle_journal.status()["runs"],[])
+            args={"run_id":"a"*32,"sequence":1,"visibility":"visible"}
+            self.assertFalse((await client.call_tool("sample_panel_lifecycle",args)).is_error)
+            self.assertTrue((await client.call_tool("sample_panel_lifecycle",args)).is_error)
+            self.assertTrue((await client.call_tool("panel_lifecycle_status",{})).is_error)
+            self.assertEqual(self.store.panel_lifecycle_journal.status()["runs"][0]["samples"][0]["sequence"],1)
             self.assertIn("sample_panel_lifecycle",str(await client.read_resource(URI)))
             self.assertIn("event.isTrusted",HTML)
             self.assertIn("[0, 10000, 30000]",HTML)
