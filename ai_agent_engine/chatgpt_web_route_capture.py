@@ -132,20 +132,33 @@ def _page_ui_ready(page: object) -> bool:
 
 def observe_selected_successor(pin: PinnedProjectChat, page: object,
                                pages: list) -> BrowserChatObservation:
-    """Verify an already selected exact project URL, corroborated by its UI link.
+    """Match the exact project/conversation identity and a visible expected link.
 
-    An owner argument is only an expected URL, never membership evidence.
-    Do not navigate, read chat messages or create a second browser connection.
+    ChatGPT can use a bare project ID in the sidebar and append a project slug
+    in the address bar. Both must resolve to the same validated Project UUID
+    and conversation UUID. Persist the actual observed direct URL, not the
+    sidebar alias, so exact registered-chat selection keeps working.
+    No navigation, message inspection or additional browser connection.
     """
     chat_id = _conversation_id(pin.direct_url, pin.chatgpt_project_id)
+
+    def matching(candidate):
+        try:
+            return _conversation_id(candidate.url, pin.chatgpt_project_id) == chat_id
+        except BrowserRouteCaptureHold:
+            return False
+
     try:
-        if (type(pages) is not list or not 1 <= len(pages) <= 32
-                or page not in pages or page.url != pin.direct_url
-                or sum(p.url == pin.direct_url for p in pages) != 1
+        if type(pages) is not list or not 1 <= len(pages) <= 32 or page not in pages:
+            raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED")
+        # Uniqueness must cover aliases, not only identical URL strings.
+        observed_url = page.url
+        if (not matching(page)
+                or sum(matching(candidate) for candidate in pages) != 1
+                or any(candidate.url == "https://chatgpt.com/c/" + chat_id
+                       for candidate in pages)
                 or not _page_ui_ready(page)):
             raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED")
-        # The URL was validated above. Use exact link attributes, not title
-        # text or an unverified model-provided conversation identifier.
         path = urlsplit(pin.direct_url).path
         if any(c in path for c in ('"', "\\", "<", ">")):
             raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED")
@@ -155,7 +168,7 @@ def observe_selected_successor(pin: PinnedProjectChat, page: object,
         if not 1 <= count <= 8 or not any(
                 links.nth(i).is_visible() for i in range(count)):
             raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED")
-        if page.url != pin.direct_url:
+        if page.url != observed_url:
             raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED")
     except BrowserRouteCaptureHold:
         raise
@@ -163,7 +176,7 @@ def observe_selected_successor(pin: PinnedProjectChat, page: object,
         raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED") from None
     return BrowserChatObservation(
         pin.owner_id, pin.project_id, pin.agent_id, pin.chatgpt_project_id,
-        chat_id, pin.direct_url, True,
+        chat_id, observed_url, True,
     )
 
 
