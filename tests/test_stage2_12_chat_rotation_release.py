@@ -80,3 +80,31 @@ class CorrelatedReturnReleaseTests(unittest.TestCase):
         self.assertNotEqual(stage.RECEIPT,old.RECEIPT)
         with self.assertRaisesRegex(RuntimeError,"PROBE_DRIFT"):
             load("stage2_12_correlated_return_activate").new_probe("unknown")
+
+
+class AgentProposalReleaseTests(unittest.TestCase):
+    def test_proposal_tool_is_owner_only_and_probe_is_compilable(self):
+        worker=load("stage2_12_enable_task_connector")
+        probe=worker.PROBE
+        for name in ("stage2_12_isolated_task_activate",
+                     "stage2_12_registered_chat_activate",
+                     "stage2_12_chat_rotation_activate",
+                     "stage2_12_owner_dispatch_activate",
+                     "stage2_12_correlated_return_activate"):
+            probe=load(name).new_probe(probe)
+        new=load("stage2_12_agent_proposal_activate").new_probe(probe)
+        self.assertIn('"task_reserve_return","task_reserve_proposal"}',new)
+        self.assertIn("len(names)==36",new)
+        self.assertIn("len(names)==27",new)
+        self.assertIn('=={"task_read","task_submit"}',new)
+        compile(new,"agent-proposal-probe","exec")
+
+    def test_release_is_pinned_and_drift_refused(self):
+        stage=load("stage2_12_agent_proposal_stage")
+        old=load("stage2_12_correlated_return_stage")
+        self.assertEqual(stage.VERSION,"0.3.62a0")
+        self.assertEqual(stage.OLD,"f3d498b56c1ea04f5a4681dc63044e628f308f65")
+        self.assertEqual(stage.CORE,old.CORE)
+        self.assertNotEqual(stage.RECEIPT,old.RECEIPT)
+        with self.assertRaisesRegex(RuntimeError,"PROBE_DRIFT"):
+            load("stage2_12_agent_proposal_activate").new_probe("unknown")
