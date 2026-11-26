@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "62267c8077b35a1c9bdd8c182a2d71ad",
+  "source_sha": "62267c8077b35a1c9bdd8c182a2d71ad1309db7f",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_panel_readback_activate.py",
+  "script_sha256": "970044ff592c1b7c3871cc72ef0cdd66c4bae50021deca291a35100a037ebd52"
+}
