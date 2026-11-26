@@ -172,7 +172,11 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                                Client(streamable_http_client(origin+"/task-mcp",http_client=http)) as second:
                         for client,cap,other,agent in ((first,a,b,"gpt1"),(second,b,a,"gpt2")):
                             self.assertEqual({t.name for t in (await client.list_tools()).tools},
-                                             {"task_read","task_submit"})
+                                             {"task_read","task_submit","render_activation_probe"})
+                            probe=await client.call_tool("render_activation_probe",{})
+                            self.assertFalse(probe.is_error,str(probe))
+                            resource=await client.read_resource("ui://aie/activation-probe.html")
+                            self.assertIn("AIE_NATIVE_UI_PROBE",str(resource))
                             read=await client.call_tool("task_read",cap)
                             self.assertFalse(read.is_error)
                             self.assertEqual(json.loads(read.content[0].text)["agent_id"],agent)
@@ -217,6 +221,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         tools={t.name for t in (await owner.list_tools()).tools}
                         self.assertIn("browser_task_status",tools)
                         self.assertNotIn("task_read",tools)
+                        self.assertNotIn("render_activation_probe",tools)
                         self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","task_reserve_proposal","task_exchange_status","task_exchange_advance","task_exchange_admit","task_chain_admit","task_chain_status","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
                         self.assertEqual(len(tools),41)
                         chain_check=await owner.call_tool("task_chain_status",{"chain_id":chain_id})
