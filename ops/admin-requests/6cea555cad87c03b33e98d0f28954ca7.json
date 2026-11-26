@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "6cea555cad87c03b33e98d0f28954ca7",
+  "source_sha": "6cea555cad87c03b33e98d0f28954ca7b2d2fb73",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_panel_lifecycle_activate.py",
+  "script_sha256": "911ffcfbe568d878d8f11ce4392747b8b0358713594f357ff52dce54ca546bac"
+}
