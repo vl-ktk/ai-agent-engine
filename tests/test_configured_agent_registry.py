@@ -36,7 +36,7 @@ class ConfiguredAgentRegistryTests(unittest.TestCase):
                                                 ("owner","project","gpt2",1000)])
 
     def test_history_cannot_expand_current_configured_authority(self):
-        with closing(sqlite3.connect(":memory:")) as db:
+        with tempfile.TemporaryDirectory() as folder, closing(sqlite3.connect(Path(folder)/"test.sqlite")) as db:
             store=self.store(db)
             ConfiguredAgentRegistry(store,{"gpt1":frozenset({"gpt2"}),
                                            "gpt2":frozenset({"gpt1"})})
@@ -48,7 +48,7 @@ class ConfiguredAgentRegistryTests(unittest.TestCase):
             self.assertEqual(len(self.rows(db)),2)
 
     def test_scope_isolation_and_provider_neutral_configured_ids(self):
-        with closing(sqlite3.connect(":memory:")) as db:
+        with tempfile.TemporaryDirectory() as folder, closing(sqlite3.connect(Path(folder)/"test.sqlite")) as db:
             peers={"planner":frozenset({"executor"}),"executor":frozenset({"planner"})}
             a=ConfiguredAgentRegistry(self.store(db),peers)
             b=ConfiguredAgentRegistry(self.store(db,project="other"),peers)
@@ -58,7 +58,7 @@ class ConfiguredAgentRegistryTests(unittest.TestCase):
                 a.principal("gpt1")
 
     def test_invalid_graph_has_no_registry_side_effect(self):
-        with closing(sqlite3.connect(":memory:")) as db:
+        with tempfile.TemporaryDirectory() as folder, closing(sqlite3.connect(Path(folder)/"test.sqlite")) as db:
             store=self.store(db)
             with self.assertRaises(ValueError):
                 ConfiguredAgentRegistry(store,{"gpt1":frozenset({"unknown"})})
