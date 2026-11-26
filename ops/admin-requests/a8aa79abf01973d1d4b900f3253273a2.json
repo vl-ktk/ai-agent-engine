@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "a8aa79abf01973d1d4b900f3253273a2",
+  "source_sha": "a8aa79abf01973d1d4b900f3253273a22423761a",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_owner_dispatch_activate.py",
+  "script_sha256": "7fc7403950f05bdd1e25563b73a6a15134f87acf0c4d2a33f374ac90fc691f32"
+}
