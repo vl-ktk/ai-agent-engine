@@ -240,8 +240,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                 text["value"] = ""
         class Body(FakeLocator):
             def aria_snapshot(self,timeout=None):
-                return '- textbox "Ask ChatGPT":\\n  - paragraph'+(
-                    ": "+text["value"]+'\\n- button "Send"' if text["value"] else "")
+                return '- textbox "Ask ChatGPT":\n  - paragraph'+(
+                    ": "+text["value"]+'\n- button "Send"' if text["value"] else "")
         self_test = self
         original_locator = target.locator
         target.locator = lambda selector: Body() if selector=="body" else original_locator(selector)
