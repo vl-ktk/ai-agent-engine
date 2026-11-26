@@ -87,6 +87,9 @@ class TaskConnectorRouter:
                 signal.clear()
                 try:
                     recovery.reconcile_internal()
+                    chain=getattr(recovery.store,"_task_chain",None)
+                    if chain is not None:
+                        chain.reconcile_internal()
                 except Exception:
                     logging.getLogger(__name__).warning("EXCHANGE_INTERNAL_RECONCILE_HOLD")
                 ticks = 20

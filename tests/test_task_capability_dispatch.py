@@ -580,3 +580,64 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(internal.reconcile_internal()[root],"COMPLETE")
         self.assertEqual(internal.pending_results(root),())
         self.assertEqual(p.calls,3)
+
+
+    def test_dependent_chain_two_cycles_without_manual_reservation(self):
+        from ai_agent_engine.task_chain import TaskChain
+        reverse=MessagePrincipal("owner","project","gpt2",frozenset({"gpt1"}))
+        principals={"gpt1":self.sender,"gpt2":reverse}
+        chain=TaskChain(self.store,principals)
+        args=dict(request_id="chain-live-fixture",planner_id="gpt1",executor_id="gpt2",
+                  objective="Calculate sum and then mean of 2 and 4.",max_cycles=2)
+        current=chain.admit(**args)
+        chain_id=current["chain_id"]
+        class Port:
+            def activate(port,request):
+                body=json.loads(self.store.read_task(request.approval.task_id,request.grant.token)["body"])
+                if body["type"]=="agent_task_planning":
+                    answer={"type":"agent_task_proposal","recipient_id":"gpt2","task":"sum 2 and 4"}
+                elif body["type"]=="approved_agent_task":
+                    answer={"sum":6,"count":2} if body["task"]=="sum 2 and 4" else {"mean":3}
+                else:
+                    first=body["cycle"]==1
+                    self.assertEqual(json.loads(body["result_body"]),
+                                     {"sum":6,"count":2} if first else {"mean":3})
+                    answer={"type":"chain_review","in_reply_to":body["in_reply_to"],
+                            "decision":"continue" if first else "finish",
+                            "review":"Verified correct", "next_task":"mean of confirmed sum 6 count 2" if first else ""}
+                self.store.submit_result(request.approval.task_id,request.grant.token,
+                                         kind="result",body=json.dumps(answer))
+                return ActivationReceipt(request.attempt_id,SendStatus.SUBMITTED)
+        dispatcher=CapabilityDispatcher(self.store,self.routes,Port())
+        seen=set()
+        for expected in ("DISPATCH_PLANNING","DISPATCH_EXECUTION","DISPATCH_REVIEW",
+                         "DISPATCH_EXECUTION","DISPATCH_REVIEW"):
+            self.assertEqual(current["phase"],expected)
+            task=current["next_task_id"]
+            self.assertNotIn(task,seen)
+            seen.add(task)
+            dispatcher.dispatch(DispatchApproval(task,current["recipient_id"],1))
+            current=chain.reconcile_internal()[chain_id]
+        self.assertEqual((current["phase"],current["completed_cycles"]),("COMPLETE",2))
+        self.assertEqual(chain.admit(**args),current)
+        with closing(sqlite3.connect(self.path)) as db:
+            store,routes=self.fixture(db,RLock())
+            recovered=TaskChain(store,principals)
+            self.assertEqual(recovered.reconcile_internal()[chain_id],current)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ae_task_assignments").fetchone()[0],6)
+
+    def test_chain_admission_conflict_and_untracked_receipt(self):
+        from ai_agent_engine.task_chain import TaskChain
+        from ai_agent_engine.task_capabilities import CapabilityDenied
+        principals={"gpt1":self.sender,"gpt2":MessagePrincipal(
+            "owner","project","gpt2",frozenset({"gpt1"}))}
+        chain=TaskChain(self.store,principals)
+        args=dict(request_id="chain-fixture-conflict",planner_id="gpt1",executor_id="gpt2",
+                  objective="Test",max_cycles=2)
+        current=chain.admit(**args)
+        with self.assertRaisesRegex(CapabilityDenied,"CHAIN_ADMISSION_CONFLICT"):
+            chain.admit(**dict(args,objective="Different"))
+        grant=self.store.issue(current["next_task_id"],agent_id="gpt1",expected_generation=0)
+        self.store.submit_result(grant.task_id,grant.token,kind="result",body="untracked")
+        held=chain.reconcile_internal()[current["chain_id"]]
+        self.assertEqual((held["phase"],held["reason"]),("HOLD","UNTRACKED_RECEIPT"))
