@@ -55,3 +55,28 @@ class OwnerDispatchReleaseTests(unittest.TestCase):
         self.assertNotEqual(stage.RECEIPT,load("stage2_12_capability_dispatch_stage").RECEIPT)
         with self.assertRaisesRegex(RuntimeError,"PROBE_DRIFT"):
             load("stage2_12_owner_dispatch_activate").new_probe("unknown")
+
+
+class CorrelatedReturnReleaseTests(unittest.TestCase):
+    def test_return_tool_is_owner_only_and_probe_is_compilable(self):
+        worker=load("stage2_12_enable_task_connector")
+        old=load("stage2_12_owner_dispatch_activate").new_probe(
+            load("stage2_12_chat_rotation_activate").new_probe(
+                load("stage2_12_registered_chat_activate").new_probe(
+                    load("stage2_12_isolated_task_activate").new_probe(worker.PROBE))))
+        new=load("stage2_12_correlated_return_activate").new_probe(old)
+        self.assertIn('"browser_dispatch_capability_task","task_reserve_return"}',new)
+        self.assertIn("len(names)==35",new)
+        self.assertIn("len(names)==27",new)
+        self.assertIn('=={"task_read","task_submit"}',new)
+        compile(new,"correlated-return-probe","exec")
+
+    def test_release_is_pinned_and_drift_refused(self):
+        stage=load("stage2_12_correlated_return_stage")
+        old=load("stage2_12_owner_dispatch_stage")
+        self.assertEqual(stage.VERSION,"0.3.61a0")
+        self.assertEqual(stage.OLD,"e89db322c1c3fc8a4adfd98f43d81adee50a0c38")
+        self.assertEqual(stage.CORE,old.CORE)
+        self.assertNotEqual(stage.RECEIPT,old.RECEIPT)
+        with self.assertRaisesRegex(RuntimeError,"PROBE_DRIFT"):
+            load("stage2_12_correlated_return_activate").new_probe("unknown")
