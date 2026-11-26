@@ -98,3 +98,35 @@ class TaskRouteTests(unittest.TestCase):
         store=TaskCapabilityStore(foreign)
         with self.assertRaisesRegex(SendRoutingHold,"TRUSTED_SINGLE_WRITER_REQUIRED"):
             TaskRouteResolver(self.bus,store,self.routes)
+
+
+    def test_body_change_invalidates_snapshot_even_if_stored_digest_unchanged(self):
+        task=self.assign()
+        before=self.resolver.resolve(task)
+        with self.db:
+            self.db.execute("UPDATE ae_task_assignments SET body=? WHERE task_id=?",
+                            ("different synthetic body",task))
+        with self.assertRaisesRegex(SendRoutingHold,"ROUTE_OR_TASK_CHANGED"):
+            self.resolver.revalidate(before)
+
+    def test_live_grant_preflight_requires_current_unexpired_grant(self):
+        task=self.assign()
+        initial=self.resolver.resolve(task)
+        with self.assertRaisesRegex(SendRoutingHold,"LIVE_GRANT_REQUIRED"):
+            self.resolver.revalidate_live_grant(initial)
+        self.store.issue(task,agent_id="gpt1",expected_generation=0,ttl_seconds=30)
+        issued=self.resolver.resolve(task)
+        self.assertTrue(issued.grant_active)
+        self.assertEqual(self.resolver.revalidate_live_grant(issued),issued)
+        self.now+=30
+        with self.assertRaisesRegex(SendRoutingHold,"ROUTE_OR_TASK_CHANGED"):
+            self.resolver.revalidate_live_grant(issued)
+        with self.assertRaisesRegex(SendRoutingHold,"LIVE_GRANT_REQUIRED"):
+            self.resolver.revalidate_live_grant(self.resolver.resolve(task))
+
+    def test_revoked_grant_refused_by_preflight(self):
+        task=self.assign()
+        self.store.issue(task,agent_id="gpt1",expected_generation=0)
+        self.store.revoke(task,expected_generation=1)
+        with self.assertRaisesRegex(SendRoutingHold,"LIVE_GRANT_REQUIRED"):
+            self.resolver.revalidate_live_grant(self.resolver.resolve(task))
