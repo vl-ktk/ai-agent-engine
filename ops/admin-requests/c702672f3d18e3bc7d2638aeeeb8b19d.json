@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "c702672f3d18e3bc7d2638aeeeb8b19d",
+  "source_sha": "c702672f3d18e3bc7d2638aeeeb8b19da1006b03",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_exchange_recovery_stage.py",
+  "script_sha256": "8b8c1ff91c853a1f1c9e6f3c23fa1db114675cfc0caaf5bee184468ab3b4ec43"
+}
