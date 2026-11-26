@@ -501,3 +501,55 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(recovery.consume_next_result(root),state)
         self.assertEqual(p.calls,2)
         self.assertIsNone(recovery.consume_next_result(root))
+
+
+    def test_host_runtime_drains_complete_exchange_and_event_markers(self):
+        from ai_agent_engine.task_exchange_recovery import ExchangeRecovery
+        from ai_agent_engine.task_exchange_host import ExchangeHostRuntime
+        c,p,_=self.coordinator_fixture()
+        recovery=ExchangeRecovery(c.dispatcher,c.principals)
+        root=c.authorization.planning_task_id
+        recovery.admit(c.authorization)
+        host=ExchangeHostRuntime(recovery)
+        result=host.run(root)
+        self.assertEqual((result.disposition,result.state.phase),("FINISHED","COMPLETE"))
+        self.assertEqual(p.calls,3)
+        self.assertEqual(recovery.pending_results(root),())
+        self.assertEqual(host.run(root),result)
+        self.assertEqual(p.calls,3)
+
+    def test_host_runtime_wait_and_resume_on_committed_receipts(self):
+        from ai_agent_engine.task_exchange_recovery import ExchangeRecovery
+        from ai_agent_engine.task_exchange_host import ExchangeHostRuntime
+        c,p,_=self.coordinator_fixture(port_mode="async")
+        recovery=ExchangeRecovery(c.dispatcher,c.principals)
+        root=c.authorization.planning_task_id
+        recovery.admit(c.authorization)
+        host=ExchangeHostRuntime(recovery)
+        for index,phase in enumerate(("WAIT_PLANNING","WAIT_EXECUTION","WAIT_RETURN"),1):
+            result=host.run(root,wait_seconds=0.001)
+            self.assertEqual((result.disposition,result.state.phase),("WAITING",phase))
+            self.assertEqual(p.calls,index)
+            p.complete()
+        result=host.run(root)
+        self.assertEqual((result.disposition,result.state.phase),("FINISHED","COMPLETE"))
+        self.assertEqual(p.calls,3)
+        self.assertEqual(recovery.pending_results(root),())
+
+    def test_host_runtime_holds_unknown_and_rejects_invalid_wait(self):
+        from ai_agent_engine.task_exchange_recovery import ExchangeRecovery
+        from ai_agent_engine.task_exchange_host import ExchangeHostRuntime
+        from ai_agent_engine.task_capabilities import CapabilityDenied
+        c,p,_=self.coordinator_fixture(port_mode="unknown")
+        recovery=ExchangeRecovery(c.dispatcher,c.principals)
+        root=c.authorization.planning_task_id
+        recovery.admit(c.authorization)
+        host=ExchangeHostRuntime(recovery)
+        for bad in (-1,61,float("nan"),True):
+            with self.assertRaisesRegex(CapabilityDenied,"INVALID_EXCHANGE_WAIT"):
+                host.run(root,wait_seconds=bad)
+        self.assertEqual(p.calls,0)
+        result=host.run(root)
+        self.assertEqual((result.disposition,result.state.reason),("HELD","UNKNOWN_SEND"))
+        self.assertEqual(host.run(root),result)
+        self.assertEqual(p.calls,1)
