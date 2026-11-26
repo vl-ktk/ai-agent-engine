@@ -2,6 +2,7 @@
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+import json
 from threading import RLock
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from uuid import UUID
 
 from ai_agent_engine.agent_message_bus import AgentMessageBus, MessagePrincipal
 from ai_agent_engine.task_capabilities import TaskCapabilityStore
+from ai_agent_engine.task_correlated_return import reserve_correlated_return, result_digest
 from ai_agent_engine.chatgpt_web_routes import ChatGPTProjectRouteRegistry, BrowserChatObservation
 from ai_agent_engine.chatgpt_web_send_only import SendStatus
 from ai_agent_engine.task_capability_dispatch import (
@@ -80,6 +82,46 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(port.calls,1)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM ae_agent_messages").fetchone()[0],0)
         self.assertNotIn("token",str(self.db.execute("PRAGMA table_info(ae_capability_dispatch)").fetchall()))
+
+    def test_correlated_round_trip_survives_restart_without_duplicate_delivery(self):
+        # This exercises the existing dispatcher in both directions, not a
+        # real chat or autonomous activation. Each dispatch is explicit.
+        outbound = SyntheticPort(self.store)
+        d = CapabilityDispatcher(self.store, self.routes, outbound)
+        self.assertEqual(d.dispatch(self.approval).status, "RESULT_RECORDED")
+        receipt = self.store.collect_result(self.task)
+        reverse = MessagePrincipal("owner", "project", "gpt2", frozenset({"gpt1"}))
+        args = dict(parent_task_id=self.task, expected_recipient_id="gpt1",
+                    approved_result_digest=result_digest(receipt))
+        child = reserve_correlated_return(self.store, reverse, **args)
+        self.assertNotEqual(child["task_id"], self.task)
+        self.assertEqual(child["in_reply_to"], self.task)
+        # Reopen before returning to simulate a host restart after reservation.
+        with closing(sqlite3.connect(self.path)) as db:
+            store, routes = self.fixture(db, RLock())
+            replay = reserve_correlated_return(store, reverse, **args)
+            self.assertEqual(replay["task_id"], child["task_id"])
+            port = SyntheticPort(store)
+            dispatcher = CapabilityDispatcher(store, routes, port)
+            approval = DispatchApproval(child["task_id"], "gpt1", 1)
+            self.assertEqual(dispatcher.dispatch(approval).status, "RESULT_RECORDED")
+            self.assertTrue(port.fenced)
+            returned = store.collect_result(child["task_id"])
+            self.assertEqual(returned["agent_id"], "gpt1")
+            self.assertEqual(returned["correlation_id"], child["task_id"])
+            self.assertTrue(returned["body"].endswith(" completed"))
+            data = json.loads(returned["body"].removesuffix(" completed"))
+            self.assertEqual(data["in_reply_to"], self.task)
+            self.assertEqual(data["from_agent"], "gpt2")
+            self.assertEqual(data["result_body"], receipt["body"])
+            self.assertEqual(store.collect_result(self.task), receipt)
+            self.assertEqual(dispatcher.dispatch(approval).status, "RESULT_RECORDED")
+            self.assertEqual(reserve_correlated_return(store, reverse, **args)["task_id"],
+                             child["task_id"])
+            self.assertEqual(port.calls, 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ae_task_assignments").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ae_agent_messages").fetchone()[0], 0)
+        self.assertEqual(outbound.calls, 1)
 
     def test_crash_restart_keeps_unknown_fence_and_grant(self):
         port = SyntheticPort(self.store,mode="crash")
