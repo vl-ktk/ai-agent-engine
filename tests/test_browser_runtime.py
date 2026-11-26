@@ -216,6 +216,48 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         store.revoke(grant.task_id, expected_generation=grant.generation)
         self.assertEqual((await self.rotate_fixture(successor.url, op="rotation_test_04"))["revision"], 2)
 
+    async def test_capability_dispatch_uses_one_leased_browser_operation(self):
+        from ai_agent_engine.agent_message_bus import MessagePrincipal
+        from tests.test_browser_operator import FakeLocator
+        routes, store, successor = self.rotation_fixture()
+        route = routes.active(agent_id="gpt2")
+        # Replace the registered GPT2 fixture page with a dynamic editor.
+        target = type(successor)(route.direct_url)
+        self.context.pages[2] = target
+        text = {"value": "", "sent": 0, "grant": None}
+        task = store.assign(MessagePrincipal("owner","project","gpt1",frozenset({"gpt2"})),
+                            recipient_id="gpt2",body="synthetic",request_id="dispatch-runtime-01")["task_id"]
+        class Editor(FakeLocator):
+            def fill(self, value, timeout=None):
+                text["value"] = value
+        class Send(FakeLocator):
+            def click(self, timeout=None):
+                text["sent"] += 1
+                import re
+                token = re.search(r"capability ([A-Za-z0-9_-]{43})",text["value"]).group(1)
+                self_test.assertEqual(store.read_task(task,token)["agent_id"],"gpt2")
+                store.submit_result(task,token,kind="result",body="verified")
+                text["value"] = ""
+        class Body(FakeLocator):
+            def aria_snapshot(self,timeout=None):
+                return '- textbox "Ask ChatGPT":\\n  - paragraph'+(
+                    ": "+text["value"]+'\\n- button "Send"' if text["value"] else "")
+        self_test = self
+        original_locator = target.locator
+        target.locator = lambda selector: Body() if selector=="body" else original_locator(selector)
+        target.get_by_role = lambda role,name,exact: Editor() if role=="textbox" else Send()
+        result = json.loads(await self.runtime.dispatch_capability_task(
+            task,"gpt2",1,"dispatch_runtime_01",allowed_agents=frozenset({"gpt1","gpt2"})))
+        self.assertEqual(result["status"],"RESULT_RECORDED")
+        self.assertEqual(text["sent"],1)
+        self.assertEqual(store.collect_result(task)["body"],"verified")
+        again = json.loads(await self.runtime.dispatch_capability_task(
+            task,"gpt2",1,"dispatch_runtime_02",allowed_agents=frozenset({"gpt1","gpt2"})))
+        self.assertEqual(again["status"],"RESULT_RECORDED")
+        self.assertEqual(text["sent"],1)
+        self.assertNotIn("capability ",json.dumps(result))
+        self.assertEqual(len(self.context.pages),4)
+
     async def test_admission_idempotency_and_fixed_scope(self):
         first = self.start()
         self.assertEqual(first["status"], "RUNNING")

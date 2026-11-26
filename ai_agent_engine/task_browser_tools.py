@@ -187,6 +187,46 @@ class TaskBrowserTools:
                                 operation=operation)
         return json.dumps(result, separators=(",", ":"))
 
+    def dispatch_capability_task(self, task_id: str, recipient_id: str,
+                                 expected_revision: int) -> str:
+        """Trusted host-only composition within the already-running owner task."""
+        from dataclasses import asdict
+        from .agent_message_bus import AgentMessageBus
+        from .task_capabilities import TaskCapabilityStore, CapabilityDenied
+        from .chatgpt_web_routes import ChatGPTProjectRouteRegistry, ChatRouteHold
+        from .task_capability_dispatch import CapabilityDispatcher, DispatchApproval, DispatchHold
+        from .task_capability_browser_port import LeasedCapabilityPort
+
+        self._assert_running()
+
+        def operation():
+            with self._inbox._lock:
+                record = self._inbox._scoped_record(self._task_id,self._scope)
+                db = self._inbox._store._db()
+                owner, project = record.owner_id, record.project_id
+                row = db.execute("""SELECT chatgpt_project_id FROM ae_chatgpt_routes
+                    WHERE owner_id=? AND project_id=? AND agent_id=?
+                    ORDER BY revision DESC LIMIT 1""",
+                    (owner,project,recipient_id)).fetchone()
+                if row is None:
+                    raise BrowserHold("REGISTERED_ROUTE_UNAVAILABLE")
+                routes = ChatGPTProjectRouteRegistry(db,self._inbox._lock,
+                    owner_id=owner,project_id=project,chatgpt_project_id=row[0],
+                    allowed_agents=frozenset({recipient_id}))
+                store = TaskCapabilityStore(AgentMessageBus(db,self._inbox._lock,
+                    owner_id=owner,project_id=project))
+            dispatcher = CapabilityDispatcher(store,routes,
+                LeasedCapabilityPort(self,store,routes))
+            try:
+                return asdict(dispatcher.dispatch(
+                    DispatchApproval(task_id,recipient_id,expected_revision)))
+            except (DispatchHold,CapabilityDenied,ChatRouteHold):
+                raise BrowserHold("CAPABILITY_DISPATCH_HOLD") from None
+
+        result = self._gate.run(self._task_id,self._scope,actor_id=self._worker_id,
+            action=ProtectedAction.EXECUTE_TOOL,operation=operation)
+        return json.dumps(result,separators=(",",":"))
+
     def allowed_tools(self) -> tuple[Tool, ...]:
         """Register a real, scoped browser in the existing Agent loop."""
         output: list[Tool] = []

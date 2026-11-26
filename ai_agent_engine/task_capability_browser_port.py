@@ -1,0 +1,128 @@
+"""Single owner-approved, leased browser delivery for capability tasks.
+
+The caller supplies the existing scoped TaskBrowserTools and verified registry.
+No new browser connection, tab creation, public endpoint, provider permission
+changes, or transcript export. A native confirmation or uncertain UI is not
+an authorization to continue.
+"""
+from hashlib import sha256
+from hmac import compare_digest
+from .browser_operator import BrowserHold
+from .chatgpt_web_route_capture import (
+    PinnedProjectChat, observe_selected_successor, _conversation_id,
+    BrowserRouteCaptureHold,
+)
+from .chatgpt_web_send_only import SendStatus
+from .task_capability_dispatch import ActivationReceipt, ActivationRequest
+
+
+class LeasedCapabilityPort:
+    def __init__(self, tools, store, routes):
+        self._tools, self._store, self._routes = tools, store, routes
+        self._browser = tools._browser
+
+    def _route_verified(self, route):
+        browser = self._browser
+        _, page, host = browser._current()
+        if host != "chatgpt.com" or page.url != route.direct_url:
+            raise BrowserHold("DISPATCH_ROUTE_UNVERIFIED")
+        # The sidebar can present either alias of the same project URL.
+        # Derive only the same validated project/conversation identity.
+        canonical = ("https://chatgpt.com/g/" + route.chatgpt_project_id
+                     + "/c/" + route.conversation_id)
+        for url in dict.fromkeys((route.direct_url, canonical)):
+            try:
+                observation = observe_selected_successor(
+                    PinnedProjectChat(route.owner_id, route.project_id,
+                                      route.agent_id, route.chatgpt_project_id, url),
+                    page, browser._context.pages)
+                if (observation.conversation_id == route.conversation_id
+                        and observation.direct_url == route.direct_url):
+                    return
+            except BrowserRouteCaptureHold:
+                continue
+        raise BrowserHold("DISPATCH_ROUTE_UNVERIFIED")
+
+    def _composer(self, *, expected=None):
+        # Snapshot stays inside the leased host. No untrusted page text or
+        # capability is returned to the owner model.
+        snapshot = self._browser.snapshot()
+        if snapshot.get("truncated") or snapshot.get("host") != "chatgpt.com":
+            raise BrowserHold("DISPATCH_COMPOSER_UNVERIFIED")
+        lines = snapshot["untrusted_accessibility"].splitlines()
+        # Do not click native app consent, challenge or in-flight controls.
+        if any('Allow ChatGPT to use' in line or 'button "Stop generating"' in line
+               or 'button "Continue generating"' in line for line in lines):
+            raise BrowserHold("DISPATCH_COMPOSER_BUSY")
+        matches = [i for i,line in enumerate(lines)
+                   if line.strip().rstrip(":") == '- textbox "Ask ChatGPT"']
+        if len(matches) != 1 or matches[0] + 1 >= len(lines):
+            raise BrowserHold("DISPATCH_COMPOSER_UNVERIFIED")
+        line = lines[matches[0]+1].strip()
+        if expected is None:
+            if line != "- paragraph":
+                raise BrowserHold("DISPATCH_COMPOSER_NOT_EMPTY")
+        else:
+            # The exact fixed prompt must occupy the single editor paragraph.
+            if line not in ("- paragraph: "+expected,
+                            '- paragraph: "'+expected+'"'):
+                raise BrowserHold("DISPATCH_COMPOSER_CHANGED")
+            if sum(line.strip().rstrip(":") == '- button "Send"' for line in lines) != 1:
+                raise BrowserHold("DISPATCH_SEND_UNVERIFIED")
+
+    def _check_grant(self, request):
+        route, grant = request.route, request.grant
+        if self._routes.active(agent_id=route.agent_id) != route:
+            raise BrowserHold("DISPATCH_ROUTE_CHANGED")
+        row = self._store._row(grant.task_id)
+        if (row is None or row[0] != route.agent_id or row[2] != grant.generation
+                or row[5] or row[6] is not None
+                or row[4] <= self._store._now()
+                or not compare_digest(row[3], sha256(grant.token.encode("ascii")).digest())):
+            raise BrowserHold("DISPATCH_GRANT_CHANGED")
+
+    def activate(self, request):
+        if type(request) is not ActivationRequest:
+            raise BrowserHold("UNTRUSTED_DISPATCH_REQUEST")
+        route = request.route
+        grant = request.grant
+        attempt = request.attempt_id
+        status = SendStatus.NOT_SENT
+        try:
+            self._tools._assert_running()
+            browser = self._browser
+            browser._sync_tabs()
+            matches = [key for key,page in browser._tabs.items()
+                       if page.url == route.direct_url]
+            if len(matches) != 1:
+                raise BrowserHold("DISPATCH_ROUTE_UNAVAILABLE")
+            browser.select_tab(matches[0])
+            self._route_verified(route)
+            self._composer()
+            with self._store._lock:
+                self._check_grant(request)
+            prompt = (
+                f"Поручение владельца AI Agent Engine для {route.agent_id.upper()}. "
+                "Используй именно подключённый AI Agent Engine Workers. "
+                f"Вызови task_read с task_id {grant.task_id} и capability {grant.token}. "
+                "Выполни полученное задание и вызови task_submit с тем же task_id "
+                "и capability, kind=result или error, body в формате из задания. "
+                "Не повторяй временный ключ в ответе. Никаких других действий. "
+                "Если инструмент недоступен, сообщи об этом без имитации результата."
+            )
+            # Once fill starts, an uncertain outcome includes a residual draft.
+            # Never clear, re-fill or re-send it automatically.
+            status = SendStatus.UNKNOWN_SEND
+            browser.fill("textbox","Ask ChatGPT",prompt)
+            self._route_verified(route)
+            self._composer(expected=prompt)
+            self._tools._assert_running()
+            with self._store._lock:
+                self._check_grant(request)
+                self._route_verified(route)
+                if browser.click("button","Send")["status"] == "CLICK_ATTEMPTED":
+                    status = SendStatus.SUBMITTED
+        except Exception:
+            # Sanitized receipt; no error text, page URL or capability.
+            pass
+        return ActivationReceipt(attempt,status)
