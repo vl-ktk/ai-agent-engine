@@ -8,6 +8,7 @@ it, publish it, or persist the raw bearer in the mailbox. No wake mechanism.
 from .task_capabilities import TaskCapabilityStore, CapabilityDenied
 from .agent_message_bus import MessagePrincipal
 from .task_correlated_return import reserve_correlated_return, result_digest
+from .task_agent_proposal import reserve_agent_proposal
 
 
 def register_task_owner_tools(server, store, principals):
@@ -84,5 +85,22 @@ def register_task_owner_tools(server, store, principals):
         if principal is None or recipient_id not in principals:
             raise ToolError("MESSAGE_ROLE_DENIED")
         return invoke(reserve_correlated_return, store, principal,
+                      parent_task_id=parent_task_id, expected_recipient_id=recipient_id,
+                      approved_result_digest=approved_result_digest, ttl_seconds=ttl_seconds)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                             idempotentHint=True, openWorldHint=False))
+    async def task_reserve_proposal(parent_task_id: str, agent_id: str, recipient_id: str,
+                                    approved_result_digest: str, ttl_seconds: int=900):
+        """Owner only: reserve an approved task formulated by a planning agent.
+
+        The stored planning assignment must name the destination. The exact
+        result digest binds approval to the agent's actual proposed task.
+        This does not dispatch, grant a capability or activate a chat.
+        """
+        principal = principals.get(agent_id)
+        if principal is None or recipient_id not in principals:
+            raise ToolError("MESSAGE_ROLE_DENIED")
+        return invoke(reserve_agent_proposal, store, principal,
                       parent_task_id=parent_task_id, expected_recipient_id=recipient_id,
                       approved_result_digest=approved_result_digest, ttl_seconds=ttl_seconds)
