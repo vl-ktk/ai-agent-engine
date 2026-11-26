@@ -166,30 +166,37 @@ class TaskCapabilityStore:
                 or type(ttl_seconds) is not int or not 1 <= ttl_seconds <= _MAX_TTL):
             raise CapabilityDenied("INVALID_ASSIGNMENT")
         with self._transaction():
-            now = self._now()
-            assignment = self._assignment(task_id)
-            if (assignment is None or assignment[0] != agent_id
-                    or assignment[2] != "task" or assignment[5] <= now):
-                raise CapabilityDenied("ASSIGNMENT_DENIED")
-            row = self._row(task_id)
-            if (0 if row is None else row[2]) != expected_generation:
-                raise CapabilityDenied("GENERATION_CONFLICT")
-            if row is not None and row[6] is not None:
-                raise CapabilityDenied("TASK_ALREADY_COMPLETED")
-            if row is not None and row[:2] != (agent_id, assignment[4]):
-                raise CapabilityDenied("ASSIGNMENT_CHANGED")
-            token = secrets.token_urlsafe(32)
-            generation = expected_generation + 1
-            expires = min(now + ttl_seconds, assignment[5])
-            self._db.execute("""INSERT INTO ae_task_capabilities
-                (owner_id,project_id,task_id,agent_id,correlation_id,generation,token_hash,expires_at)
-                VALUES(?,?,?,?,?,?,?,?)
-                ON CONFLICT(owner_id,project_id,task_id) DO UPDATE SET
-                generation=excluded.generation,token_hash=excluded.token_hash,
-                expires_at=excluded.expires_at,revoked=0""",
-                (*self._scope,task_id,agent_id,assignment[4],generation,
-                 sha256(token.encode("ascii")).digest(),expires))
-            return TaskCapability(task_id,agent_id,generation,expires,token)
+            return self._issue_locked(task_id, agent_id=agent_id,
+                expected_generation=expected_generation, ttl_seconds=ttl_seconds)
+
+    def _issue_locked(self, task_id, *, agent_id, expected_generation, ttl_seconds):
+        """Internal writer-only helper; callers validate arguments and own the transaction."""
+        if not self._db.in_transaction:
+            raise CapabilityDenied("WRITER_TRANSACTION_REQUIRED")
+        now = self._now()
+        assignment = self._assignment(task_id)
+        if (assignment is None or assignment[0] != agent_id
+                or assignment[2] != "task" or assignment[5] <= now):
+            raise CapabilityDenied("ASSIGNMENT_DENIED")
+        row = self._row(task_id)
+        if (0 if row is None else row[2]) != expected_generation:
+            raise CapabilityDenied("GENERATION_CONFLICT")
+        if row is not None and row[6] is not None:
+            raise CapabilityDenied("TASK_ALREADY_COMPLETED")
+        if row is not None and row[:2] != (agent_id, assignment[4]):
+            raise CapabilityDenied("ASSIGNMENT_CHANGED")
+        token = secrets.token_urlsafe(32)
+        generation = expected_generation + 1
+        expires = min(now + ttl_seconds, assignment[5])
+        self._db.execute("""INSERT INTO ae_task_capabilities
+            (owner_id,project_id,task_id,agent_id,correlation_id,generation,token_hash,expires_at)
+            VALUES(?,?,?,?,?,?,?,?)
+            ON CONFLICT(owner_id,project_id,task_id) DO UPDATE SET
+            generation=excluded.generation,token_hash=excluded.token_hash,
+            expires_at=excluded.expires_at,revoked=0""",
+            (*self._scope,task_id,agent_id,assignment[4],generation,
+             sha256(token.encode("ascii")).digest(),expires))
+        return TaskCapability(task_id,agent_id,generation,expires,token)
 
     def revoke(self, task_id, *, expected_generation):
         """Trusted core only. Stale revocation cannot revoke a newer grant."""
