@@ -102,6 +102,27 @@ def bind_existing_owner_project_chat(
         return capture.bind_initial(pin)
 
 
+def require_no_live_worker_grants(db, owner_id, project_id, agent_id):
+    """Caller holds the existing writer lock; never revoke or delete grants."""
+    # A completed, revoked or expired grant cannot execute unfinished
+    # work in the old conversation. A live grant must be resolved by
+    # the owner first; never silently revoke or redispatch it.
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' "
+        "AND name='ae_task_capabilities'"
+    ).fetchone():
+        raise BrowserRouteCaptureHold("WORKER_GRANT_STATE_UNAVAILABLE")
+    if db.execute(
+        """SELECT 1 FROM ae_task_capabilities
+           WHERE owner_id=? AND project_id=? AND agent_id=?
+             AND completed_at IS NULL AND revoked=0 AND expires_at>?
+           LIMIT 1""",
+        (owner_id, project_id, agent_id,
+         time.time()),
+    ).fetchone():
+        raise BrowserRouteCaptureHold("WORKER_GRANT_ACTIVE")
+
+
 def rotate_existing_owner_project_chat(
     runtime: OwnerBrowserRuntime, pin: PinnedProjectChat, *,
     expected_conversation_id: str, expected_revision: int, rotation_key: str,
@@ -122,23 +143,8 @@ def rotate_existing_owner_project_chat(
             active = capture._routes.active(agent_id=pin.agent_id)
             if active.chatgpt_project_id != pin.chatgpt_project_id:
                 raise BrowserRouteCaptureHold("UNTRUSTED_PROJECT_PIN")
-            # A completed, revoked or expired grant cannot execute unfinished
-            # work in the old conversation. A live grant must be resolved by
-            # the owner first; never silently revoke or redispatch it.
-            if not db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' "
-                "AND name='ae_task_capabilities'"
-            ).fetchone():
-                raise BrowserRouteCaptureHold("WORKER_GRANT_STATE_UNAVAILABLE")
-            if db.execute(
-                """SELECT 1 FROM ae_task_capabilities
-                   WHERE owner_id=? AND project_id=? AND agent_id=?
-                     AND completed_at IS NULL AND revoked=0 AND expires_at>?
-                   LIMIT 1""",
-                (runtime.scope.owner_id, runtime.project_id, pin.agent_id,
-                 time.time()),
-            ).fetchone():
-                raise BrowserRouteCaptureHold("WORKER_GRANT_ACTIVE")
+            require_no_live_worker_grants(db, runtime.scope.owner_id,
+                                          runtime.project_id, pin.agent_id)
             return capture.rotate(
                 pin, expected_conversation_id=expected_conversation_id,
                 expected_revision=expected_revision, rotation_key=rotation_key,

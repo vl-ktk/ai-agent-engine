@@ -130,6 +130,43 @@ def _page_ui_ready(page: object) -> bool:
         return False
 
 
+def observe_selected_successor(pin: PinnedProjectChat, page: object,
+                               pages: list) -> BrowserChatObservation:
+    """Verify an already selected exact project URL, corroborated by its UI link.
+
+    An owner argument is only an expected URL, never membership evidence.
+    Do not navigate, read chat messages or create a second browser connection.
+    """
+    chat_id = _conversation_id(pin.direct_url, pin.chatgpt_project_id)
+    try:
+        if (type(pages) is not list or not 1 <= len(pages) <= 32
+                or page not in pages or page.url != pin.direct_url
+                or sum(p.url == pin.direct_url for p in pages) != 1
+                or not _page_ui_ready(page)):
+            raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED")
+        # The URL was validated above. Use exact link attributes, not title
+        # text or an unverified model-provided conversation identifier.
+        path = urlsplit(pin.direct_url).path
+        if any(c in path for c in ('"', "\\", "<", ">")):
+            raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED")
+        links = page.locator('a[href="' + path + '"], a[href="' +
+                             pin.direct_url + '"]')
+        count = links.count()
+        if not 1 <= count <= 8 or not any(
+                links.nth(i).is_visible() for i in range(count)):
+            raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED")
+        if page.url != pin.direct_url:
+            raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED")
+    except BrowserRouteCaptureHold:
+        raise
+    except Exception:
+        raise BrowserRouteCaptureHold("SUCCESSOR_CHAT_UNVERIFIED") from None
+    return BrowserChatObservation(
+        pin.owner_id, pin.project_id, pin.agent_id, pin.chatgpt_project_id,
+        chat_id, pin.direct_url, True,
+    )
+
+
 class BrowserVerifiedRouteCapture:
     """Browser observation + durable CAS on the registry's ONE TaskInbox writer.
 

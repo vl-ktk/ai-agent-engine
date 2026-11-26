@@ -105,7 +105,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                     async with httpx.AsyncClient(headers=headers(letter)) as http:
                         async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as legacy:
                             names={t.name for t in (await legacy.list_tools()).tools}
-                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect"})
+                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","browser_rotate_registered_chat"})
                             self.assertTrue((await legacy.call_tool("task_collect",{"task_id":a["task_id"]})).is_error)
                 async with httpx.AsyncClient(headers=headers("b")) as http:
                     async with Client(streamable_http_client(origin+"/task-mcp",http_client=http)) as first, \
@@ -126,7 +126,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         tools={t.name for t in (await owner.list_tools()).tools}
                         self.assertIn("browser_task_status",tools)
                         self.assertNotIn("task_read",tools)
-                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","browser_open_registered_chat"} <= tools)
+                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","browser_open_registered_chat","browser_rotate_registered_chat"} <= tools)
                         for cap in (a,b):
                             result=await owner.call_tool("task_collect",{"task_id":cap["task_id"]})
                             self.assertFalse(result.is_error)

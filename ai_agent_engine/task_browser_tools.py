@@ -131,6 +131,62 @@ class TaskBrowserTools:
             operation=lambda: self._browser.open_registered_url(url))
         return json.dumps(result,ensure_ascii=False,separators=(",",":"))
 
+    def rotate_registered_chat(self, agent_id: str, expected_revision: int,
+                               successor_url: str, rotation_key: str) -> str:
+        """Owner-runtime-only binding of an explicitly selected existing chat."""
+        from .chatgpt_web_route_capture import (
+            PinnedProjectChat, observe_selected_successor,
+        )
+        from .chatgpt_web_route_host import require_no_live_worker_grants
+        from .chatgpt_web_routes import ChatGPTProjectRouteRegistry, ChatRouteHold
+
+        self._assert_running()
+
+        def operation():
+            with self._inbox._lock:
+                record = self._inbox._scoped_record(self._task_id, self._scope)
+                db = self._inbox._store._db()
+                owner_id, project_id = record.owner_id, record.project_id
+                row = db.execute(
+                    """SELECT chatgpt_project_id,conversation_id,revision
+                       FROM ae_chatgpt_routes
+                       WHERE owner_id=? AND project_id=? AND agent_id=?
+                       ORDER BY revision DESC LIMIT 1""",
+                    (owner_id, project_id, agent_id),
+                ).fetchone()
+                if row is None or row[2] != expected_revision:
+                    raise BrowserHold("ROUTE_REVISION_CHANGED")
+                pin = PinnedProjectChat(owner_id, project_id, agent_id,
+                                        row[0], successor_url)
+                try:
+                    routes = ChatGPTProjectRouteRegistry(
+                        db, self._inbox._lock, owner_id=owner_id,
+                        project_id=project_id, chatgpt_project_id=row[0],
+                        allowed_agents=frozenset({agent_id}),
+                    )
+                    require_no_live_worker_grants(db, owner_id, project_id,
+                                                  agent_id)
+                    _, page, host = self._browser._current()
+                    if host != "chatgpt.com":
+                        raise BrowserHold("SUCCESSOR_CHAT_UNVERIFIED")
+                    observation = observe_selected_successor(
+                        pin, page, self._browser._context.pages)
+                    route = routes.rotate(
+                        agent_id=agent_id, observation=observation,
+                        expected_conversation_id=row[1],
+                        expected_revision=expected_revision,
+                        rotation_key=rotation_key,
+                    )
+                except ChatRouteHold as exc:
+                    raise BrowserHold(str(exc)) from None
+                return {"status": "ROTATED", "agent_id": route.agent_id,
+                        "revision": route.revision}
+        result = self._gate.run(self._task_id, self._scope,
+                                actor_id=self._worker_id,
+                                action=ProtectedAction.EXECUTE_TOOL,
+                                operation=operation)
+        return json.dumps(result, separators=(",", ":"))
+
     def allowed_tools(self) -> tuple[Tool, ...]:
         """Register a real, scoped browser in the existing Agent loop."""
         output: list[Tool] = []

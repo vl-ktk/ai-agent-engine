@@ -253,7 +253,11 @@ class OwnerBrowserRuntime:
                         "INVALID_TOOL_CALL", "INVALID_INPUT", "INVALID_WAIT",
                         "UNSUPPORTED_TEXT_TOOL", "STALE_VISUAL_FRAME",
                         "STALE_VISUAL_TARGET", "ACTION_NOT_APPROVED",
-                        "ORIGINAL_TAB_PROTECTED", "TAB_LIMIT"}:
+                        "ORIGINAL_TAB_PROTECTED", "TAB_LIMIT",
+                        "ROUTE_REVISION_CHANGED", "WORKER_GRANT_ACTIVE",
+                        "WORKER_GRANT_STATE_UNAVAILABLE", "SUCCESSOR_CHAT_UNVERIFIED",
+                        "CHAT_URL_PIN_INVALID", "ROTATION_REQUIRES_NEW_CHAT",
+                        "CONVERSATION_ALREADY_ASSIGNED", "ROTATION_KEY_CONFLICT"}:
                     self._record(task_id, operation_id, "rejected", digest(exc.code))
                 raise
             if write:
@@ -284,6 +288,27 @@ class OwnerBrowserRuntime:
         # Use the same durable command fence, leased bridge and permission gates.
         # The URL is not exported; operation payloads are hashed by invoke.
         return await self.invoke("_open_registered_url",url=url,operation_id=operation_id)
+
+    async def rotate_registered_chat(self, agent_id, expected_revision,
+                                     successor_url, operation_id, *, allowed_agents):
+        """Bind one owner-selected exact successor using the existing command fence."""
+        if type(agent_id) is not str or agent_id not in allowed_agents:
+            raise BrowserHold("REGISTERED_AGENT_DENIED")
+        if (type(expected_revision) is not int or expected_revision < 1
+                or type(successor_url) is not str or len(successor_url) > 240
+                or type(operation_id) is not str or not OP_ID.fullmatch(operation_id)):
+            raise BrowserHold("INVALID_TOOL_CALL")
+        # The argument is only an expectation; the leased browser verifies
+        # the selected live URL and project before the existing registry CAS.
+        # Task ID is part of the durable command scope and rotation key.
+        status = self.status()
+        if status["status"] != "RUNNING":
+            raise BrowserHold("BROWSER_TASK_HOLD")
+        rotation_key = "rot_" + digest([status["task_id"], operation_id])
+        return await self.invoke("_rotate_registered_chat", agent_id=agent_id,
+                                 expected_revision=expected_revision,
+                                 successor_url=successor_url,
+                                 rotation_key=rotation_key, operation_id=operation_id)
 
     async def deliver_project_mail(self, worker, message_id: str, *, operation_id: str):
         """Trusted host entry: one assigned task, writer, profile lease and audit.
@@ -542,6 +567,20 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None, 
             try:
                 return await runtime.open_registered_chat(agent_id,operation_id,
                                                           allowed_agents=frozenset(principals))
+            except BrowserHold as exc:
+                raise ToolError(exc.code) from None
+            except Exception:
+                raise ToolError("BROWSER_TASK_UNAVAILABLE") from None
+        @server.tool()
+        async def browser_rotate_registered_chat(agent_id: str, expected_revision: int,
+                                                 successor_url: str, operation_id: str):
+            """Owner only: bind the already-selected verified successor to an existing agent.
+            No chat creation, navigation, sending, grant revocation or transcript transfer.
+            """
+            try:
+                return await runtime.rotate_registered_chat(
+                    agent_id, expected_revision, successor_url, operation_id,
+                    allowed_agents=frozenset(principals))
             except BrowserHold as exc:
                 raise ToolError(exc.code) from None
             except Exception:
