@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "6fbe6a4a8a89c3ed8c64f3ec46d09cfb",
+  "source_sha": "6fbe6a4a8a89c3ed8c64f3ec46d09cfb2ddfe7de",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_exchange_state_activate.py",
+  "script_sha256": "54392c57aa6a9a68d21e31e47c4271a7622058c8dd517e3a80a7628ddf0a24b2"
+}
