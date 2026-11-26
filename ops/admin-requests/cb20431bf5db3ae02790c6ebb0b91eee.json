@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "cb20431bf5db3ae02790c6ebb0b91eee",
+  "source_sha": "cb20431bf5db3ae02790c6ebb0b91eee17c2d18e",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_correlated_return_activate.py",
+  "script_sha256": "052819fd4a06d526aa9b96b899fab967307d9e1fbdb793d5732228c8538926bb"
+}
