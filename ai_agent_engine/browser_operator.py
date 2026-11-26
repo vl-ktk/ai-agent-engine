@@ -277,6 +277,23 @@ class BrowserOperator:
         self._visual = None
         return {"tab_id": tab_id, "status": "SELECTED"}
 
+    def open_registered_url(self, url: str) -> dict[str, str]:
+        """Host-only exact URL navigation, preserving original chat tabs."""
+        if self._route(url) != "chatgpt.com":
+            raise BrowserHold("REGISTERED_ROUTE_INVALID")
+        self._sync_tabs()
+        matches = [key for key,page in self._tabs.items() if page.url == url]
+        if len(matches)>1:
+            raise BrowserHold("REGISTERED_ROUTE_AMBIGUOUS")
+        if matches:
+            self.select_tab(matches[0])
+            return {"status":"SELECTED","tab_id":matches[0]}
+        result=self.open_tab(url)
+        _,page,_=self._current()
+        if page.url != url:
+            raise BrowserHold("NAVIGATION_UNCERTAIN")
+        return result
+
     def open_tab(self, url: str) -> dict[str, str]:
         host = self._route(url)
         self._sync_tabs()

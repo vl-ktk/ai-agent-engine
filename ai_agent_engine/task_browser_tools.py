@@ -123,6 +123,14 @@ class TaskBrowserTools:
             raise BrowserHold("TOOL_OUTPUT_TOO_LARGE")
         return payload
 
+    def open_registered_url(self, url: str) -> str:
+        """Internal bridge operation; not a model-supplied generic URL tool."""
+        self._assert_running()
+        result=self._gate.run(self._task_id,self._scope,actor_id=self._worker_id,
+            action=ProtectedAction.EXECUTE_TOOL,
+            operation=lambda: self._browser.open_registered_url(url))
+        return json.dumps(result,ensure_ascii=False,separators=(",",":"))
+
     def allowed_tools(self) -> tuple[Tool, ...]:
         """Register a real, scoped browser in the existing Agent loop."""
         output: list[Tool] = []

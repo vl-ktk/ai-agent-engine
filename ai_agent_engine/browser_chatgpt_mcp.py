@@ -60,10 +60,9 @@ class BrowserMCPBridge:
         return self._tools
 
     def _call(self, name: str, values: dict[str, object]):
-        from mcp.types import CallToolResult, ImageContent, TextContent
-
         tools = self._session()
         if name == "browser_observe":
+            from mcp.types import CallToolResult, ImageContent, TextContent
             if self._last_frame is not None:
                 tools.discard_visual_observation(self._last_frame)
                 self._last_frame = None
@@ -100,6 +99,10 @@ class BrowserMCPBridge:
             if self._last_frame is not None:
                 tools.discard_visual_observation(self._last_frame)
                 self._last_frame = None
+            if name == "_open_registered_url":
+                if set(values) != {"url"} or type(values["url"]) is not str:
+                    raise BrowserHold("INVALID_TOOL_CALL")
+                return tools.open_registered_url(values["url"])
             text_values = {key: (str(value).lower() if type(value) is bool
                                  else str(value)) for key, value in values.items()}
             response = tools._invoke(name, text_values)

@@ -262,6 +262,29 @@ class OwnerBrowserRuntime:
         finally:
             self._busy = False
 
+    async def open_registered_chat(self, agent_id, operation_id, *, allowed_agents):
+        """Open or select the stored private chat URL in the current owner task."""
+        from .chatgpt_web_routes import _chat_id, _direct_chat_url, ChatRouteHold
+        if type(agent_id) is not str or agent_id not in allowed_agents:
+            raise BrowserHold("REGISTERED_AGENT_DENIED")
+        with self.inbox._lock:
+            db=self.inbox._store._db()
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ae_chatgpt_routes'").fetchone():
+                raise BrowserHold("REGISTERED_ROUTE_UNAVAILABLE")
+            row=db.execute("""SELECT chatgpt_project_id,conversation_id,direct_url,revision
+                FROM ae_chatgpt_routes WHERE owner_id=? AND project_id=? AND agent_id=?
+                ORDER BY revision DESC LIMIT 1""",
+                (self.scope.owner_id,self.project_id,agent_id)).fetchone()
+        if row is None or type(row[3]) is not int or row[3]<1:
+            raise BrowserHold("REGISTERED_ROUTE_UNAVAILABLE")
+        try:
+            url=_direct_chat_url(row[2],_chat_id(row[1]),row[0])
+        except ChatRouteHold:
+            raise BrowserHold("REGISTERED_ROUTE_INVALID") from None
+        # Use the same durable command fence, leased bridge and permission gates.
+        # The URL is not exported; operation payloads are hashed by invoke.
+        return await self.invoke("_open_registered_url",url=url,operation_id=operation_id)
+
     async def deliver_project_mail(self, worker, message_id: str, *, operation_id: str):
         """Trusted host entry: one assigned task, writer, profile lease and audit.
 
@@ -512,6 +535,17 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None, 
     if task_capability_store is not None:
         from .task_capability_owner_mcp import register_task_owner_tools
         register_task_owner_tools(server, task_capability_store, principals)
+
+        @server.tool()
+        async def browser_open_registered_chat(agent_id: str, operation_id: str):
+            """Owner only: select or open a registered chat by agent_id; no send."""
+            try:
+                return await runtime.open_registered_chat(agent_id,operation_id,
+                                                          allowed_agents=frozenset(principals))
+            except BrowserHold as exc:
+                raise ToolError(exc.code) from None
+            except Exception:
+                raise ToolError("BROWSER_TASK_UNAVAILABLE") from None
     return server
 
 
