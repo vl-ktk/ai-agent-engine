@@ -378,3 +378,70 @@ class DispatchTests(unittest.TestCase):
                                    replace(c.authorization,planner_route_revision=2))
         self.assertEqual(stale.run_ready().reason,"ROUTE_REVISION_CHANGED")
         self.assertEqual(p.calls,0)
+
+
+    def test_recovery_admits_once_and_resumes_after_reopen(self):
+        from ai_agent_engine.task_exchange_recovery import ExchangeRecovery
+        from ai_agent_engine.task_capabilities import CapabilityDenied
+        from dataclasses import replace
+        c,p,Port=self.coordinator_fixture(port_mode="async")
+        recovery=ExchangeRecovery(c.dispatcher,c.principals)
+        root=c.authorization.planning_task_id
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_AUTHORIZATION_MISSING"):
+            recovery.resume(root)
+        self.assertEqual(recovery.admit(c.authorization)["status"],"RECORDED")
+        self.assertEqual(recovery.admit(c.authorization)["status"],"ALREADY_RECORDED")
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_AUTHORIZATION_CONFLICT"):
+            recovery.admit(replace(c.authorization,approved_task="Changed"))
+        self.assertEqual(recovery.resume(root).phase,"WAIT_PLANNING")
+        p.complete()
+        with closing(sqlite3.connect(self.path)) as db:
+            store,routes=self.fixture(db,RLock())
+            port=Port(store)
+            restored=ExchangeRecovery(CapabilityDispatcher(store,routes,port),c.principals)
+            state=restored.on_result(root,root)
+            self.assertEqual(state.phase,"WAIT_EXECUTION")
+            self.assertEqual(port.calls,1)
+            self.assertEqual(restored.on_result(root,root),state)
+            self.assertEqual(port.calls,1)
+            port.complete()
+            state=restored.on_result(root,state.execution_task_id)
+            self.assertEqual(state.phase,"WAIT_RETURN")
+            self.assertEqual(port.calls,2)
+            port.complete()
+            state=restored.on_result(root,state.return_task_id)
+            self.assertEqual(state.phase,"COMPLETE")
+            self.assertEqual(restored.resume(root),state)
+            self.assertEqual(port.calls,2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ae_task_assignments").fetchone()[0],4)
+        self.assertEqual(p.calls,1)
+
+    def test_recovery_rejects_unrelated_and_uncommitted_events(self):
+        from ai_agent_engine.task_exchange_recovery import ExchangeRecovery
+        from ai_agent_engine.task_capabilities import CapabilityDenied
+        c,p,_=self.coordinator_fixture(port_mode="async")
+        recovery=ExchangeRecovery(c.dispatcher,c.principals)
+        root=c.authorization.planning_task_id
+        recovery.admit(c.authorization)
+        recovery.resume(root)
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_EVENT_NOT_COMMITTED"):
+            recovery.on_result(root,root)
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_EVENT_UNRELATED"):
+            recovery.on_result(root,self.task)
+        self.assertEqual(p.calls,1)
+
+    def test_recovery_does_not_renew_expired_or_corrupt_authorization(self):
+        from ai_agent_engine.task_exchange_recovery import ExchangeRecovery
+        from ai_agent_engine.task_capabilities import CapabilityDenied
+        c,p,_=self.coordinator_fixture()
+        recovery=ExchangeRecovery(c.dispatcher,c.principals)
+        root=c.authorization.planning_task_id
+        recovery.admit(c.authorization)
+        self.now+=801
+        self.assertEqual(recovery.resume(root).reason,"EXCHANGE_AUTHORIZATION_EXPIRED")
+        with self.store._transaction():
+            self.db.execute("UPDATE ae_exchange_authorizations SET authorization_sha256=?",
+                            ("0"*64,))
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_AUTHORIZATION_CORRUPT"):
+            recovery.resume(root)
+        self.assertEqual(p.calls,0)
