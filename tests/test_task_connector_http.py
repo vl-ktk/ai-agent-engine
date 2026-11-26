@@ -105,7 +105,7 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                     async with httpx.AsyncClient(headers=headers(letter)) as http:
                         async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as legacy:
                             names={t.name for t in (await legacy.list_tools()).tools}
-                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","browser_rotate_registered_chat"})
+                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","browser_rotate_registered_chat","browser_dispatch_capability_task"})
                             self.assertTrue((await legacy.call_tool("task_collect",{"task_id":a["task_id"]})).is_error)
                 async with httpx.AsyncClient(headers=headers("b")) as http:
                     async with Client(streamable_http_client(origin+"/task-mcp",http_client=http)) as first, \
@@ -119,6 +119,9 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                             wrong=await client.call_tool("task_read",dict(cap,task_id=other["task_id"]))
                             self.assertTrue(wrong.is_error)
                             self.assertTrue((await client.call_tool("browser_task_status",{})).is_error)
+                            self.assertTrue((await client.call_tool("browser_dispatch_capability_task",{
+                                "task_id":cap["task_id"],"recipient_id":agent,
+                                "expected_revision":1,"operation_id":"worker-denied-01"})).is_error)
                             done=await client.call_tool("task_submit",dict(cap,kind="result",body="done"))
                             self.assertFalse(done.is_error)
                 async with httpx.AsyncClient(headers=headers("a")) as http:
@@ -126,7 +129,12 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         tools={t.name for t in (await owner.list_tools()).tools}
                         self.assertIn("browser_task_status",tools)
                         self.assertNotIn("task_read",tools)
-                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","browser_open_registered_chat","browser_rotate_registered_chat"} <= tools)
+                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
+                        self.assertEqual(len(tools),34)
+                        denied=await owner.call_tool("browser_dispatch_capability_task",{
+                            "task_id":a["task_id"],"recipient_id":"gpt1",
+                            "expected_revision":1,"operation_id":"dispatch-idle-01"})
+                        self.assertTrue(denied.is_error)
                         for cap in (a,b):
                             result=await owner.call_tool("task_collect",{"task_id":cap["task_id"]})
                             self.assertFalse(result.is_error)

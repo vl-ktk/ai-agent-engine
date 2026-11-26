@@ -33,3 +33,25 @@ class RotationReleaseTests(unittest.TestCase):
     def test_probe_drift_refused(self):
         with self.assertRaisesRegex(RuntimeError, "PROBE_DRIFT"):
             load("stage2_12_chat_rotation_activate").new_probe("unknown")
+
+
+class OwnerDispatchReleaseTests(unittest.TestCase):
+    def test_new_owner_tool_preserves_worker_and_legacy_isolation(self):
+        worker=load("stage2_12_enable_task_connector")
+        old=load("stage2_12_chat_rotation_activate").new_probe(
+            load("stage2_12_registered_chat_activate").new_probe(
+                load("stage2_12_isolated_task_activate").new_probe(worker.PROBE)))
+        new=load("stage2_12_owner_dispatch_activate").new_probe(old)
+        self.assertIn('"browser_dispatch_capability_task"}',new)
+        self.assertIn("len(names)==34",new)
+        self.assertIn("len(names)==27",new)
+        self.assertIn('=={"task_read","task_submit"}',new)
+        compile(new,"dispatch-probe","exec")
+
+    def test_release_pins_previous_active_version(self):
+        stage=load("stage2_12_owner_dispatch_stage")
+        self.assertEqual(stage.VERSION,"0.3.60a0")
+        self.assertEqual(stage.OLD,"596ad1b2d5b0539a45e5fe3e4053261673fbf250")
+        self.assertNotEqual(stage.RECEIPT,load("stage2_12_capability_dispatch_stage").RECEIPT)
+        with self.assertRaisesRegex(RuntimeError,"PROBE_DRIFT"):
+            load("stage2_12_owner_dispatch_activate").new_probe("unknown")
