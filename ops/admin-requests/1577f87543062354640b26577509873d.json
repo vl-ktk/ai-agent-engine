@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "1577f87543062354640b26577509873d",
+  "source_sha": "1577f87543062354640b26577509873d2432214a",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_successor_url_activate.py",
+  "script_sha256": "3d2092509fe1c26115cad5ac29aee5c50acdfd94645ec240dec35c6dd086be17"
+}
