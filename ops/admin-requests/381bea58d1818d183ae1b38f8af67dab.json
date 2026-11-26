@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "381bea58d1818d183ae1b38f8af67dab",
+  "source_sha": "381bea58d1818d183ae1b38f8af67dabd52326b4",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_chat_rotation_stage.py",
+  "script_sha256": "476d73c0ab8e4ddbf56fa29d71466f13196338250c03d9ef4fa5b4a50e89bc75"
+}
