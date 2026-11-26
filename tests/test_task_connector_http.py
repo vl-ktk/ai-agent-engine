@@ -105,8 +105,11 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                     async with httpx.AsyncClient(headers=headers(letter)) as http:
                         async with Client(streamable_http_client(origin+"/mcp",http_client=http)) as legacy:
                             names={t.name for t in (await legacy.list_tools()).tools}
-                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","browser_rotate_registered_chat","browser_dispatch_capability_task"})
+                            self.assertFalse(names & {"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","browser_rotate_registered_chat","browser_dispatch_capability_task"})
                             self.assertTrue((await legacy.call_tool("task_collect",{"task_id":a["task_id"]})).is_error)
+                            self.assertTrue((await legacy.call_tool("task_reserve_return",{
+                                "parent_task_id":a["task_id"],"agent_id":"gpt1","recipient_id":"gpt2",
+                                "approved_result_digest":"0"*64})).is_error)
                 async with httpx.AsyncClient(headers=headers("b")) as http:
                     async with Client(streamable_http_client(origin+"/task-mcp",http_client=http)) as first, \
                                Client(streamable_http_client(origin+"/task-mcp",http_client=http)) as second:
@@ -122,6 +125,9 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                             self.assertTrue((await client.call_tool("browser_dispatch_capability_task",{
                                 "task_id":cap["task_id"],"recipient_id":agent,
                                 "expected_revision":1,"operation_id":"worker-denied-01"})).is_error)
+                            self.assertTrue((await client.call_tool("task_reserve_return",{
+                                "parent_task_id":cap["task_id"],"agent_id":agent,"recipient_id":"gpt2",
+                                "approved_result_digest":"0"*64})).is_error)
                             done=await client.call_tool("task_submit",dict(cap,kind="result",body="done"))
                             self.assertFalse(done.is_error)
                 async with httpx.AsyncClient(headers=headers("a")) as http:
@@ -129,8 +135,8 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                         tools={t.name for t in (await owner.list_tools()).tools}
                         self.assertIn("browser_task_status",tools)
                         self.assertNotIn("task_read",tools)
-                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
-                        self.assertEqual(len(tools),34)
+                        self.assertTrue({"task_assign","task_delegate","task_revoke","task_collect","task_reserve_return","browser_open_registered_chat","browser_rotate_registered_chat","browser_dispatch_capability_task"} <= tools)
+                        self.assertEqual(len(tools),35)
                         denied=await owner.call_tool("browser_dispatch_capability_task",{
                             "task_id":a["task_id"],"recipient_id":"gpt1",
                             "expected_revision":1,"operation_id":"dispatch-idle-01"})
@@ -139,7 +145,42 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                             result=await owner.call_tool("task_collect",{"task_id":cap["task_id"]})
                             self.assertFalse(result.is_error)
                             self.assertEqual(json.loads(result.content[0].text)["result"]["body"],"done")
+                        parent=await owner.call_tool("task_collect",{"task_id":a["task_id"]})
+                        receipt=json.loads(parent.content[0].text)
+                        args={"parent_task_id":a["task_id"],"agent_id":"gpt1",
+                              "recipient_id":"gpt2","approved_result_digest":receipt["result_digest"]}
+                        self.assertTrue((await owner.call_tool("task_reserve_return",
+                            dict(args,approved_result_digest="0"*64))).is_error)
+                        self.assertTrue((await owner.call_tool("task_reserve_return",
+                            dict(args,agent_id="gpt2",recipient_id="gpt1"))).is_error)
+                        reserved=await owner.call_tool("task_reserve_return",args)
+                        self.assertFalse(reserved.is_error,str(reserved))
+                        child=json.loads(reserved.content[0].text)
+                        self.assertEqual(child["in_reply_to"],a["task_id"])
+                        self.assertEqual(child["recipient_id"],"gpt2")
+                        self.assertNotIn("capability",child)
+                        self.assertNotEqual(child["task_id"],a["task_id"])
+                        again=await owner.call_tool("task_reserve_return",args)
+                        self.assertFalse(again.is_error)
+                        self.assertEqual(json.loads(again.content[0].text)["task_id"],child["task_id"])
+                        pending=await owner.call_tool("task_collect",{"task_id":child["task_id"]})
+                        self.assertIsNone(json.loads(pending.content[0].text)["result_digest"])
+                        grant=await owner.call_tool("task_delegate",{"task_id":child["task_id"],
+                            "agent_id":"gpt2","expected_generation":0})
+                        self.assertFalse(grant.is_error)
+                        cap=json.loads(grant.content[0].text)
+                        reverse_cap={"task_id":cap["task_id"],"capability":cap["capability"]}
                         self.assertFalse((await owner.call_tool("browser_task_status",{})).is_error)
+                async with httpx.AsyncClient(headers=headers("b")) as http:
+                    async with Client(streamable_http_client(origin+"/task-mcp",http_client=http)) as worker:
+                        response=await worker.call_tool("task_read",reverse_cap)
+                        self.assertFalse(response.is_error)
+                        returned=json.loads(json.loads(response.content[0].text)["body"])
+                        self.assertEqual(returned["in_reply_to"],a["task_id"])
+                        self.assertEqual(returned["result_body"],"done")
+                        self.assertEqual(returned["from_agent"],"gpt1")
+                        self.assertFalse((await worker.call_tool("task_submit",
+                            dict(reverse_cap,kind="result",body="received"))).is_error)
             finally:
                 process.terminate()
                 try:

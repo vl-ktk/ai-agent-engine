@@ -7,6 +7,7 @@ it, publish it, or persist the raw bearer in the mailbox. No wake mechanism.
 """
 from .task_capabilities import TaskCapabilityStore, CapabilityDenied
 from .agent_message_bus import MessagePrincipal
+from .task_correlated_return import reserve_correlated_return, result_digest
 
 
 def register_task_owner_tools(server, store, principals):
@@ -66,4 +67,22 @@ def register_task_owner_tools(server, store, principals):
     async def task_collect(task_id: str):
         """Owner only: read the stored result; no claim of delivery or chat identity."""
         result = invoke(store.collect_result, task_id)
-        return {"task_id": task_id, "result": result}
+        return {"task_id": task_id, "result": result,
+                "result_digest": invoke(result_digest, result) if result is not None else None}
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                             idempotentHint=True, openWorldHint=False))
+    async def task_reserve_return(parent_task_id: str, agent_id: str, recipient_id: str,
+                                  approved_result_digest: str, ttl_seconds: int=900):
+        """Owner only: reserve one reverse assignment for the exact collected result.
+
+        agent_id is the parent recipient; recipient_id is the original sender.
+        Use the digest from task_collect after approving the exact result.
+        No new grant, browser action or automatic delivery occurs here.
+        """
+        principal = principals.get(agent_id)
+        if principal is None or recipient_id not in principals:
+            raise ToolError("MESSAGE_ROLE_DENIED")
+        return invoke(reserve_correlated_return, store, principal,
+                      parent_task_id=parent_task_id, expected_recipient_id=recipient_id,
+                      approved_result_digest=approved_result_digest, ttl_seconds=ttl_seconds)

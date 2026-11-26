@@ -1,5 +1,6 @@
 """Offline durable task delegation; no ChatGPT account or network."""
 import sqlite3
+import json
 from contextlib import closing
 import tempfile
 from pathlib import Path
@@ -9,6 +10,7 @@ import unittest
 
 from ai_agent_engine.agent_message_bus import AgentMessageBus, MessagePrincipal, MailboxError
 from ai_agent_engine.task_capabilities import TaskCapabilityStore, CapabilityDenied
+from ai_agent_engine.task_correlated_return import reserve_correlated_return, result_digest
 
 
 class CapabilityTests(unittest.TestCase):
@@ -207,6 +209,62 @@ class CapabilityTests(unittest.TestCase):
             self.assertEqual(self.store.read_task(c.task_id,c.token)["agent_id"],c.agent_id)
             with self.assertRaises(CapabilityDenied):
                 self.store.read_task(c.task_id,caps[(i+1)%128].token)
+
+    def test_correlated_return_uses_durable_result_and_replays_same_child(self):
+        cap=self.issue()
+        self.store.submit_result(self.a,cap.token,kind="result",body="42")
+        principal=MessagePrincipal("owner","project","agent-0",frozenset({"lead"}))
+        approval=result_digest(self.store.collect_result(self.a))
+        args=dict(parent_task_id=self.a,expected_recipient_id="lead",
+                  approved_result_digest=approval,ttl_seconds=120)
+        child=reserve_correlated_return(self.store,principal,**args)
+        self.assertEqual(child["in_reply_to"],self.a)
+        self.assertEqual(child["status"],"ASSIGNED")
+        self.assertNotEqual(child["task_id"],self.a)
+        grant=self.store.issue(child["task_id"],agent_id="lead",expected_generation=0)
+        body=json.loads(self.store.read_task(child["task_id"],grant.token)["body"])
+        self.assertEqual((body["in_reply_to"],body["from_agent"],body["result_body"]),
+                         (self.a,"agent-0","42"))
+        self.assertNotIn(cap.token,json.dumps(body))
+        self.store.submit_result(child["task_id"],grant.token,kind="result",body="received "+self.a)
+        with closing(sqlite3.connect(self.path)) as db:
+            store=TaskCapabilityStore(AgentMessageBus(db,RLock(),owner_id="owner",project_id="project"),
+                                      clock=lambda:self.now)
+            replay=reserve_correlated_return(store,principal,**args)
+            self.assertEqual(replay["task_id"],child["task_id"])
+            self.assertEqual(replay["status"],"ALREADY_RECORDED")
+            self.assertEqual(store.collect_result(child["task_id"])["body"],"received "+self.a)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM ae_task_assignments").fetchone()[0],3)
+        self.assertEqual(self.bus.inbox(self.sender),[])
+
+    def test_correlated_return_rejects_pending_wrong_scope_peer_and_digest(self):
+        principal=MessagePrincipal("owner","project","agent-0",frozenset({"lead"}))
+        args=dict(parent_task_id=self.a,expected_recipient_id="lead",
+                  approved_result_digest="0"*64)
+        with self.assertRaisesRegex(CapabilityDenied,"RETURN_RESULT_PENDING"):
+            reserve_correlated_return(self.store,principal,**args)
+        cap=self.issue()
+        self.store.submit_result(self.a,cap.token,kind="result",body="42")
+        with self.assertRaisesRegex(CapabilityDenied,"RETURN_APPROVAL_CHANGED"):
+            reserve_correlated_return(self.store,principal,**args)
+        args["approved_result_digest"]=result_digest(self.store.collect_result(self.a))
+        for wrong,code in (
+            (MessagePrincipal("owner","other","agent-0",frozenset({"lead"})),"RETURN_APPROVAL_DENIED"),
+            (MessagePrincipal("owner","project","agent-0",frozenset({"other"})),"RETURN_APPROVAL_DENIED"),
+            (MessagePrincipal("owner","project","agent-1",frozenset({"lead"})),"RETURN_ROUTE_DENIED")):
+            with self.assertRaisesRegex(CapabilityDenied,code):
+                reserve_correlated_return(self.store,wrong,**args)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM ae_task_assignments").fetchone()[0],2)
+
+    def test_correlated_return_refuses_oversized_payload_without_truncating(self):
+        cap=self.issue()
+        self.store.submit_result(self.a,cap.token,kind="result",body="x"*8192)
+        principal=MessagePrincipal("owner","project","agent-0",frozenset({"lead"}))
+        with self.assertRaisesRegex(CapabilityDenied,"RETURN_BODY_TOO_LARGE"):
+            reserve_correlated_return(self.store,principal,parent_task_id=self.a,
+                expected_recipient_id="lead",
+                approved_result_digest=result_digest(self.store.collect_result(self.a)))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM ae_task_assignments").fetchone()[0],2)
 
     def test_memory_db_refused(self):
         with sqlite3.connect(":memory:") as db:
