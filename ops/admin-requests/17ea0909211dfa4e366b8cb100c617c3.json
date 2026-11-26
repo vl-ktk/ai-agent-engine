@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "17ea0909211dfa4e366b8cb100c617c3",
+  "source_sha": "17ea0909211dfa4e366b8cb100c617c37a065bae",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_agent_proposal_stage.py",
+  "script_sha256": "f02863a84c5f82209f6161ef93aea8e147eaf52b782fbe668ff36383aa5eca57"
+}
