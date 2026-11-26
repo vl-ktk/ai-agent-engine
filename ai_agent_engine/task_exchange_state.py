@@ -1,17 +1,19 @@
-"""Read-only recovery of an agent proposal exchange from the durable writer.
+"""Recover and advance an agent proposal exchange through the durable writer.
 
-This is a coordinator's next-step snapshot, not a scheduler, approval,
-identity assertion or activation port. Never invokes a model, issues a
-grant, reserves a task, or retries a send. Exact approvals remain external.
+Inspection is read-only. A separately approved reservation step may advance
+one exact result using existing idempotent assignment operations. No model
+invocation, grant issuance, identity assertion, dispatch or retry.
 """
 from dataclasses import dataclass
 import json
+import hmac
+import re
 
 from .task_capabilities import CapabilityDenied, TaskCapabilityStore
 from .agent_message_bus import MessagePrincipal
 from .task_capability_dispatch import CapabilityDispatcher
-from .task_agent_proposal import _object
-from .task_correlated_return import result_digest
+from .task_agent_proposal import _object, reserve_agent_proposal
+from .task_correlated_return import result_digest, reserve_correlated_return
 
 
 @dataclass(frozen=True)
@@ -150,3 +152,38 @@ def _inspect_stored_exchange(store, allowed, planning_task_id, *, principals=Non
         if ack["kind"] != "result" or ack["body"] != "ACK: "+execution:
             return state("HOLD", returned, planner, reason="ACK_NOT_CONFIRMED")
         return state("COMPLETE" if receipt["kind"] == "result" else "COMPLETE_ERROR")
+
+
+def advance_owner_exchange(store, principals, planning_task_id, *,
+                           expected_phase, approved_result_digest, ttl_seconds=900):
+    """Apply exactly one approved internal transition and return the next state.
+
+    The trusted caller supplies the phase and immutable receipt digest. The
+    core derives the actual source and destination from stored records. A
+    stale approval cannot advance a later phase, even after a restart.
+    The existing writer lock spans inspection, reservation and readback.
+    """
+    if (type(store) is not TaskCapabilityStore
+            or type(expected_phase) is not str
+            or expected_phase not in ("APPROVE_PROPOSAL", "APPROVE_RETURN")
+            or type(approved_result_digest) is not str
+            or not re.fullmatch("[0-9a-f]{64}", approved_result_digest)
+            or type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 86400):
+        raise CapabilityDenied("EXCHANGE_APPROVAL_DENIED")
+    with store._lock:
+        current = inspect_owner_exchange(store, principals, planning_task_id)
+        if current.phase != expected_phase:
+            raise CapabilityDenied("EXCHANGE_STEP_CHANGED")
+        if not hmac.compare_digest(current.result_digest, approved_result_digest):
+            raise CapabilityDenied("EXCHANGE_APPROVAL_CHANGED")
+        with store._transaction():
+            source = store._assignment(current.next_task_id)
+            if source is None or source[0] not in principals:
+                raise CapabilityDenied("EXCHANGE_SOURCE_DENIED")
+            principal = principals[source[0]]
+        reserve = (reserve_agent_proposal if expected_phase == "APPROVE_PROPOSAL"
+                   else reserve_correlated_return)
+        reserve(store, principal, parent_task_id=current.next_task_id,
+                expected_recipient_id=current.recipient_id,
+                approved_result_digest=approved_result_digest, ttl_seconds=ttl_seconds)
+        return inspect_owner_exchange(store, principals, planning_task_id)

@@ -171,8 +171,9 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(p.calls,0)
 
     def test_exchange_snapshot_recovers_each_step_without_sending(self):
-        from ai_agent_engine.task_agent_proposal import reserve_agent_proposal
-        from ai_agent_engine.task_exchange_state import inspect_agent_exchange
+        from ai_agent_engine.task_exchange_state import (
+            inspect_agent_exchange, advance_owner_exchange)
+        from ai_agent_engine.task_capabilities import CapabilityDenied
 
         reverse = MessagePrincipal("owner","project","gpt2",frozenset({"gpt1"}))
         root = self.store.assign(reverse, recipient_id="gpt1",
@@ -209,15 +210,32 @@ class DispatchTests(unittest.TestCase):
         snapshot = inspect()
         self.assertEqual(snapshot.phase,"APPROVE_PROPOSAL")
         self.assertEqual(snapshot.result_digest,result_digest(self.store.collect_result(root)))
-        execution = reserve_agent_proposal(self.store,self.sender,parent_task_id=root,
-            expected_recipient_id="gpt2",approved_result_digest=snapshot.result_digest)["task_id"]
+        def advance(phase, digest):
+            return advance_owner_exchange(self.store,principals,root,
+                expected_phase=phase,approved_result_digest=digest)
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_APPROVAL_CHANGED"):
+            advance("APPROVE_PROPOSAL","0"*64)
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_STEP_CHANGED"):
+            advance("APPROVE_RETURN",snapshot.result_digest)
+        next_state=advance("APPROVE_PROPOSAL",snapshot.result_digest)
+        execution=next_state.execution_task_id
+        self.assertEqual(next_state.phase,"DISPATCH_EXECUTION")
+        self.assertEqual(next_state.next_task_id,execution)
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_STEP_CHANGED"):
+            advance("APPROVE_PROPOSAL",snapshot.result_digest)
+        self.assertEqual(port.calls,1)
         self.assertEqual(inspect().phase,"DISPATCH_EXECUTION")
         d.dispatch(DispatchApproval(execution,"gpt2",1))
         snapshot = inspect()
         self.assertEqual(snapshot.phase,"APPROVE_RETURN")
         self.assertEqual(snapshot.execution_task_id,execution)
-        returned = reserve_correlated_return(self.store,reverse,parent_task_id=execution,
-            expected_recipient_id="gpt1",approved_result_digest=snapshot.result_digest)["task_id"]
+        next_state=advance("APPROVE_RETURN",snapshot.result_digest)
+        returned=next_state.return_task_id
+        self.assertEqual(next_state.phase,"DISPATCH_RETURN")
+        self.assertEqual(next_state.next_task_id,returned)
+        self.assertEqual(port.calls,2)
+        with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_STEP_CHANGED"):
+            advance("APPROVE_RETURN",snapshot.result_digest)
         self.assertEqual(inspect().phase,"DISPATCH_RETURN")
         d.dispatch(DispatchApproval(returned,"gpt1",1))
         self.assertEqual(inspect().phase,"COMPLETE")
@@ -231,7 +249,10 @@ class DispatchTests(unittest.TestCase):
                              ("COMPLETE",execution,returned))
             self.assertEqual(other.calls,0)
             self.assertEqual(inspect_owner_exchange(store,principals,root),final)
-            from ai_agent_engine.task_capabilities import CapabilityDenied
+            with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_STEP_CHANGED"):
+                advance_owner_exchange(store,principals,root,expected_phase="APPROVE_RETURN",
+                    approved_result_digest=snapshot.result_digest)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ae_task_assignments").fetchone()[0],4)
             with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_SOURCE_DENIED"):
                 inspect_owner_exchange(store,{"gpt1":self.sender},root)
 
