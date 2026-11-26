@@ -13,6 +13,7 @@ from .task_exchange_state import inspect_owner_exchange, advance_owner_exchange
 from dataclasses import asdict
 from .task_exchange_coordinator import ExchangeAuthorization
 from .task_exchange_recovery import ExchangeRecovery
+from .task_chain import TaskChain
 
 
 def register_task_owner_tools(server, store, principals):
@@ -25,6 +26,8 @@ def register_task_owner_tools(server, store, principals):
     principals=dict(principals)
     recovery=ExchangeRecovery(store,principals)
     store._exchange_recovery=recovery
+    chain=TaskChain(store,principals)
+    store._task_chain=chain
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
 
@@ -154,3 +157,21 @@ def register_task_owner_tools(server, store, principals):
             planner_id,executor_id,planner_route_revision,executor_route_revision,
             approved_task,expires_at)
         return invoke(recovery.admit,approval)
+
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                             idempotentHint=True, openWorldHint=False))
+    async def task_chain_admit(request_id: str, planner_id: str, executor_id: str,
+                               objective: str, max_cycles: int, ttl_seconds: int=900):
+        """Owner only: admit a goal for planner-led dependent task/review cycles.
+        Internal assignment reservation only; no grant issuance or chat activation.
+        The planner proposes each next task or reports completion after review.
+        """
+        return invoke(chain.admit,request_id=request_id,planner_id=planner_id,
+                      executor_id=executor_id,objective=objective,
+                      max_cycles=max_cycles,ttl_seconds=ttl_seconds)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def task_chain_status(chain_id: str):
+        """Owner only: read durable chain state and correlated completed cycles."""
+        return invoke(chain.status,chain_id)
