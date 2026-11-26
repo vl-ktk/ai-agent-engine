@@ -14,6 +14,7 @@ import re
 import secrets
 import sqlite3
 import time
+from threading import Event
 
 from uuid import uuid4
 from .agent_message_bus import AgentMessageBus, MessagePrincipal, MailboxError, _identifier
@@ -46,6 +47,8 @@ class TaskCapabilityStore:
         self._lock = bus._lock
         self._scope = (bus.owner_id, bus.project_id)
         self._clock = clock
+        # A process-local wake hint only. Durable result rows are authoritative.
+        self.result_ready = Event()
         with self._transaction():
             self._db.execute("""CREATE TABLE IF NOT EXISTS ae_task_capabilities (
                 owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
@@ -253,7 +256,10 @@ class TaskCapabilityStore:
                 SET result_kind=?,result_body=?,completed_at=?
                 WHERE owner_id=? AND project_id=? AND task_id=?""",
                 (kind,body,now,*self._scope,task_id))
-            return {"task_id":task_id,"status":"RECORDED"}
+        # Publish only after the durable transaction committed. A lost hint
+        # (including a crash here) is recovered by the host's receipt drain.
+        self.result_ready.set()
+        return {"task_id":task_id,"status":"RECORDED"}
 
     def collect_result(self, task_id):
         """Trusted core only. A stored result is not a delivery or chat receipt."""

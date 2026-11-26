@@ -41,6 +41,10 @@ class ExchangeRecovery:
                 planning_task_id TEXT NOT NULL, authorization_json TEXT NOT NULL,
                 authorization_sha256 TEXT NOT NULL,
                 PRIMARY KEY(owner_id,project_id,planning_task_id))""")
+            self.store._db.execute("""CREATE TABLE IF NOT EXISTS ae_exchange_result_consumed (
+                owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+                planning_task_id TEXT NOT NULL, result_task_id TEXT NOT NULL,
+                PRIMARY KEY(owner_id,project_id,planning_task_id,result_task_id))""")
 
     def _record(self, task_id):
         return self.store._db.execute("""SELECT authorization_json,authorization_sha256
@@ -105,3 +109,43 @@ class ExchangeRecovery:
             if result is None:
                 raise CapabilityDenied("EXCHANGE_EVENT_NOT_COMMITTED")
         return coordinator.run_ready()
+
+
+    def pending_results(self, planning_task_id):
+        """Ordered, durable committed receipts for this admitted exchange only."""
+        coordinator = self._coordinator(planning_task_id)
+        with self.store._lock:
+            state = coordinator.inspect()
+            linked = (state.planning_task_id,state.execution_task_id,state.return_task_id)
+            with self.store._transaction():
+                pending = []
+                for task_id in linked:
+                    if task_id is None:
+                        continue
+                    row = self.store._row(task_id)
+                    if row is None or row[6] is None or row[8] is None:
+                        continue
+                    if self.store._db.execute("""SELECT 1 FROM ae_exchange_result_consumed
+                        WHERE owner_id=? AND project_id=? AND planning_task_id=?
+                        AND result_task_id=?""",
+                        (*self.store._scope,planning_task_id,task_id)).fetchone() is None:
+                        pending.append(task_id)
+                return tuple(pending)
+
+    def consume_next_result(self, planning_task_id):
+        """One host-driven event delivery; no acknowledgment before continuation.
+
+        The immutable receipt itself is the outbox. A process crash before the
+        consumed marker leaves it pending; replay relies on the dispatcher
+        and reservation fences. A live transport must independently authorize
+        each dispatch. This is not a worker tool or background browser loop.
+        """
+        pending = self.pending_results(planning_task_id)
+        if not pending:
+            return None
+        task_id = pending[0]
+        state = self.on_result(planning_task_id,task_id)
+        with self.store._transaction():
+            self.store._db.execute("""INSERT OR IGNORE INTO ae_exchange_result_consumed
+                VALUES(?,?,?,?)""",(*self.store._scope,planning_task_id,task_id))
+        return state

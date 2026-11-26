@@ -445,3 +445,59 @@ class DispatchTests(unittest.TestCase):
         with self.assertRaisesRegex(CapabilityDenied,"EXCHANGE_AUTHORIZATION_CORRUPT"):
             recovery.resume(root)
         self.assertEqual(p.calls,0)
+
+
+    def test_result_signal_and_durable_event_drain_across_reopen(self):
+        from ai_agent_engine.task_exchange_recovery import ExchangeRecovery
+        c,p,Port=self.coordinator_fixture(port_mode="async")
+        recovery=ExchangeRecovery(c.dispatcher,c.principals)
+        root=c.authorization.planning_task_id
+        recovery.admit(c.authorization)
+        self.assertEqual(recovery.resume(root).phase,"WAIT_PLANNING")
+        self.assertFalse(self.store.result_ready.is_set())
+        self.assertIsNone(recovery.consume_next_result(root))
+        p.complete()
+        self.assertTrue(self.store.result_ready.is_set())
+        self.assertEqual(recovery.pending_results(root),(root,))
+        with closing(sqlite3.connect(self.path)) as db:
+            store,routes=self.fixture(db,RLock())
+            port=Port(store)
+            restored=ExchangeRecovery(CapabilityDispatcher(store,routes,port),c.principals)
+            # In-memory signal is gone, committed result is not.
+            self.assertFalse(store.result_ready.is_set())
+            self.assertEqual(restored.pending_results(root),(root,))
+            state=restored.consume_next_result(root)
+            self.assertEqual(state.phase,"WAIT_EXECUTION")
+            self.assertEqual(port.calls,1)
+            self.assertIsNone(restored.consume_next_result(root))
+            port.complete()
+            self.assertTrue(store.result_ready.is_set())
+            store.result_ready.clear()
+            self.assertEqual(restored.pending_results(root),(state.execution_task_id,))
+            state=restored.consume_next_result(root)
+            self.assertEqual(state.phase,"WAIT_RETURN")
+            port.complete()
+            self.assertEqual(restored.pending_results(root),(state.return_task_id,))
+            state=restored.consume_next_result(root)
+            self.assertEqual(state.phase,"COMPLETE")
+            self.assertIsNone(restored.consume_next_result(root))
+            self.assertEqual(port.calls,2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM ae_exchange_result_consumed").fetchone()[0],3)
+        self.assertEqual(p.calls,1)
+
+    def test_event_replay_after_progress_before_ack_has_no_duplicate(self):
+        from ai_agent_engine.task_exchange_recovery import ExchangeRecovery
+        c,p,_=self.coordinator_fixture(port_mode="async")
+        recovery=ExchangeRecovery(c.dispatcher,c.principals)
+        root=c.authorization.planning_task_id
+        recovery.admit(c.authorization)
+        recovery.resume(root)
+        p.complete()
+        # Simulate crash after advancing, before event-consumed marker.
+        state=recovery.on_result(root,root)
+        self.assertEqual(state.phase,"WAIT_EXECUTION")
+        self.assertEqual(p.calls,2)
+        self.assertEqual(recovery.pending_results(root),(root,))
+        self.assertEqual(recovery.consume_next_result(root),state)
+        self.assertEqual(p.calls,2)
+        self.assertIsNone(recovery.consume_next_result(root))
