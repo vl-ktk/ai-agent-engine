@@ -172,11 +172,14 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                                Client(streamable_http_client(origin+"/task-mcp",http_client=http)) as second:
                         for client,cap,other,agent in ((first,a,b,"gpt1"),(second,b,a,"gpt2")):
                             self.assertEqual({t.name for t in (await client.list_tools()).tools},
-                                             {"task_read","task_submit","render_activation_probe"})
+                                             {"task_read","task_submit","render_activation_probe","render_panel_lifecycle_probe","sample_panel_lifecycle"})
                             probe=await client.call_tool("render_activation_probe",{})
                             self.assertFalse(probe.is_error,str(probe))
                             resource=await client.read_resource("ui://aie/activation-probe.html")
                             self.assertIn("AIE_NATIVE_UI_PROBE",str(resource))
+                            sample=await client.call_tool("sample_panel_lifecycle",{})
+                            self.assertFalse(sample.is_error,str(sample))
+                            self.assertEqual(json.loads(sample.content[0].text)["marker"],"AIE_PANEL_SAMPLE")
                             read=await client.call_tool("task_read",cap)
                             self.assertFalse(read.is_error)
                             self.assertEqual(json.loads(read.content[0].text)["agent_id"],agent)
