@@ -11,12 +11,12 @@ import re
 import subprocess
 
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
-ADDON = "582532f588e6d29dc087bbc30182fe59de70aa66"
+ADDON = "45e6b1ae58ac0a187a5024c8507d85bc4fac654b"
 ROOT = Path("/opt/ai-agent-engine")
 STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
 MODULE_SHAS = {
     "chatgpt_web_routes": "157b2ecea57a30f3f4bb33867f379b6558dd92569b5e65f3be53a648f38043b0",
-    "chatgpt_web_route_capture": "eb892240b5ab0213000e667c55ceae76e1723d784e72de4bd61456c4d11c3d9c",
+    "chatgpt_web_route_capture": "0838bac0fd3b8c54b67195be4b512dc2e1c52b62f2117ccaaad03dedda3642ab",
 }
 
 CHILD = r"""
