@@ -9,6 +9,7 @@ import time
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -320,3 +321,8 @@ main(["--config",str(root/"config"),"--token-file",str(root/"token"),
                     process.kill()
                     process.wait(timeout=5)
                 process.stderr.close()
+            # After shutdown, inspect the disposable database without a second live writer.
+            with sqlite3.connect(str(Path(folder)/"db/tasks.sqlite")) as db:
+                self.assertEqual(db.execute("SELECT agent_id FROM ae_logical_agent_registry "
+                    "WHERE owner_id='owner' AND project_id='project' ORDER BY agent_id").fetchall(),
+                    [("gpt1",),("gpt2",)])
