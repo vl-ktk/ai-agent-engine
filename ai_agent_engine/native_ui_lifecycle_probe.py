@@ -13,7 +13,7 @@ HTML = r"""<!doctype html>
 <title>AI Agent Engine panel liveness</title>
 <body>
 <h3>Panel liveness diagnostic</h3>
-<p>Authorize three read-only server clock samples at 0, 10 and 30 seconds. You may switch tabs during the test. This does not send chat messages, access tasks or restart a closed panel.</p>
+<p>Authorize three server clock samples recorded in the diagnostic journal at 0, 10 and 30 seconds. You may switch tabs during the test. This does not send chat messages, access tasks or restart a closed panel.</p>
 <button id="start" disabled>Start one 30-second diagnostic</button>
 <button id="stop" disabled>Stop</button>
 <p id="status" role="status">Connecting to host...</p>
@@ -26,6 +26,7 @@ const status = document.getElementById("status");
 const samples = document.getElementById("samples");
 const offsets = [0, 10000, 30000];
 const pending = new Map();
+let runId = null;
 let nextId = 1, timer = null, used = false, running = false, started = 0;
 function request(method, params) {
   const id = nextId++;
@@ -78,12 +79,12 @@ async function sample(i) {
   const elapsed = Math.round(performance.now() - started);
   const visibility = document.visibilityState;
   try {
-    const response = await request("tools/call",{name:"sample_panel_lifecycle",arguments:{}});
+    const response = await request("tools/call",{name:"sample_panel_lifecycle",arguments:{run_id:runId,sequence:i+1,visibility}});
     if (!running) return;
     if (response?.isError) throw new Error("TOOL_REFUSED");
     let value = response?.structuredContent;
     if (!value?.marker) value = JSON.parse(response?.content?.[0]?.text || "{}");
-    if (value.marker !== "AIE_PANEL_SAMPLE" || !Number.isSafeInteger(value.server_unix_ms))
+    if (value.marker !== "AIE_PANEL_SAMPLE" || value.run_id !== runId || value.sequence !== i+1 || !Number.isSafeInteger(value.server_unix_ms))
       throw new Error("INVALID_SAMPLE");
     const li = document.createElement("li");
     li.textContent = "Sample " + (i+1) + ": elapsed " + elapsed + " ms; visibility " +
@@ -96,6 +97,8 @@ async function sample(i) {
 }
 start.addEventListener("click", event => {
   if (!event.isTrusted || used || start.disabled) return;
+  try {runId = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join('');}
+  catch (_) {used = true; halt('Random source unavailable. No retry.'); return;}
   used = true; running = true; started = performance.now();
   start.disabled = true; stop.disabled = false;
   schedule(0);
@@ -111,7 +114,7 @@ def sample_clock():
     return {"marker": MARKER, "server_unix_ms": time.time_ns() // 1_000_000}
 
 
-def register_lifecycle_probe(server):
+def register_lifecycle_probe(server, journal):
     @server.resource(URI, mime_type="text/html;profile=mcp-app",
                      meta={"ui":{"csp":{"connectDomains":[],"resourceDomains":[]}}})
     def lifecycle_resource() -> str:
@@ -124,7 +127,13 @@ def register_lifecycle_probe(server):
         return "Panel ready. No diagnostic calls until the user starts it."
 
     @server.tool(meta={"ui":{"visibility":["app"]}},
-                 annotations=ToolAnnotations(readOnlyHint=True,openWorldHint=False))
-    def sample_panel_lifecycle() -> dict:
-        """Return a fixed marker and the current server timestamp only."""
-        return sample_clock()
+                 annotations=ToolAnnotations(readOnlyHint=False,destructiveHint=False,openWorldHint=False))
+    def sample_panel_lifecycle(run_id: str = "", sequence: int = 0, visibility: str = "") -> dict:
+        """Record one diagnostic sample, or return an unrecorded clock smoke check with no arguments."""
+        if (run_id, sequence, visibility) == ("", 0, ""):
+            return sample_clock()
+        from mcp.server.mcpserver.exceptions import ToolError
+        try:
+            return journal.sample(run_id, sequence, visibility)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from None
