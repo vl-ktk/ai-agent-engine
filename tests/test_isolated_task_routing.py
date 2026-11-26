@@ -130,3 +130,69 @@ class TaskRouteTests(unittest.TestCase):
         self.store.revoke(task,expected_generation=1)
         with self.assertRaisesRegex(SendRoutingHold,"LIVE_GRANT_REQUIRED"):
             self.resolver.revalidate_live_grant(self.resolver.resolve(task))
+
+
+    def handoff_fixture(self):
+        from ai_agent_engine.chatgpt_web_task_handoff import TaskHandoffHost
+        task=self.assign()
+        grant=self.store.issue(task,agent_id="gpt1",expected_generation=0,ttl_seconds=60)
+        return TaskHandoffHost(self.resolver), self.resolver.resolve(task), grant
+
+    def test_private_handoff_returns_only_technical_receipt(self):
+        from ai_agent_engine.chatgpt_web_send_only import SendReceipt, SendStatus
+        host,route,grant=self.handoff_fixture()
+        def fixture(request):
+            self.assertEqual(host.entry(route.task_id).status,"UNKNOWN_SEND")
+            self.assertEqual(request.grant,grant)
+            self.assertNotIn(grant.token,repr(request))
+            self.assertNotIn(route.direct_url,repr(request))
+            self.assertFalse(hasattr(request,"body"))
+            self.assertEqual(self.store.read_task(route.task_id,grant.token)["body"],
+                             "synthetic private task")
+            return SendReceipt(request.pin,SendStatus.SUBMITTED)
+        receipt=host.handoff_once(route,grant,attempt_sha256="a"*64,port=fixture)
+        self.assertEqual(receipt.status,"SUBMITTED")
+        self.assertIsNone(self.store.collect_result(route.task_id))
+        self.assertNotIn(grant.token,str(self.db.execute("SELECT * FROM ae_task_handoffs").fetchall()))
+        self.store.submit_result(route.task_id,grant.token,kind="result",body="done")
+        self.assertEqual(self.store.collect_result(route.task_id)["body"],"done")
+
+    def test_uncertain_handoff_is_not_retried(self):
+        from ai_agent_engine.chatgpt_web_task_handoff import TaskHandoffHold, TaskHandoffHost
+        host,route,grant=self.handoff_fixture()
+        calls=[]
+        def fixture(request):
+            calls.append(1)
+            raise RuntimeError("private synthetic failure")
+        self.assertEqual(host.handoff_once(route,grant,attempt_sha256="a"*64,
+                                           port=fixture).status,"UNKNOWN_SEND")
+        reopened=TaskHandoffHost(self.resolver)
+        with self.assertRaisesRegex(TaskHandoffHold,"ATTEMPT_ALREADY_FENCED"):
+            reopened.handoff_once(route,grant,attempt_sha256="b"*64,port=fixture)
+        self.assertEqual(calls,[1])
+
+    def test_unverified_handoff_receipt_is_uncertain(self):
+        host,route,grant=self.handoff_fixture()
+        self.assertEqual(host.handoff_once(route,grant,attempt_sha256="a"*64,
+                                           port=lambda request: "not a receipt").status,"UNKNOWN_SEND")
+
+    def test_wrong_grant_never_reaches_port(self):
+        from dataclasses import replace
+        from ai_agent_engine.task_capabilities import CapabilityDenied
+        host,route,grant=self.handoff_fixture()
+        calls=[]
+        with self.assertRaisesRegex(CapabilityDenied,"CAPABILITY_DENIED"):
+            host.handoff_once(route,replace(grant,token="z"*43),attempt_sha256="a"*64,
+                              port=lambda request: calls.append(1))
+        self.assertEqual(calls,[])
+        self.assertIsNone(host.entry(route.task_id))
+
+    def test_revoked_grant_never_reaches_port(self):
+        host,route,grant=self.handoff_fixture()
+        self.store.revoke(route.task_id,expected_generation=1)
+        calls=[]
+        with self.assertRaisesRegex(SendRoutingHold,"ROUTE_OR_TASK_CHANGED"):
+            host.handoff_once(route,grant,attempt_sha256="a"*64,
+                              port=lambda request: calls.append(1))
+        self.assertEqual(calls,[])
+        self.assertIsNone(host.entry(route.task_id))
