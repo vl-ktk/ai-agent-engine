@@ -602,6 +602,23 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None, 
                 raise ToolError(exc.code) from None
             except Exception:
                 raise ToolError("BROWSER_TASK_UNAVAILABLE") from None
+        @server.tool()
+        async def browser_dispatch_capability_task(task_id: str, recipient_id: str,
+                                                   expected_revision: int, operation_id: str):
+            """Owner only: dispatch one assigned task in the existing running browser task.
+
+            No new chats, authority, permission confirmations, or automatic retries.
+            The scoped capability stays inside the host and assigned recipient chat.
+            A submission receipt is not a worker result; use task_collect.
+            """
+            try:
+                return await runtime.dispatch_capability_task(
+                    task_id, recipient_id, expected_revision, operation_id,
+                    allowed_agents=frozenset(principals))
+            except BrowserHold as exc:
+                raise ToolError(exc.code) from None
+            except Exception:
+                raise ToolError("BROWSER_TASK_UNAVAILABLE") from None
     return server
 
 
