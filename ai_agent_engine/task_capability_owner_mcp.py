@@ -11,6 +11,8 @@ from .task_correlated_return import reserve_correlated_return, result_digest
 from .task_agent_proposal import reserve_agent_proposal
 from .task_exchange_state import inspect_owner_exchange, advance_owner_exchange
 from dataclasses import asdict
+from .task_exchange_coordinator import ExchangeAuthorization
+from .task_exchange_recovery import ExchangeRecovery
 
 
 def register_task_owner_tools(server, store, principals):
@@ -21,6 +23,8 @@ def register_task_owner_tools(server, store, principals):
             or (p.owner_id,p.project_id)!=store._scope for a,p in principals.items())):
         raise ValueError("TRUSTED_TASK_PRINCIPALS_REQUIRED")
     principals=dict(principals)
+    recovery=ExchangeRecovery(store,principals)
+    store._exchange_recovery=recovery
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
 
@@ -131,3 +135,22 @@ def register_task_owner_tools(server, store, principals):
         return asdict(invoke(advance_owner_exchange, store, principals, planning_task_id,
                       expected_phase=expected_phase, approved_result_digest=approved_result_digest,
                       ttl_seconds=ttl_seconds))
+
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                             idempotentHint=True, openWorldHint=False))
+    async def task_exchange_admit(planning_task_id: str, planning_body_sha256: str,
+                                  planner_id: str, executor_id: str,
+                                  planner_route_revision: int, executor_route_revision: int,
+                                  approved_task: str, expires_at: float):
+        """Owner only: admit one exact preapproved exchange for internal continuation.
+
+        Hash the stored planning body exactly, specify the approved task text
+        and an absolute expiry timestamp. The server can reserve correlated
+        child tasks on receipt. Sending, granting and browser operations still
+        require their existing separately authorized owner calls. No renewal.
+        """
+        approval=ExchangeAuthorization(*store._scope,planning_task_id,planning_body_sha256,
+            planner_id,executor_id,planner_route_revision,executor_route_revision,
+            approved_task,expires_at)
+        return invoke(recovery.admit,approval)

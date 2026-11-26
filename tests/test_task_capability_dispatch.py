@@ -553,3 +553,30 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual((result.disposition,result.state.reason),("HELD","UNKNOWN_SEND"))
         self.assertEqual(host.run(root),result)
         self.assertEqual(p.calls,1)
+
+
+    def test_internal_service_reserves_on_receipt_but_never_dispatches(self):
+        from ai_agent_engine.task_exchange_recovery import ExchangeRecovery
+        c,p,_=self.coordinator_fixture(port_mode="async")
+        internal=ExchangeRecovery(self.store,c.principals)
+        root=c.authorization.planning_task_id
+        internal.admit(c.authorization)
+        self.assertEqual(internal.reconcile_internal()[root],"DISPATCH_PLANNING")
+        self.assertEqual(p.calls,0)
+        c.dispatcher.dispatch(DispatchApproval(root,"gpt1",1))
+        p.complete()
+        self.assertEqual(internal.reconcile_internal()[root],"DISPATCH_EXECUTION")
+        state=internal.resume(root)
+        self.assertEqual(p.calls,1)
+        self.assertEqual(internal.reconcile_internal()[root],"DISPATCH_EXECUTION")
+        self.assertEqual(internal.resume(root),state)
+        c.dispatcher.dispatch(DispatchApproval(state.execution_task_id,"gpt2",1))
+        p.complete()
+        self.assertEqual(internal.reconcile_internal()[root],"DISPATCH_RETURN")
+        state=internal.resume(root)
+        self.assertEqual(p.calls,2)
+        c.dispatcher.dispatch(DispatchApproval(state.return_task_id,"gpt1",1))
+        p.complete()
+        self.assertEqual(internal.reconcile_internal()[root],"COMPLETE")
+        self.assertEqual(internal.pending_results(root),())
+        self.assertEqual(p.calls,3)

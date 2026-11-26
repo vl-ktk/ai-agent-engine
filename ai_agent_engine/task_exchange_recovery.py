@@ -10,7 +10,7 @@ from hashlib import sha256
 import hmac
 import json
 
-from .task_capabilities import CapabilityDenied
+from .task_capabilities import CapabilityDenied, TaskCapabilityStore
 from .task_capability_dispatch import CapabilityDispatcher
 from .task_exchange_coordinator import ExchangeAuthorization, ExchangeCoordinator
 
@@ -30,10 +30,10 @@ class ExchangeRecovery:
     """Same durable writer as the existing task/dispatch records."""
 
     def __init__(self, dispatcher, principals):
-        if type(dispatcher) is not CapabilityDispatcher or type(principals) is not dict:
+        if type(dispatcher) not in (CapabilityDispatcher, TaskCapabilityStore) or type(principals) is not dict:
             raise CapabilityDenied("TRUSTED_COORDINATOR_REQUIRED")
         self.dispatcher = dispatcher
-        self.store = dispatcher._store
+        self.store = dispatcher._store if type(dispatcher) is CapabilityDispatcher else dispatcher
         self.principals = dict(principals)
         with self.store._transaction():
             self.store._db.execute("""CREATE TABLE IF NOT EXISTS ae_exchange_authorizations (
@@ -149,3 +149,30 @@ class ExchangeRecovery:
             self.store._db.execute("""INSERT OR IGNORE INTO ae_exchange_result_consumed
                 VALUES(?,?,?,?)""",(*self.store._scope,planning_task_id,task_id))
         return state
+
+
+    def reconcile_internal(self):
+        """Owner host only: advance admitted internal steps, never dispatch.
+
+        Uses the same durable writer and immutable admission. Every root is
+        isolated from a malformed or expired neighbor. No worker authority.
+        """
+        if type(self.dispatcher) is not TaskCapabilityStore:
+            raise CapabilityDenied("INTERNAL_EXCHANGE_HOST_REQUIRED")
+        with self.store._transaction():
+            roots = self.store._db.execute("""SELECT planning_task_id
+                FROM ae_exchange_authorizations WHERE owner_id=? AND project_id=?
+                ORDER BY planning_task_id""",self.store._scope).fetchall()
+        outcomes = {}
+        for (root,) in roots:
+            try:
+                state = self.resume(root)
+                for _ in range(3):
+                    progressed = self.consume_next_result(root)
+                    if progressed is None:
+                        break
+                    state = progressed
+                outcomes[root] = state.phase
+            except CapabilityDenied:
+                outcomes[root] = "HOLD"
+        return outcomes

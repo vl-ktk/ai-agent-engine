@@ -6,6 +6,9 @@ Owner/legacy credentials must differ. Both MCP surfaces share one writer.
 No public listener, tunnel, new credential or provider action is created.
 """
 import hashlib
+import asyncio
+import logging
+from contextlib import suppress
 import hmac
 import re
 
@@ -26,10 +29,11 @@ def validate_worker_token(token, *, other_tokens):
 
 class TaskConnectorRouter:
     """Exact worker path; a worker credential can never reach legacy tools."""
-    def __init__(self, legacy_app, worker_app, *, worker_token, other_tokens):
+    def __init__(self, legacy_app, worker_app, *, worker_token, other_tokens, recovery=None):
         validate_worker_token(worker_token, other_tokens=other_tokens)
         self._legacy = legacy_app
         self._worker = worker_app
+        self._recovery = recovery
         self._digest = hashlib.sha256(("Bearer "+worker_token).encode("ascii")).digest()
 
     def _worker_auth(self, scope):
@@ -62,7 +66,32 @@ class TaskConnectorRouter:
         # Drive the existing legacy ASGI lifecycle, including owner auth wrappers.
         # Worker MCP is a Starlette application with its own lifespan context.
         async with self._worker.router.lifespan_context(self._worker):
-            await self._legacy(scope,receive,send)
+            consumer = (asyncio.create_task(self._consume_internal())
+                        if self._recovery is not None else None)
+            try:
+                await self._legacy(scope,receive,send)
+            finally:
+                if consumer is not None:
+                    consumer.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await consumer
+
+    async def _consume_internal(self):
+        # Same event-loop thread and SQLite writer. No external transport,
+        # no blocking browser calls. Periodic read also recovers lost hints.
+        recovery = self._recovery
+        signal = recovery.store.result_ready
+        ticks = 0
+        while True:
+            if ticks == 0 or signal.is_set():
+                signal.clear()
+                try:
+                    recovery.reconcile_internal()
+                except Exception:
+                    logging.getLogger(__name__).warning("EXCHANGE_INTERNAL_RECONCILE_HOLD")
+                ticks = 20
+            ticks -= 1
+            await asyncio.sleep(0.25)
 
 
 def build_task_store(runtime):
@@ -76,4 +105,5 @@ def attach_task_connector(store, legacy_app, *, worker_token, other_tokens):
     worker=create_task_capability_mcp(store).streamable_http_app(
         stateless_http=True,json_response=True)
     return TaskConnectorRouter(legacy_app,worker,worker_token=worker_token,
-                               other_tokens=other_tokens)
+                               other_tokens=other_tokens,
+                               recovery=getattr(store,"_exchange_recovery",None))

@@ -12,7 +12,7 @@ import math
 import re
 
 from .task_agent_proposal import _object
-from .task_capabilities import CapabilityDenied
+from .task_capabilities import CapabilityDenied, TaskCapabilityStore
 from .task_capability_dispatch import CapabilityDispatcher, DispatchApproval, DispatchHold
 from .task_exchange_state import inspect_owner_exchange, advance_owner_exchange
 
@@ -35,20 +35,22 @@ class ExchangeCoordinator:
     """Continue only the exact preapproved plan and task, not arbitrary text."""
 
     def __init__(self, dispatcher, principals, authorization):
-        if (type(dispatcher) is not CapabilityDispatcher
+        if (type(dispatcher) not in (CapabilityDispatcher, TaskCapabilityStore)
                 or type(authorization) is not ExchangeAuthorization
                 or type(principals) is not dict):
             raise CapabilityDenied("TRUSTED_COORDINATOR_REQUIRED")
-        self.dispatcher = dispatcher
-        self.store = dispatcher._store
+        self.dispatcher = dispatcher if type(dispatcher) is CapabilityDispatcher else None
+        self.store = dispatcher._store if self.dispatcher is not None else dispatcher
         self.principals = dict(principals)
+        allowed = (dispatcher._routes._allowed if self.dispatcher is not None
+                   else frozenset(self.principals))
         self.authorization = authorization
         a = authorization
         self.store._task_id(a.planning_task_id)
         if ((a.owner_id, a.project_id) != self.store._scope
                 or type(a.planner_id) is not str or type(a.executor_id) is not str
                 or a.planner_id == a.executor_id
-                or not {a.planner_id, a.executor_id} <= dispatcher._routes._allowed
+                or not {a.planner_id, a.executor_id} <= allowed
                 or any(type(n) is not int or n < 1 for n in
                        (a.planner_route_revision, a.executor_route_revision))
                 or type(a.planning_body_sha256) is not str
@@ -93,6 +95,9 @@ class ExchangeCoordinator:
         a = self.authorization
         state = self.inspect()
         if state.phase.startswith("DISPATCH_"):
+            if self.dispatcher is None:
+                # Existing owner transport must explicitly dispatch this task.
+                return state
             revisions = {a.planner_id:a.planner_route_revision,
                          a.executor_id:a.executor_route_revision}
             if state.recipient_id not in revisions:
@@ -128,6 +133,8 @@ class ExchangeCoordinator:
         for _ in range(5):
             if state.phase.startswith("WAIT_") or state.phase in (
                     "HOLD","COMPLETE","COMPLETE_ERROR"):
+                return state
+            if self.dispatcher is None and state.phase.startswith("DISPATCH_"):
                 return state
             state = self.tick()
         return state
