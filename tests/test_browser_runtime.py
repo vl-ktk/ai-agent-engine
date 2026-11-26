@@ -85,6 +85,107 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             await self.runtime.open_registered_chat("foreign","route_open_2",
                 allowed_agents=frozenset({"gpt1","gpt2"}))
 
+
+    def rotation_fixture(self):
+        from ai_agent_engine.agent_message_bus import AgentMessageBus
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore
+        from ai_agent_engine.chatgpt_web_routes import (
+            ChatGPTProjectRouteRegistry, BrowserChatObservation,
+        )
+        from tests.test_chatgpt_web_route_capture import (
+            FakePage as RoutePage, FakeLocator as RouteLocator,
+        )
+        from uuid import UUID
+
+        class SuccessorPage(FakePage):
+            def __init__(self, url):
+                super().__init__(url)
+                self.route_page = RoutePage(url)
+                self.link_visible = True
+
+            def locator(self, selector):
+                if selector.startswith('a[href="'):
+                    return RouteLocator([self.link_visible])
+                if selector == "body":
+                    return super().locator(selector)
+                return self.route_page.locator(selector)
+
+        db, lock = self.runtime.inbox._store._db(), self.runtime.inbox._lock
+        routes = ChatGPTProjectRouteRegistry(
+            db, lock, owner_id="owner", project_id="project",
+            chatgpt_project_id="g-p-fixture",
+            allowed_agents=frozenset({"gpt1", "gpt2"}),
+        )
+        store = TaskCapabilityStore(AgentMessageBus(
+            db, lock, owner_id="owner", project_id="project"))
+        prefix = "https://chatgpt.com/g/g-p-fixture/c/"
+        for n, agent in enumerate(("gpt1", "gpt2"), 1):
+            cid = str(UUID(int=n))
+            url = prefix + cid
+            routes.bind_initial(agent_id=agent, observation=BrowserChatObservation(
+                "owner", "project", agent, "g-p-fixture", cid, url, True))
+            self.context.pages.append(FakePage(url))
+        successor = SuccessorPage(prefix + str(UUID(int=3)))
+        self.context.pages.append(successor)
+        self.start()
+        return routes, store, successor
+
+    async def rotate_fixture(self, url, revision=1, op="rotation_test_01",
+                             agent="gpt1"):
+        return json.loads(await self.runtime.rotate_registered_chat(
+            agent, revision, url, op, allowed_agents=frozenset({"gpt1", "gpt2"})))
+
+    async def test_owner_runtime_rotates_selected_exact_successor(self):
+        routes, store, successor = self.rotation_fixture()
+        old = routes.active(agent_id="gpt1")
+        other = routes.active(agent_id="gpt2")
+        await self.runtime.invoke("browser_select_tab", tab_id="tab-4",
+                                  operation_id="select_successor_01")
+        result = await self.rotate_fixture(successor.url)
+        self.assertEqual(result, {"status": "ROTATED", "agent_id": "gpt1", "revision": 2})
+        self.assertEqual(routes.history(agent_id="gpt1")[0], old)
+        self.assertEqual(routes.active(agent_id="gpt1").predecessor_id, old.conversation_id)
+        self.assertEqual(routes.active(agent_id="gpt1").direct_url, successor.url)
+        self.assertEqual(routes.active(agent_id="gpt2"), other)
+        self.assertEqual((await self.rotate_fixture(successor.url))["status"], "ALREADY_RECORDED")
+        self.assertEqual(len(routes.history(agent_id="gpt1")), 2)
+        self.assertIsNone(successor.last_navigation)
+
+    async def test_owner_runtime_refuses_wrong_selected_page_or_missing_link(self):
+        routes, _, successor = self.rotation_fixture()
+        old = routes.active(agent_id="gpt1")
+        await self.runtime.invoke("browser_select_tab", tab_id="tab-3",
+                                  operation_id="select_other_01")
+        with self.assertRaisesRegex(BrowserHold, "SUCCESSOR_CHAT_UNVERIFIED"):
+            await self.rotate_fixture(successor.url)
+        await self.runtime.invoke("browser_select_tab", tab_id="tab-4",
+                                  operation_id="select_successor_02")
+        successor.link_visible = False
+        with self.assertRaisesRegex(BrowserHold, "SUCCESSOR_CHAT_UNVERIFIED"):
+            await self.rotate_fixture(successor.url, op="rotation_test_02")
+        self.assertEqual(routes.active(agent_id="gpt1"), old)
+        self.assertEqual(self.runtime.status()["unknown_operations"], 0)
+
+    async def test_owner_runtime_refuses_live_grant_stale_revision_or_wrong_agent(self):
+        from ai_agent_engine.agent_message_bus import MessagePrincipal
+        routes, store, successor = self.rotation_fixture()
+        original = routes.active(agent_id="gpt1")
+        a = store.assign(MessagePrincipal("owner", "project", "gpt2", frozenset({"gpt1"})),
+                         recipient_id="gpt1", body="control task", request_id="rotation_task_01")
+        grant = store.issue(a["task_id"], agent_id="gpt1", expected_generation=0)
+        await self.runtime.invoke("browser_select_tab", tab_id="tab-4",
+                                  operation_id="select_successor_03")
+        with self.assertRaisesRegex(BrowserHold, "WORKER_GRANT_ACTIVE"):
+            await self.rotate_fixture(successor.url)
+        with self.assertRaisesRegex(BrowserHold, "ROUTE_REVISION_CHANGED"):
+            await self.rotate_fixture(successor.url, revision=2, op="rotation_test_02")
+        with self.assertRaisesRegex(BrowserHold, "REGISTERED_AGENT_DENIED"):
+            await self.rotate_fixture(successor.url, agent="foreign", op="rotation_test_03")
+        self.assertEqual(routes.active(agent_id="gpt1"), original)
+        self.assertEqual(store.read_task(grant.task_id, grant.token)["body"], "control task")
+        store.revoke(grant.task_id, expected_generation=grant.generation)
+        self.assertEqual((await self.rotate_fixture(successor.url, op="rotation_test_04"))["revision"], 2)
+
     async def test_admission_idempotency_and_fixed_scope(self):
         first = self.start()
         self.assertEqual(first["status"], "RUNNING")
