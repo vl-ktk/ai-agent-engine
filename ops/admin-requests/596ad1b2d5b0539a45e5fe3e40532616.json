@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "596ad1b2d5b0539a45e5fe3e40532616",
+  "source_sha": "596ad1b2d5b0539a45e5fe3e4053261673fbf250",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_capability_dispatch_stage.py",
+  "script_sha256": "d4835944f6df88ca3efc69f36f0c74bb1e532b95b8a3f630859bdb206f97bf1b"
+}
