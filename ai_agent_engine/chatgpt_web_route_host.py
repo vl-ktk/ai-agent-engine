@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import json
+import time
 from pathlib import Path
 from typing import Callable, ContextManager, Iterator
 
@@ -33,25 +34,19 @@ def _existing_cdp_browser(endpoint: str) -> Iterator[object]:
             browser = playwright.chromium.connect_over_cdp(endpoint, timeout=10_000)
             # Closing Playwright's CDP connection must not close original tabs.
             yield browser
-    except BrowserRouteCaptureHold:
+    except ChatRouteHold:
         raise
     except Exception:
         raise BrowserRouteCaptureHold("OWNER_BROWSER_UNAVAILABLE") from None
 
 
-def bind_existing_owner_project_chat(
+@contextmanager
+def _owner_project_capture(
     runtime: OwnerBrowserRuntime, pin: PinnedProjectChat, *,
     connect: Callable[[str], ContextManager[object]] = _existing_cdp_browser,
     allowed_agents: frozenset[str] = LEGACY_MAILBOX_AGENTS,
-) -> ChatRoute:
-    """Bind one server-pinned, already-open chat on the existing TaskInbox writer.
-
-    Call only from trusted owner host code after obtaining the pin from private
-    configuration. Never construct a pin from MCP/client/model arguments.
-    An active browser task, wrong owner/project/policy or busy profile fails
-    closed. Existing browser tabs remain untouched. An identical re-bind is
-    idempotent; a changed chat must use the separately checked CAS rotation.
-    """
+) -> Iterator[BrowserVerifiedRouteCapture]:
+    """Reuse the owner scope, browser lease and existing SQLite writer."""
     if (type(runtime) is not OwnerBrowserRuntime
             or type(pin) is not PinnedProjectChat
             or not callable(connect)):
@@ -87,13 +82,73 @@ def bind_existing_owner_project_chat(
                     chatgpt_project_id=pin.chatgpt_project_id,
                     allowed_agents=allowed_agents,
                 )
-                return BrowserVerifiedRouteCapture(routes, browser).bind_initial(pin)
+                yield BrowserVerifiedRouteCapture(routes, browser)
         except ChatRouteHold:
             raise
         except Exception:
             raise BrowserRouteCaptureHold("ROUTE_BIND_UNAVAILABLE") from None
     finally:
         lease.close()
+
+
+def bind_existing_owner_project_chat(
+    runtime: OwnerBrowserRuntime, pin: PinnedProjectChat, *,
+    connect: Callable[[str], ContextManager[object]] = _existing_cdp_browser,
+    allowed_agents: frozenset[str] = LEGACY_MAILBOX_AGENTS,
+) -> ChatRoute:
+    """Bind only a verified initial private owner-pinned chat."""
+    with _owner_project_capture(runtime, pin, connect=connect,
+                                allowed_agents=allowed_agents) as capture:
+        return capture.bind_initial(pin)
+
+
+def require_no_live_worker_grants(db, owner_id, project_id, agent_id):
+    """Caller holds the existing writer lock; never revoke or delete grants."""
+    # A completed, revoked or expired grant cannot execute unfinished
+    # work in the old conversation. A live grant must be resolved by
+    # the owner first; never silently revoke or redispatch it.
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' "
+        "AND name='ae_task_capabilities'"
+    ).fetchone():
+        raise BrowserRouteCaptureHold("WORKER_GRANT_STATE_UNAVAILABLE")
+    if db.execute(
+        """SELECT 1 FROM ae_task_capabilities
+           WHERE owner_id=? AND project_id=? AND agent_id=?
+             AND completed_at IS NULL AND revoked=0 AND expires_at>?
+           LIMIT 1""",
+        (owner_id, project_id, agent_id,
+         time.time()),
+    ).fetchone():
+        raise BrowserRouteCaptureHold("WORKER_GRANT_ACTIVE")
+
+
+def rotate_existing_owner_project_chat(
+    runtime: OwnerBrowserRuntime, pin: PinnedProjectChat, *,
+    expected_conversation_id: str, expected_revision: int, rotation_key: str,
+    connect: Callable[[str], ContextManager[object]] = _existing_cdp_browser,
+    allowed_agents: frozenset[str] = LEGACY_MAILBOX_AGENTS,
+) -> ChatRoute:
+    """Trusted host only: rotate a verified successor, without creating a chat.
+
+    The successor pin and predecessor revision come from the authorized
+    creation/owner host, not a title, a guessed URL or MCP client arguments.
+    The existing browser lease and writer lock serialize the live grant check
+    and registry CAS. No task, result or historical route is deleted.
+    """
+    with _owner_project_capture(runtime, pin, connect=connect,
+                                allowed_agents=allowed_agents) as capture:
+        with runtime.inbox._lock:
+            db = runtime.inbox._store._db()
+            active = capture._routes.active(agent_id=pin.agent_id)
+            if active.chatgpt_project_id != pin.chatgpt_project_id:
+                raise BrowserRouteCaptureHold("UNTRUSTED_PROJECT_PIN")
+            require_no_live_worker_grants(db, runtime.scope.owner_id,
+                                          runtime.project_id, pin.agent_id)
+            return capture.rotate(
+                pin, expected_conversation_id=expected_conversation_id,
+                expected_revision=expected_revision, rotation_key=rotation_key,
+            )
 
 
 def bind_private_owner_project_chat(
@@ -126,3 +181,42 @@ def bind_private_owner_project_chat(
         raise BrowserRouteCaptureHold("PRIVATE_ROUTE_PIN_INVALID") from None
     return bind_existing_owner_project_chat(runtime, pin, connect=connect,
                                             allowed_agents=allowed_agents)
+
+
+def rotate_private_owner_project_chat(
+    runtime: OwnerBrowserRuntime, pin_file: str | Path, *,
+    connect: Callable[[str], ContextManager[object]] = _existing_cdp_browser,
+    allowed_agents: frozenset[str] = LEGACY_MAILBOX_AGENTS,
+) -> ChatRoute:
+    """Read a pre-existing private successor pin with its exact CAS baseline.
+
+    This is a host entry point, not an MCP tool. It does not acquire the pin
+    from a model, create a new chat, or update permissions.
+    """
+    if type(runtime) is not OwnerBrowserRuntime or not isinstance(pin_file, (str, Path)):
+        raise BrowserRouteCaptureHold("TRUSTED_ROUTE_HOST_REQUIRED")
+    try:
+        record = json.loads(private_file(Path(pin_file)))
+        if (type(record) is not dict
+                or set(record) != {"agent_id", "chatgpt_project_id", "direct_url",
+                                   "expected_conversation_id", "expected_revision",
+                                   "rotation_key"}
+                or type(record["expected_revision"]) is not int
+                or any(type(value) is not str for key, value in record.items()
+                       if key != "expected_revision")):
+            raise ValueError("private successor structure")
+        pin = PinnedProjectChat(
+            owner_id=runtime.scope.owner_id,
+            project_id=runtime.project_id,
+            agent_id=record["agent_id"],
+            chatgpt_project_id=record["chatgpt_project_id"],
+            direct_url=record["direct_url"],
+        )
+    except (OSError, ValueError, TypeError, UnicodeError):
+        raise BrowserRouteCaptureHold("PRIVATE_ROUTE_PIN_INVALID") from None
+    return rotate_existing_owner_project_chat(
+        runtime, pin, expected_conversation_id=record["expected_conversation_id"],
+        expected_revision=record["expected_revision"],
+        rotation_key=record["rotation_key"], connect=connect,
+        allowed_agents=allowed_agents,
+    )

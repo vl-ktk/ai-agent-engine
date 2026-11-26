@@ -14,11 +14,14 @@ if LINUX:
     from ai_agent_engine.browser_operator import BrowserPolicy
     from ai_agent_engine.chatgpt_web_route_host import (
         bind_existing_owner_project_chat, bind_private_owner_project_chat,
+        rotate_existing_owner_project_chat, rotate_private_owner_project_chat,
     )
     from ai_agent_engine.chatgpt_web_route_capture import (
         BrowserRouteCaptureHold, PinnedProjectChat,
     )
     from ai_agent_engine.chatgpt_web_routes import ChatGPTProjectRouteRegistry, ChatRouteHold
+    from ai_agent_engine.agent_message_bus import AgentMessageBus, MessagePrincipal
+    from ai_agent_engine.task_capabilities import TaskCapabilityStore
     from ai_agent_engine.task_api import OwnerScope, TaskInbox
     from ai_agent_engine.task_assignment import WorkspaceRoot
     from ai_agent_engine.task_storage import SQLiteTaskStore
@@ -195,6 +198,139 @@ class HostRouteBindingTests(unittest.IsolatedAsyncioTestCase):
                 self.runtime, self.pin, connect=broken)
         with self.assertRaisesRegex(ChatRouteHold, "ROUTE_NOT_BOUND"):
             self.active()
+
+
+    def capabilities(self):
+        return TaskCapabilityStore(AgentMessageBus(
+            self.runtime.inbox._store._db(), self.runtime.inbox._lock,
+            owner_id="ownerA", project_id="engine",
+        ))
+
+    def successor(self):
+        original = bind_existing_owner_project_chat(
+            self.runtime, self.pin, connect=self.connect)
+        pin = replace(self.pin, direct_url=self.pin.direct_url.rsplit("/", 1)[0]
+                      + "/" + str(uuid4()))
+        self.browser.contexts[0].pages = [self.project, self.chat,
+                                         FakePage(pin.direct_url)]
+        return original, pin
+
+    def rotate(self, original, pin, key="owner_rotation_01"):
+        return rotate_existing_owner_project_chat(
+            self.runtime, pin, expected_conversation_id=original.conversation_id,
+            expected_revision=original.revision, rotation_key=key,
+            connect=self.connect,
+        )
+
+    async def test_successor_cas_preserves_old_route_and_restart(self):
+        original, pin = self.successor()
+        self.capabilities()
+        changed = self.rotate(original, pin)
+        self.assertEqual(changed.revision, 2)
+        self.assertEqual(changed.agent_id, original.agent_id)
+        self.assertEqual(changed.predecessor_id, original.conversation_id)
+        self.assertEqual(changed.direct_url, pin.direct_url)
+        self.assertEqual(self.rotate(original, pin), changed)
+        await self.runtime.aclose()
+        self.runtime = self.make_runtime()
+        self.assertEqual(self.active(), changed)
+        routes = ChatGPTProjectRouteRegistry(
+            self.runtime.inbox._store._db(), self.runtime.inbox._lock,
+            owner_id="ownerA", project_id="engine",
+            chatgpt_project_id=PROJECT, allowed_agents=frozenset({"gpt1", "gpt2"}),
+        )
+        self.assertEqual(routes.history(agent_id="gpt1"), (original, changed))
+
+    async def test_missing_worker_state_holds(self):
+        original, pin = self.successor()
+        with self.assertRaisesRegex(BrowserRouteCaptureHold,
+                                    "WORKER_GRANT_STATE_UNAVAILABLE"):
+            self.rotate(original, pin)
+        self.assertEqual(self.active(), original)
+
+    async def test_live_grant_holds_until_owner_revokes(self):
+        original, pin = self.successor()
+        store = self.capabilities()
+        assigned = store.assign(
+            MessagePrincipal("ownerA", "engine", "gpt2", frozenset({"gpt1"})),
+            recipient_id="gpt1", body="control task",
+            request_id="owner_assignment_01",
+        )
+        grant = store.issue(assigned["task_id"], agent_id="gpt1",
+                            expected_generation=0)
+        with self.assertRaisesRegex(BrowserRouteCaptureHold, "WORKER_GRANT_ACTIVE"):
+            self.rotate(original, pin)
+        self.assertEqual(self.active(), original)
+        self.assertEqual(store.read_task(grant.task_id, grant.token)["body"],
+                         "control task")
+        store.revoke(grant.task_id, expected_generation=grant.generation)
+        self.assertEqual(self.rotate(original, pin).revision, 2)
+
+    async def test_completed_and_other_agent_grants_do_not_block(self):
+        original, pin = self.successor()
+        store = self.capabilities()
+        for sender, recipient in (("gpt2", "gpt1"), ("gpt1", "gpt2")):
+            assigned = store.assign(
+                MessagePrincipal("ownerA", "engine", sender, frozenset({recipient})),
+                recipient_id=recipient, body="control task",
+                request_id="owner_assignment_" + recipient,
+            )
+            grant = store.issue(assigned["task_id"], agent_id=recipient,
+                                expected_generation=0)
+            if recipient == "gpt1":
+                store.submit_result(grant.task_id, grant.token,
+                                    kind="result", body="done")
+                completed = grant.task_id
+            else:
+                other = grant
+        self.assertEqual(self.rotate(original, pin).revision, 2)
+        self.assertEqual(store.collect_result(completed)["body"], "done")
+        self.assertEqual(store.read_task(other.task_id, other.token)["agent_id"], "gpt2")
+
+    async def test_stale_revision_or_unverified_successor_holds(self):
+        original, pin = self.successor()
+        self.capabilities()
+        with self.assertRaisesRegex(ChatRouteHold, "ROUTE_REVISION_CHANGED"):
+            self.rotate(replace(original, revision=2), pin)
+        self.browser.contexts[0].pages.append(FakePage(pin.direct_url))
+        with self.assertRaisesRegex(BrowserRouteCaptureHold,
+                                    "PROJECT_CHAT_EDITOR_UNVERIFIED"):
+            self.rotate(original, pin)
+        self.assertEqual(self.active(), original)
+
+    async def test_different_chatgpt_project_holds(self):
+        original, pin = self.successor()
+        self.capabilities()
+        project = "g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        foreign = replace(pin, chatgpt_project_id=project,
+                          direct_url="https://chatgpt.com/g/" + project + "/c/" + str(uuid4()))
+        self.browser.contexts[0].pages = [
+            FakePage("https://chatgpt.com/g/" + project + "/project"),
+            FakePage(foreign.direct_url),
+        ]
+        with self.assertRaisesRegex(BrowserRouteCaptureHold, "UNTRUSTED_PROJECT_PIN"):
+            self.rotate(original, foreign)
+        self.assertEqual(self.active(), original)
+
+    async def test_private_successor_pin_and_permissions(self):
+        original, pin = self.successor()
+        self.capabilities()
+        path = self.root / "successor.json"
+        path.write_text(json.dumps({
+            "agent_id": pin.agent_id,
+            "chatgpt_project_id": pin.chatgpt_project_id,
+            "direct_url": pin.direct_url,
+            "expected_conversation_id": original.conversation_id,
+            "expected_revision": original.revision,
+            "rotation_key": "owner_rotation_01",
+        }), encoding="utf-8")
+        path.chmod(0o644)
+        with self.assertRaisesRegex(BrowserRouteCaptureHold, "PRIVATE_ROUTE_PIN_INVALID"):
+            rotate_private_owner_project_chat(self.runtime, path, connect=self.connect)
+        self.assertEqual(self.active(), original)
+        path.chmod(0o600)
+        self.assertEqual(rotate_private_owner_project_chat(
+            self.runtime, path, connect=self.connect).revision, 2)
 
 
 if __name__ == "__main__":

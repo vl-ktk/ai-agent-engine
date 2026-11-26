@@ -103,6 +103,14 @@ class BrowserMCPBridge:
                 if set(values) != {"url"} or type(values["url"]) is not str:
                     raise BrowserHold("INVALID_TOOL_CALL")
                 return tools.open_registered_url(values["url"])
+            if name == "_rotate_registered_chat":
+                if (set(values) != {"agent_id", "expected_revision",
+                                    "successor_url", "rotation_key"}
+                        or any(type(values[k]) is not str for k in
+                               ("agent_id", "successor_url", "rotation_key"))
+                        or type(values["expected_revision"]) is not int):
+                    raise BrowserHold("INVALID_TOOL_CALL")
+                return tools.rotate_registered_chat(**values)
             text_values = {key: (str(value).lower() if type(value) is bool
                                  else str(value)) for key, value in values.items()}
             response = tools._invoke(name, text_values)
