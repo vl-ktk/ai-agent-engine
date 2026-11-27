@@ -237,3 +237,59 @@ class AsyncChainDeliveryCoordinator(ChainDeliveryCoordinator):
             await asyncio.sleep(min(poll_seconds,max(0,deadline-loop.time())))
             state = await self.run_ready_async()
         return state
+
+
+def bind_scoped_browser_chain(chain, dispatcher, authorization, *,
+                              runtime, browser_task_id, authorize):
+    """Bind the existing async coordinator to an already-authorized host task.
+
+    The caller is the trusted server host, not a worker or model. It must
+    independently authorize each exact dispatch through the supplied policy.
+    This binding never starts, renews or broadens a browser task, grants
+    permissions, handles a provider confirmation or retries a send.
+    """
+    from .browser_runtime import OwnerBrowserRuntime
+    from .browser_operator import BrowserHold
+
+    if (type(runtime) is not OwnerBrowserRuntime
+            or type(chain) is not TaskChain
+            or type(dispatcher) is not CapabilityDispatcher
+            or type(authorization) is not ChainDeliveryAuthorization
+            or not callable(authorize)
+            or type(browser_task_id) is not str
+            or not browser_task_id
+            or chain.store._db is not runtime.inbox._store._db()
+            or chain.store._lock is not runtime.inbox._lock
+            or chain.store._scope != (runtime.scope.owner_id, runtime.project_id)):
+        raise CapabilityDenied("CHAIN_BROWSER_HOST_REQUIRED")
+
+    def active_task():
+        status = runtime.status()
+        return (status["status"] == "RUNNING"
+                and status["task_id"] == browser_task_id
+                and not runtime._busy
+                and authorization.expires_at <= status["expires_at"])
+
+    if not active_task():
+        raise CapabilityDenied("CHAIN_BROWSER_TASK_HOLD")
+
+    allowed_agents = frozenset((authorization.planner_id,
+                                authorization.executor_id))
+
+    def permitted(auth, approval):
+        return (auth == authorization and active_task()
+                and approval.recipient_id in allowed_agents
+                and authorize(auth, approval) is True
+                and active_task())
+
+    async def send(approval, operation_id):
+        # No await between this final task check and entry into the existing
+        # runtime command fence. The runtime also checks its task and grants.
+        if not active_task():
+            raise BrowserHold("BROWSER_TASK_HOLD")
+        return await runtime.dispatch_capability_task(
+            approval.task_id, approval.recipient_id, approval.route_revision,
+            operation_id, allowed_agents=allowed_agents)
+
+    return AsyncChainDeliveryCoordinator(chain, dispatcher, authorization,
+                                         permitted, send)
