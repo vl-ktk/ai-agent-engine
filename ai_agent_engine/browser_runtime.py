@@ -636,7 +636,10 @@ def main(argv=None):
     parser.add_argument("--mailbox-agent-peers-file", type=Path, default=None)
     parser.add_argument("--preserve-owner-connector", action="store_true")
     parser.add_argument("--task-connector-token-file", type=Path, default=None)
+    parser.add_argument("--chain-delivery-approval-file", type=Path, default=None)
     args = parser.parse_args(argv)
+    if args.chain_delivery_approval_file is not None and args.task_connector_token_file is None:
+        raise SystemExit("CHAIN_DELIVERY_HOST_REQUIRED")
     config = json.loads(private_file(args.config))
     required = {"database", "workspaces", "browser_leases", "owner_id",
                 "project_id", "worker_id", "cdp_endpoint", "port", "grant_seconds"}
@@ -717,8 +720,14 @@ def main(argv=None):
         del credentials
     if worker_token is not None:
         from .task_connector_http import attach_task_connector
+        delivery_binding = None
+        if args.chain_delivery_approval_file is not None:
+            from .host_delivery_binding import HostDeliveryBinding
+            delivery_binding = HostDeliveryBinding(runtime, task_store,
+                args.chain_delivery_approval_file)
         app = attach_task_connector(task_store, app,
-            worker_token=worker_token, other_tokens=other_tokens)
+            worker_token=worker_token, other_tokens=other_tokens,
+            delivery_binding=delivery_binding)
     import uvicorn
     # Exactly one process. No reload/workers, no public listen, no access log.
     uvicorn.run(app, host="127.0.0.1", port=port,
