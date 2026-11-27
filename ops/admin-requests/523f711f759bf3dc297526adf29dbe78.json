@@ -1,0 +1,1 @@
+{"expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b", "request_id": "523f711f759bf3dc297526adf29dbe78", "schema": 1, "script": "ops/admin-scripts/stage2_12_reusable_delivery_acceptance.py", "script_sha256": "d036925ccce298d9777d1cb00e272479242c4b1f40d824934c26c20df7d06e0d", "source_sha": "4fc2c6be39c186ae88674c1d187992c15d736953"}
