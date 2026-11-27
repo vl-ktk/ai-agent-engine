@@ -168,10 +168,19 @@ async def main():
             # The command journal is keyed by the browser task, not the chain task.
             from hashlib import sha256
             expected="chain_"+sha256((chain_id+":"+task_id_first).encode()).hexdigest()
-            commands=rows("SELECT operation_id,command,outcome FROM web18_commands "
-                           "WHERE task_id=? AND command='_dispatch_capability_task'",
-                           (task_id,))
-            entry=next((row for row in commands if row[0]==expected), None)
+            # The command journal is written as unknown before the browser
+            # effect and updated to its terminal outcome afterwards. Wait for
+            # that terminal outcome instead of reading the pending marker.
+            entry=None
+            deadline=time.time()+120
+            while time.time()<deadline:
+                commands=rows("SELECT operation_id,command,outcome FROM web18_commands "
+                              "WHERE task_id=? AND command='_dispatch_capability_task'",
+                              (task_id,))
+                entry=next((row for row in commands if row[0]==expected), None)
+                if entry is not None and entry[2]!="unknown":
+                    break
+                await asyncio.sleep(2.0)
             if entry is None or entry[2]!="returned":
                 raise RuntimeError("AUTOMATIC_DISPATCH_"+(entry[2] if entry else "MISSING"))
             print("AUTONOMOUS_DELIVERY_RECEIPT "+json.dumps({
