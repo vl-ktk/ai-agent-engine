@@ -179,8 +179,14 @@ def register_task_owner_tools(server, store, principals, *, launch_admitted=None
                        max_cycles=max_cycles,ttl_seconds=ttl_seconds)
         if launch_admitted is None:
             return state
-        offered = (state["phase"] not in ("COMPLETE", "HOLD")
-                   and invoke(launch_admitted, state["chain_id"]) is True)
+        try:
+            offered = (state["phase"] not in ("COMPLETE", "HOLD")
+                       and invoke(launch_admitted, state["chain_id"]) is True)
+        except ToolError:
+            # Admission is already durable. The hook may have acted before
+            # failing; preserve the identity for read-only status recovery,
+            # without leaking the error or retrying the transport here.
+            return dict(state, delivery_admission="UNKNOWN")
         return dict(state, delivery_admission="OFFERED" if offered else "NOT_OFFERED")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
