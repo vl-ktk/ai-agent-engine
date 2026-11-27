@@ -29,9 +29,10 @@ OWNER_ID = "vl-ktk"
 PROJECT_ID = "ai-agent-engine"
 PLANNER = "gpt1"
 EXECUTOR = "gpt2"
-ORDER_DEADLINE = 300
+ORDER_DEADLINE = 180
 ATTEMPTS = 3
-SETTLE_SECONDS = 60
+SETTLE_SECONDS = 45
+GLOBAL_BUDGET = 720
 RETRYABLE = ("UNKNOWN_SEND","NOT_SENT","UNTRACKED_GRANT","UNTRACKED_RECEIPT")
 
 ORDERS = (
@@ -74,7 +75,10 @@ DEADLINE_SECONDS=float(os.environ["AE_REUSABLE_DEADLINE"])
 RUN=os.environ["AE_REQUEST_ID"][:8]
 ATTEMPTS=int(os.environ["AE_REUSABLE_ATTEMPTS"])
 SETTLE_SECONDS=float(os.environ["AE_REUSABLE_SETTLE"])
+BUDGET=float(os.environ["AE_REUSABLE_BUDGET"])
 RETRYABLE=("UNKNOWN_SEND","NOT_SENT","UNTRACKED_GRANT","UNTRACKED_RECEIPT")
+STARTED=time.time()
+REPORT={"orders":[],"attempts":[]}
 
 
 def rows(query, params=()):
@@ -105,7 +109,7 @@ def contains(value, expected):
 async def main():
     owner_token=private_file(STATE/"owner-token").decode("ascii").strip()
     headers={"Authorization":"Bearer "+owner_token}
-    report={"orders":[],"attempts":[]}
+    report=REPORT
     async with httpx.AsyncClient(headers=headers, timeout=180) as http:
         async with Client(streamable_http_client(ORIGIN+"/mcp", http_client=http)) as client:
             async def call(name,/,**arguments):
@@ -145,6 +149,11 @@ async def main():
             for index,(text,expected) in enumerate(ORDERS, start=1):
                 completed=None
                 for attempt in range(1, ATTEMPTS+1):
+                    if time.time()-STARTED > BUDGET-120:
+                        # The owner admin job has a hard external limit; a
+                        # partial receipt is published instead of a silent cut.
+                        report["budget_exhausted"]=True
+                        break
                     request_id="reusable_%s_order_%02d_try_%d"%(RUN,index,attempt)
                     live_task=await ensure_task()
                     attempt_task_id=live_task.get("task_id")
@@ -168,10 +177,13 @@ async def main():
                         reason=live.get("reason")
                         if phase=="COMPLETE":
                             break
-                        if phase=="HOLD" and reason not in (None,)+RETRYABLE:
-                            # A transport level hold is retried on a fresh
-                            # chain; every other hold reason is terminal.
-                            raise RuntimeError("CHAIN_HOLD_"+str(reason))
+                        if phase=="HOLD":
+                            # A hold is terminal for this chain: an uncertain
+                            # or refused delivery is never retried on it, the
+                            # owner issues the order again on a fresh chain.
+                            if reason not in (None,)+RETRYABLE:
+                                raise RuntimeError("CHAIN_HOLD_"+str(reason))
+                            break
                         await asyncio.sleep(2.0)
                     if phase=="COMPLETE":
                         completed=(chain_id,request_id,attempt_task_id)
@@ -181,6 +193,8 @@ async def main():
                     report["attempts"].append({"order":index,"attempt":attempt,
                         "request_id":request_id,"chain_id":chain_id,
                         "phase":phase,"reason":reason})
+                    print("REUSABLE_DELIVERY_ATTEMPT "+json.dumps(
+                        report["attempts"][-1], sort_keys=True), flush=True)
                 if completed is None:
                     raise RuntimeError("ORDER_NOT_COMPLETED_"+str(index))
                 chain_id,request_id,attempt_task_id=completed
@@ -243,14 +257,28 @@ async def main():
                 report["orders"][-1]["replay_chain_id"]=replay["chain_id"]
                 report["orders"][-1]["replay_admission"]=replay.get("delivery_admission")
                 report["orders"][-1]["replay_extra_dispatches"]=after-before
+                # Every finished order is published immediately, so the
+                # evidence survives an external limit of the admin job.
+                print("REUSABLE_DELIVERY_ORDER "+json.dumps(
+                    report["orders"][-1], sort_keys=True), flush=True)
             if len(set(chain_ids))!=len(chain_ids):
                 raise RuntimeError("CHAIN_ID_REUSED")
             report["distinct_chain_ids"]=len(set(chain_ids))
             report["ready_for_next_order"]=True
             final=await call("browser_task_status")
             report["browser_task_after"]=final.get("status")
-    print("REUSABLE_DELIVERY_RECEIPT "+json.dumps(report, sort_keys=True))
-asyncio.run(main())
+    print("REUSABLE_DELIVERY_RECEIPT "+json.dumps(report, sort_keys=True),
+          flush=True)
+try:
+    asyncio.run(main())
+except Exception as exc:
+    # The finished orders are published even when a later order fails,
+    # so the evidence of the earlier ones is never lost.
+    print("REUSABLE_DELIVERY_PARTIAL "+json.dumps(REPORT, sort_keys=True),
+          flush=True)
+    print("REUSABLE_DELIVERY_HOLD_"+re.sub(r"[^A-Za-z0-9]","",
+          type(exc).__name__).upper()[:60], flush=True)
+    raise
 '''
 
 
@@ -319,30 +347,44 @@ def main():
                                              for value, expected in ORDERS]),
            "AE_REUSABLE_DEADLINE": str(ORDER_DEADLINE),
            "AE_REUSABLE_ATTEMPTS": str(ATTEMPTS),
-           "AE_REUSABLE_SETTLE": str(SETTLE_SECONDS)}
-    result = subprocess.run(["/usr/sbin/runuser", "-u", "ae-runtime", "--",
-        str(interpreter), "-I", "-c", CHILD], env=env, capture_output=True,
-        timeout=1500)
-    (Path(os.environ["AE_EVIDENCE"]) / "reusable-child-stderr").write_bytes(
-        result.stderr)
-    if result.returncode:
-        codes = re.findall(rb"RuntimeError: ([A-Za-z_]{5,120})", result.stderr)
+           "AE_REUSABLE_SETTLE": str(SETTLE_SECONDS),
+           "AE_REUSABLE_BUDGET": str(GLOBAL_BUDGET)}
+    evidence = Path(os.environ["AE_EVIDENCE"])
+    stderr_path = evidence / "reusable-child-stderr"
+    receipt_line = None
+    # The owner admin job has an external limit, so every receipt line of the
+    # child is published while it is produced instead of at the very end.
+    with open(stderr_path, "wb") as stderr_file:
+        process = subprocess.Popen(["/usr/sbin/runuser", "-u", "ae-runtime",
+            "--", str(interpreter), "-I", "-c", CHILD], env=env,
+            stdout=subprocess.PIPE, stderr=stderr_file, text=True)
+        try:
+            for raw in process.stdout:
+                line = raw.rstrip("\n")
+                if line.startswith("REUSABLE_DELIVERY"):
+                    print(line, flush=True)
+                    if line.startswith("REUSABLE_DELIVERY_RECEIPT "):
+                        receipt_line = line
+        finally:
+            process.wait(timeout=900)
+    if process.returncode:
+        codes = re.findall(rb"RuntimeError: ([A-Za-z_]{5,120})",
+                           stderr_path.read_bytes())
         if codes:
             print("REUSABLE_DELIVERY HOLD_" + codes[-1].decode(), flush=True)
         else:
             # Only the exception type is published; no private text or trace.
-            kinds = re.findall(rb"([A-Za-z_.]*(?:Error|Exception)): ", result.stderr)
+            kinds = re.findall(rb"([A-Za-z_.]*(?:Error|Exception)): ",
+                               stderr_path.read_bytes())
             print("REUSABLE_DELIVERY HOLD_CHILD_FAILED_" +
                   (kinds[-1].decode().replace(".", "_") if kinds else "UNKNOWN"),
                   flush=True)
         raise SystemExit(1)
-    line = next((x for x in result.stdout.decode().splitlines()
-                 if x.startswith("REUSABLE_DELIVERY_RECEIPT ")), None)
-    if line is None:
+    if receipt_line is None:
         raise RuntimeError("LIVE_RECEIPT_MISSING")
-    receipt = json.loads(line[len("REUSABLE_DELIVERY_RECEIPT "):])
+    receipt = json.loads(receipt_line[len("REUSABLE_DELIVERY_RECEIPT "):])
     (folder / "receipt.json").write_text(json.dumps(receipt, sort_keys=True))
-    print(line, flush=True)
+    print(receipt_line, flush=True)
 
 
 if __name__ == "__main__":

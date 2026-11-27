@@ -27,7 +27,7 @@ OWNER_ID = "vl-ktk"
 PROJECT_ID = "ai-agent-engine"
 
 CHILD = r'''
-import json, os, runpy, sqlite3
+import json, os, re, runpy, sqlite3
 from contextlib import closing
 from pathlib import Path
 

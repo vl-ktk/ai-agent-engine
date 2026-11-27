@@ -147,5 +147,46 @@ class ReusableDeliveryAdminTests(unittest.TestCase):
         self.assertNotIn("webSocketDebuggerUrl", source)
 
 
+    def test_admin_children_have_no_undefined_names(self):
+        """A child runs as `python -c`: a missing import only fails live."""
+        import ast
+        import builtins
+        for name in ("stage2_12_reusable_delivery_acceptance",
+                     "stage2_12_reusable_delivery_diagnose",
+                     "stage2_12_reusable_delivery_composer_probe"):
+            source = load(name).CHILD
+            tree = ast.parse(source)
+            defined = set(dir(builtins))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    for alias in node.names:
+                        defined.add((alias.asname or alias.name).split(".")[0])
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                      ast.ClassDef)):
+                    defined.add(node.name)
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        for arg in node.args.posonlyargs:
+                            defined.add(arg.arg)
+                        for arg in node.args.args:
+                            defined.add(arg.arg)
+                        for arg in node.args.kwonlyargs:
+                            defined.add(arg.arg)
+                        if node.args.vararg:
+                            defined.add(node.args.vararg.arg)
+                        if node.args.kwarg:
+                            defined.add(node.args.kwarg.arg)
+                elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+                    defined.add(node.id)
+                elif isinstance(node, ast.ExceptHandler) and node.name:
+                    defined.add(node.name)
+                elif isinstance(node, ast.comprehension):
+                    for inner in ast.walk(node.target):
+                        if isinstance(inner, ast.Name):
+                            defined.add(inner.id)
+            used = {node.id for node in ast.walk(tree)
+                    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+            self.assertEqual(sorted(used - defined), [], name)
+
+
 if __name__ == "__main__":
     unittest.main()
