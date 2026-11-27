@@ -18,7 +18,9 @@ import re
 import subprocess
 
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
-VERSION = "0.3.72a0"
+VERSION = "0.3.73a0"
+# The probe may run before or after the residual draft release.
+ALLOWED_VERSIONS = ("0.3.72a0", "0.3.73a0")
 ROOT = Path("/opt/ai-agent-engine")
 APP = ROOT / "web18-mcp"
 STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
@@ -121,7 +123,7 @@ def main():
     version = subprocess.run([str(interpreter), "-I", "-c",
         "from importlib.metadata import version; print(version('ai-agent-engine'))"],
         capture_output=True, timeout=60, check=True).stdout.decode().strip()
-    if version != VERSION:
+    if version not in ALLOWED_VERSIONS:
         raise RuntimeError("ADDON_VERSION_HOLD")
     unit = subprocess.run(["/usr/bin/systemctl", "show", UNIT, "--no-pager",
         "--property=ActiveState"], capture_output=True, text=True,
