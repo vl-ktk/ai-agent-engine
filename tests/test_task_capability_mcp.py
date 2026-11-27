@@ -230,3 +230,37 @@ class RepeatableOwnerAdmissionTests(unittest.IsolatedAsyncioTestCase):
             consumer.cancel()
             with suppress(asyncio.CancelledError):
                 await consumer
+
+    async def test_owner_admission_recovers_chain_id_after_launch_exception(self):
+        from mcp.server import MCPServer
+        from ai_agent_engine.task_capability_owner_mcp import register_task_owner_tools
+
+        principals = {"gpt1": self.sender, "gpt2": MessagePrincipal(
+            "owner", "project", "gpt2", frozenset({"gpt1"}))}
+        attempts = []
+
+        def failed_launch(chain_id):
+            attempts.append(chain_id)
+            raise RuntimeError("private transport diagnostic")
+
+        server = MCPServer("Disposable owner")
+        register_task_owner_tools(server, self.store, principals,
+                                  launch_admitted=failed_launch)
+        async with Client(server) as owner:
+            response = await owner.call_tool("task_chain_admit", {
+                "request_id": "owner-launch-exception", "planner_id": "gpt1",
+                "executor_id": "gpt2", "objective": "Recover existing admission",
+                "max_cycles": 1})
+            self.assertFalse(response.is_error, str(response))
+            state = json.loads(response.content[0].text)
+            self.assertEqual(state["delivery_admission"], "UNKNOWN")
+            self.assertNotIn("private transport diagnostic", str(response))
+            self.assertEqual(attempts, [state["chain_id"]])
+            status = await owner.call_tool("task_chain_status",
+                                          {"chain_id": state["chain_id"]})
+            self.assertFalse(status.is_error, str(status))
+            saved = json.loads(status.content[0].text)
+            self.assertEqual(saved["chain_id"], state["chain_id"])
+            self.assertEqual(saved["phase"], "DISPATCH_PLANNING")
+            self.assertEqual(saved["next_task_id"], state["next_task_id"])
+            self.assertEqual(attempts, [state["chain_id"]])
