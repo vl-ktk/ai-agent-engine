@@ -196,8 +196,11 @@ class ReusableChainDeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_owner_mcp_admission_offers_the_chain_through_the_host(self):
         # One ordinary owner MCP call admits and offers the chain. A repeated
         # admission of the same order never offers or sends a second time.
-        from mcp import Client
-        from mcp.server import MCPServer
+        try:
+            from mcp import Client
+            from mcp.server import MCPServer
+        except ImportError:
+            self.skipTest("optional MCP SDK v2")
         from ai_agent_engine.task_capability_owner_mcp import register_task_owner_tools
         server = MCPServer("Disposable owner")
         register_task_owner_tools(server, self.store, self.principals,
