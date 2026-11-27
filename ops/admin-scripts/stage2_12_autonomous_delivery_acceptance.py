@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 VERSION = "0.3.71a0"
@@ -24,6 +25,7 @@ APP = ROOT / "web18-mcp"
 STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
 APPROVAL = STATE / "chain-delivery-approval.json"
 UNIT = "ae-web18-browser.service"
+CHROMIUM = "ae-web18-chromium.service"
 OWNER_ID = "vl-ktk"
 PROJECT_ID = "ai-agent-engine"
 CHATGPT_PROJECT_ID = "g-p-6afb16c6a7e4819188b93bda33bccf59"
@@ -192,6 +194,39 @@ asyncio.run(main())
 '''
 
 
+def unit_active(unit):
+    return subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", unit],
+        capture_output=True, timeout=20).returncode == 0
+
+
+def cdp_ready():
+    """Only a boolean: the private browser must answer on its loopback port."""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", 9222), timeout=3) as conn:
+            conn.sendall(b"GET /json/version HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+            return b"200" in conn.recv(64)
+    except OSError:
+        return False
+
+
+def ensure_browser_transport():
+    """Start the existing private browser service and wait for its CDP port.
+
+    The browser is the transport of the delivery, not a new capability: the
+    same reviewed service, profile, port and owner identity are reused.
+    """
+    if not unit_active(CHROMIUM):
+        subprocess.run(["/usr/bin/systemctl", "start", CHROMIUM],
+                       capture_output=True, timeout=120, check=True)
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        if unit_active(CHROMIUM) and cdp_ready():
+            return
+        time.sleep(3)
+    raise RuntimeError("BROWSER_TRANSPORT_HOLD")
+
+
 def main():
     request = os.environ.get("AE_REQUEST_ID", "")
     if (os.geteuid() != 0 or not re.fullmatch("[0-9a-f]{40}",
@@ -217,6 +252,7 @@ def main():
         raise RuntimeError("BROWSER_SERVICE_HOLD")
     if fields.get("User") != "ae-runtime":
         raise RuntimeError("BROWSER_SERVICE_USER_HOLD")
+    ensure_browser_transport()
     if APPROVAL.exists() or APPROVAL.is_symlink():
         raise RuntimeError("MANDATE_ALREADY_PRESENT")
     # The whole automatic run has to fit into one owner browser task grant.

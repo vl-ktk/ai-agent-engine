@@ -84,6 +84,25 @@ class AutonomousDeliveryAdminTests(unittest.TestCase):
         for forbidden in ("print(token", "print(capability", "print(grant"):
             self.assertNotIn(forbidden, acceptance.CHILD)
 
+    def test_acceptance_starts_the_existing_browser_transport(self):
+        acceptance = load("stage2_12_autonomous_delivery_acceptance")
+        self.assertEqual(acceptance.CHROMIUM, "ae-web18-chromium.service")
+        self.assertTrue(callable(acceptance.ensure_browser_transport))
+        self.assertTrue(callable(acceptance.cdp_ready))
+        source = (SCRIPTS / "stage2_12_autonomous_delivery_acceptance.py").read_text(
+            encoding="utf-8")
+        self.assertIn("def ensure_browser_transport", source)
+        self.assertIn('"start", CHROMIUM', source)
+        self.assertIn("cdp_ready", source)
+
+    def test_activation_does_not_require_the_browser_service(self):
+        source = (SCRIPTS / "stage2_12_autonomous_delivery_activate.py").read_text(
+            encoding="utf-8")
+        # Only the production units are a deployment precondition; the browser
+        # transport is started by the acceptance step that needs it.
+        self.assertIn("worker.KEEP[:3]", source)
+        self.assertNotIn("all(before[u] for u in worker.KEEP)", source)
+
 
 if __name__ == "__main__":
     unittest.main()
