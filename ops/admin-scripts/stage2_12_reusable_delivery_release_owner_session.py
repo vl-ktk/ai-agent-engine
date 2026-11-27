@@ -55,7 +55,7 @@ async def main():
             report["before"] = {key: state.get(key) for key in
                                 ("status", "task_id", "task_state",
                                  "unknown_operations")}
-            if state.get("status") == "RUNNING":
+            if state.get("status") in ("RUNNING", "HOLD"):
                 if state.get("unknown_operations"):
                     # An uncertain delivery must never lose its evidence.
                     raise RuntimeError("UNKNOWN_OPERATIONS_HOLD")
