@@ -184,9 +184,8 @@ def main():
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
            "HOME": str(STATE), "AE_REQUEST_ID": request,
            "AE_ADMIN_SCRIPT_DIR": str(Path(__file__).resolve().parent)}
-    result = subprocess.run(["/usr/sbin/runuser", "-u", "ae-runtime", "--",
-        "/usr/bin/python3", "-I", "-c", CHILD], env=env, capture_output=True,
-        timeout=300)
+    result = subprocess.run(["/usr/bin/python3", "-I", "-c", CHILD], env=env,
+        capture_output=True, timeout=300)
     (Path(os.environ["AE_EVIDENCE"]) / "composer-probe-stderr").write_bytes(
         result.stderr)
     if result.returncode:
