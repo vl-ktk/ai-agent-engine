@@ -1,0 +1,1 @@
+{"expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b", "request_id": "9362ede918dfbee6a4f0efff59f279dc", "schema": 1, "script": "ops/admin-scripts/stage2_12_autonomous_delivery_acceptance.py", "script_sha256": "467b3909398949f5db857c47efce9ff7228fef886d435ece83b68711a74f3994", "source_sha": "96ad92cacd14f9bb548062bf7bdc0534e1b91114"}
