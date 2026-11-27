@@ -1,0 +1,89 @@
+"""Offline checks of the autonomous delivery owner-admin scripts.
+
+No VPS, no service, no browser, no chat and no request is touched here.
+"""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import sys
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "ops" / "admin-scripts"
+
+
+def load(name):
+    path = SCRIPTS / (name + ".py")
+    spec = importlib.util.spec_from_file_location("ae_" + name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "POSIX host scripts")
+class AutonomousDeliveryAdminTests(unittest.TestCase):
+    def test_package_version_matches_the_staged_release_version(self):
+        stage = load("stage2_12_autonomous_delivery_stage")
+        activate = load("stage2_12_autonomous_delivery_activate")
+        acceptance = load("stage2_12_autonomous_delivery_acceptance")
+        declared = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('version = "%s"' % stage.VERSION, declared)
+        self.assertEqual(stage.VERSION, activate.VERSION)
+        self.assertEqual(stage.VERSION, acceptance.VERSION)
+
+    def test_stage_and_activate_pin_the_same_core_and_rollback(self):
+        stage = load("stage2_12_autonomous_delivery_stage")
+        activate = load("stage2_12_autonomous_delivery_activate")
+        self.assertEqual(stage.CORE, activate.CORE)
+        self.assertEqual(stage.OLD, stage.OLD)
+        self.assertRegex(stage.OLD, r"^[0-9a-f]{40}$")
+        self.assertRegex(stage.CORE, r"^[0-9a-f]{40}$")
+
+    def test_unit_command_line_gains_exactly_the_mandate_path(self):
+        activate = load("stage2_12_autonomous_delivery_activate")
+        base = "ExecStart=/opt/ai-agent-engine/web18-mcp/current/venv/bin/python -I -m " \
+               "ai_agent_engine.browser_runtime --config " \
+               "/var/lib/ai-agent-engine/web18-mcp/config.json --token-file " \
+               "/var/lib/ai-agent-engine/web18-mcp/owner-token " \
+               "--mailbox-credentials-file " \
+               "/var/lib/ai-agent-engine/web18-mcp/mailbox-credentials.json " \
+               "--preserve-owner-connector --task-connector-token-file " \
+               "/var/lib/ai-agent-engine/web18-mcp/task-connector-token\n"
+        raw = ("[Unit]\nDescription=test\n\n[Service]\n" + base +
+               "Restart=on-failure\n").encode("utf-8")
+        desired = activate.desired_unit(raw, base.strip())
+        self.assertIn(activate.APPROVAL_FLAG, desired.decode("utf-8"))
+        self.assertEqual(desired.decode("utf-8").count("ExecStart="), 1)
+        restored = activate.restored_unit(desired, base.strip())
+        self.assertEqual(restored, raw)
+
+    def test_unit_drift_is_refused(self):
+        activate = load("stage2_12_autonomous_delivery_activate")
+        base = "ExecStart=/opt/ai-agent-engine/web18-mcp/current/venv/bin/python -I -m " \
+               "ai_agent_engine.browser_runtime --config /tmp/config.json\n"
+        raw = ("[Service]\n" + base).encode("utf-8")
+        with self.assertRaisesRegex(RuntimeError, "UNIT_DRIFT"):
+            activate.desired_unit(raw, "ExecStart=/other")
+        with self.assertRaisesRegex(RuntimeError, "UNIT_DRIFT"):
+            activate.restored_unit(raw, base.strip())
+
+    def test_acceptance_uses_one_planner_one_executor_and_three_cycles(self):
+        acceptance = load("stage2_12_autonomous_delivery_acceptance")
+        self.assertNotEqual(acceptance.PLANNER, acceptance.EXECUTOR)
+        self.assertIn("max_cycles=3", acceptance.CHILD)
+        self.assertIn("task_chain_admit", acceptance.CHILD)
+        self.assertIn('"chain_"+sha256(', acceptance.CHILD)
+        self.assertIn("build_mandate", acceptance.CHILD)
+        self.assertNotIn("task_submit", acceptance.OBJECTIVE)
+
+    def test_acceptance_never_reads_a_grant_token_into_the_log(self):
+        acceptance = load("stage2_12_autonomous_delivery_acceptance")
+        for forbidden in ("print(token", "print(capability", "print(grant"):
+            self.assertNotIn(forbidden, acceptance.CHILD)
+
+
+if __name__ == "__main__":
+    unittest.main()
