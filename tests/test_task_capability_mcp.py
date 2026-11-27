@@ -150,7 +150,7 @@ class RepeatableOwnerAdmissionTests(unittest.IsolatedAsyncioTestCase):
                 body = json.loads(parent.store.read_task(task, req.grant.token)["body"])
                 if body["type"] == "agent_task_planning":
                     result = {"type": "agent_task_proposal", "recipient_id": "gpt2",
-                              "task": body["objective"].split("\\n", 1)[0]}
+                              "task": body["objective"].splitlines()[0]}
                 elif body["type"] == "approved_agent_task":
                     result = {"echo": body["task"]}
                     results.append(body["task"])
