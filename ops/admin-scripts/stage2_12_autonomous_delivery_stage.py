@@ -1,0 +1,153 @@
+"""Stage the autonomous-delivery addon release, without activating it.
+
+The live addon, the sole writer, the tunnels, the configuration, the
+credentials and the registered routes stay exactly as they are. A separate
+owner-approved activation must pin this staged source SHA before anything on
+the VPS changes. No chat, browser session, task or secret is touched here.
+"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import time
+import urllib.error
+
+CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
+OLD = "9a6eacda0bcb65edd55c1be2986fac05ca2162ad"
+VERSION = "0.3.71a0"
+ROOT = Path("/opt/ai-agent-engine")
+APP = ROOT / "web18-mcp"
+STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
+RECEIPT = APP / "staged-autonomous-delivery-release.json"
+
+
+def helper(name):
+    spec = importlib.util.spec_from_file_location(
+        name, Path(__file__).with_name(name + ".py"))
+    obj = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(obj)
+    return obj
+
+
+def need(ok, code):
+    if not ok:
+        raise RuntimeError(code)
+
+
+def checked_main(base, phase):
+    # A temporary network failure must never count as a successful main check.
+    for attempt in range(1, 4):
+        try:
+            base.compare_main()
+            print("AUTONOMOUS_STAGE_CHECK " + phase + " MAIN_PASS", flush=True)
+            return
+        except urllib.error.HTTPError as exc:
+            print("AUTONOMOUS_STAGE_CHECK " + phase + " HTTP_" + str(exc.code),
+                  flush=True)
+            raise
+        except urllib.error.URLError as exc:
+            reason = exc.reason
+            transient = (isinstance(reason, (TimeoutError, ConnectionResetError,
+                ConnectionRefusedError, ConnectionAbortedError)) or
+                (isinstance(reason, socket.gaierror) and reason.errno == socket.EAI_AGAIN))
+            print("AUTONOMOUS_STAGE_CHECK " + phase + " NETWORK_" +
+                  type(reason).__name__ + " ATTEMPT_" + str(attempt), flush=True)
+            if not transient or attempt == 3:
+                raise
+            time.sleep(attempt * 2)
+
+
+def main():
+    source = os.environ.get("AE_SOURCE_SHA", "")
+    need(os.geteuid() == 0 and os.environ.get("AE_EXPECTED_CURRENT") == CORE
+         and re.fullmatch("[0-9a-f]{40}", source)
+         and re.fullmatch("[0-9a-f]{32}", os.environ.get("AE_REQUEST_ID", "")),
+         "STAGE_REQUEST_HOLD")
+    base = helper("web18_authorized_project_bind")
+    auth = helper("stage2_12_activate_mailbox_auth")
+    worker = helper("stage2_12_enable_task_connector")
+    rollout = helper("web18_mail_runtime_rollout")
+    tunnel = helper("stage2_12_connect_agent_tunnels")
+    import pwd
+    owner = pwd.getpwnam("ae-runtime")
+    read = lambda p: tunnel.private_file(p, owner, read=True)
+    services = (*worker.KEEP, worker.UNIT, *worker.TUNNELS)
+    before = {u: base.system_active(u) for u in services}
+    need(all(before[u] for u in (*worker.KEEP[:3], worker.UNIT, *worker.TUNNELS)),
+         "BASELINE_SERVICE_HOLD")
+    raw = auth.unit_bytes(auth.UNIT_PATH)
+    need([s for s in raw.decode().splitlines() if s.startswith("ExecStart=")]
+         == [auth.AUTH_EXEC + worker.FLAG], "WORKER_UNIT_HOLD")
+    configs = {p: read(p) for p in (STATE / "config.json",
+              STATE / "tunnel/config.yaml", STATE / "tunnel-gpt1/config.yaml",
+              worker.CONFIG)}
+    routes = rollout.fingerprint()
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
+           "HOME": str(STATE)}
+
+    def verify_live():
+        need(os.readlink(ROOT / "current") == "releases/" + CORE
+             and os.readlink(APP / "current") == "releases/" + OLD,
+             "BASELINE_RELEASE_HOLD")
+        need(auth.unit_bytes(auth.UNIT_PATH) == raw
+             and all(read(p) == v for p, v in configs.items())
+             and rollout.fingerprint() == routes
+             and all(base.system_active(u) == before[u] for u in services),
+             "LIVE_STATE_CHANGED")
+        base.http_health()
+        for port in (9382, 9383, 9384):
+            tunnel.ready(port, attempts=5)
+
+    checked_main(base, "PRECHECK")
+    verify_live()
+    print("AUTONOMOUS_STAGE_CHECK LIVE_BASELINE_PASS", flush=True)
+    need(not RECEIPT.exists() and not RECEIPT.is_symlink(), "STAGE_RECEIPT_EXISTS")
+    checked_main(base, "BEFORE_INSTALL")
+    staged = base.stage_new_release(source)
+    print("AUTONOMOUS_STAGE_CHECK WHEEL_INSTALLED", flush=True)
+    # The staged release must actually carry the host mandate contract and the
+    # automatic delivery loop, otherwise activation would install a dead path.
+    out = base.external([str(staged), "-I", "-c",
+        "from importlib.metadata import version; "
+        "from ai_agent_engine.host_delivery_binding import "
+        "build_mandate, parse_mandate, HostDeliveryBinding; "
+        "from ai_agent_engine.task_chain_delivery import "
+        "AsyncChainDeliveryCoordinator, bind_scoped_browser_chain; "
+        "from ai_agent_engine.task_connector_http import TaskConnectorRouter; "
+        "from ai_agent_engine.browser_runtime import OwnerBrowserRuntime; "
+        "assert callable(build_mandate) and callable(parse_mandate); "
+        "assert callable(HostDeliveryBinding.take); "
+        "assert callable(AsyncChainDeliveryCoordinator.run_ready_async); "
+        "assert callable(bind_scoped_browser_chain); "
+        "assert callable(TaskConnectorRouter.__call__); "
+        "assert callable(OwnerBrowserRuntime.dispatch_capability_task); "
+        "print(version('ai-agent-engine'))"], timeout=40)
+    need(out.strip().decode() == VERSION, "STAGED_VERSION_HOLD")
+    checked_main(base, "AFTER_INSTALL")
+    verify_live()
+    print("AUTONOMOUS_STAGE_CHECK LIVE_UNCHANGED", flush=True)
+    # Root-only receipt binds the later activation to this reviewed wheel SHA.
+    fd = os.open(RECEIPT, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"source": source, "version": VERSION, "old": OLD,
+                   "core": CORE}, f, sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
+    print("AUTONOMOUS_STAGE " + json.dumps({
+        "status": "STAGED_PASS", "version": VERSION, "source": source,
+        "active_addon": OLD, "rollback": OLD, "activated": False,
+        "config_changed": False, "credentials_changed": False},
+        sort_keys=True), flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        code = str(exc)
+        print("AUTONOMOUS_STAGE HOLD_" + (
+            code if re.fullmatch("[A-Z0-9_]{1,120}", code) else type(exc).__name__),
+            flush=True)
+        raise SystemExit(1) from None
