@@ -103,6 +103,49 @@ class AutonomousDeliveryAdminTests(unittest.TestCase):
         self.assertIn("worker.KEEP[:3]", source)
         self.assertNotIn("all(before[u] for u in worker.KEEP)", source)
 
+    def test_revoke_pins_the_same_release_as_the_activation(self):
+        revoke = load("stage2_12_autonomous_delivery_revoke")
+        activate = load("stage2_12_autonomous_delivery_activate")
+        self.assertEqual(revoke.CORE, activate.CORE)
+        self.assertEqual(revoke.VERSION, activate.VERSION)
+        self.assertRegex(revoke.ADDON, r"^[0-9a-f]{40}$")
+
+    def test_revoke_never_creates_or_renews_a_mandate(self):
+        revoke = load("stage2_12_autonomous_delivery_revoke")
+        source = (SCRIPTS / "stage2_12_autonomous_delivery_revoke.py").read_text(
+            encoding="utf-8")
+        # The revoke step parses the existing mandate, compares its bytes and
+        # removes exactly that one file. It never provisions a new approval.
+        self.assertNotIn("build_mandate", revoke.CHILD)
+        self.assertIn("os.unlink(APPROVAL)", revoke.CHILD)
+        self.assertNotIn("os.replace", source)
+        self.assertNotIn("open(APPROVAL", source)
+
+    def test_revoke_refuses_without_a_finished_and_unused_mandate(self):
+        source = (SCRIPTS / "stage2_12_autonomous_delivery_revoke.py").read_text(
+            encoding="utf-8")
+        self.assertIn('need(APPROVAL.exists(), "MANDATE_ABSENT")', source)
+        self.assertIn("MANDATE_CHAIN_NOT_COMPLETE", source)
+        self.assertIn("OTHER_ACTIVE_CHAIN_HOLD", source)
+        self.assertIn("MANDATE_STILL_IN_USE", source)
+        self.assertIn("MANDATE_CHANGED", source)
+
+    def test_revoke_uses_the_project_browser_health_check(self):
+        source = (SCRIPTS / "stage2_12_autonomous_delivery_revoke.py").read_text(
+            encoding="utf-8")
+        # The revoke reuses the canonical project CDP check and never stops or
+        # restarts a service to drop the mandate.
+        self.assertIn("web18_chromium_recovery_readonly", source)
+        self.assertIn("cdp_status", source)
+        self.assertNotIn('"stop"', source)
+
+    def test_revoke_keeps_the_delivery_machinery_ready(self):
+        source = (SCRIPTS / "stage2_12_autonomous_delivery_revoke.py").read_text(
+            encoding="utf-8")
+        self.assertIn('"--chain-delivery-approval-file"', source)
+        self.assertIn("WORKER_LOCAL_ISOLATION_PASS", source)
+        self.assertIn("MANDATE_CONTRACT_OK", source)
+
     def test_activation_service_baseline_covers_every_unit_it_reads(self):
         source = (SCRIPTS / "stage2_12_autonomous_delivery_activate.py").read_text(
             encoding="utf-8")
