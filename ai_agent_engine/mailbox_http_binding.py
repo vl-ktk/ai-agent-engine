@@ -71,7 +71,7 @@ class CredentialMailboxASGI:
 
 
 def create_authenticated_mailbox_http(runtime, *, mailbox_tokens, agent_peers=None, owner_token=None,
-                                      task_capability_store=None):
+                                      task_capability_store=None, chain_launch=None):
     """Trusted host supplies existing approved credentials; default CLI unchanged.
 
     All MCP apps share runtime.inbox, its SQLite writer, locks and browser gate.
@@ -92,6 +92,10 @@ def create_authenticated_mailbox_http(runtime, *, mailbox_tokens, agent_peers=No
     apps = {a: create_owner_runtime_mcp(runtime, bound_agent_id=a, agent_peers=peers).streamable_http_app(
                 stateless_http=True, json_response=True) for a in sorted(tokens)}
     owner_options = {} if task_capability_store is None else {"task_capability_store": task_capability_store}
+    if chain_launch is not None:
+        if task_capability_store is None:
+            raise ValueError("OWNER_TASK_CONNECTOR_REQUIRED")
+        owner_options["chain_launch"] = chain_launch
     owner_app = None if owner_token is None else create_owner_runtime_mcp(runtime, **owner_options).streamable_http_app(
         stateless_http=True, json_response=True)
 

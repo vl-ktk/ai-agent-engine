@@ -29,8 +29,11 @@ class AutonomousDeliveryAdminTests(unittest.TestCase):
         stage = load("stage2_12_autonomous_delivery_stage")
         activate = load("stage2_12_autonomous_delivery_activate")
         acceptance = load("stage2_12_autonomous_delivery_acceptance")
+        reusable = load("stage2_12_reusable_delivery_stage")
         declared = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertIn('version = "%s"' % stage.VERSION, declared)
+        # The historical release keeps its own pinned version; the package
+        # version belongs to the current reusable delivery release.
+        self.assertIn('version = "%s"' % reusable.VERSION, declared)
         self.assertEqual(stage.VERSION, activate.VERSION)
         self.assertEqual(stage.VERSION, acceptance.VERSION)
 

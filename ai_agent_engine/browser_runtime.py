@@ -475,7 +475,8 @@ class OwnerBearerASGI:
         return await self.app(scope, receive, send)
 
 
-def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None, task_capability_store=None):
+def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None,
+                             task_capability_store=None, chain_launch=None):
     """Compose one host-selected mailbox on the existing writer.
 
     The authenticated transport host must select the binding, independently
@@ -581,7 +582,8 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None, 
     register_message_tools(server, bus, principals, bound_agent_id=bound_agent_id)
     if task_capability_store is not None:
         from .task_capability_owner_mcp import register_task_owner_tools
-        register_task_owner_tools(server, task_capability_store, principals)
+        register_task_owner_tools(server, task_capability_store, principals,
+                                  launch_admitted=chain_launch)
 
         @server.tool()
         async def browser_open_registered_chat(agent_id: str, operation_id: str):
@@ -637,8 +639,14 @@ def main(argv=None):
     parser.add_argument("--preserve-owner-connector", action="store_true")
     parser.add_argument("--task-connector-token-file", type=Path, default=None)
     parser.add_argument("--chain-delivery-approval-file", type=Path, default=None)
+    parser.add_argument("--reusable-chain-delivery", action="store_true")
     args = parser.parse_args(argv)
     if args.chain_delivery_approval_file is not None and args.task_connector_token_file is None:
+        raise SystemExit("CHAIN_DELIVERY_HOST_REQUIRED")
+    if args.reusable_chain_delivery and (args.chain_delivery_approval_file is not None
+                                         or args.task_connector_token_file is None):
+        # The reusable owner-admitted host and the file-bound approval are
+        # exclusive paths over the same transport.
         raise SystemExit("CHAIN_DELIVERY_HOST_REQUIRED")
     config = json.loads(private_file(args.config))
     required = {"database", "workspaces", "browser_leases", "owner_id",
@@ -705,8 +713,17 @@ def main(argv=None):
     if worker_token is not None:
         from .task_connector_http import build_task_store
         task_store = build_task_store(runtime)
+    chain_host = None
+    if args.reusable_chain_delivery:
+        # Host opt-in: repeated owner-admitted chains over the already
+        # authorized transport. No approval file and no browser grant is
+        # created by this host.
+        from .reusable_chain_delivery import ReusableChainDeliveryHost
+        chain_host = ReusableChainDeliveryHost(runtime, task_store)
+    chain_launch = None if chain_host is None else chain_host.launch
     if args.mailbox_credentials_file is None:
-        server = create_owner_runtime_mcp(runtime, task_capability_store=task_store)
+        server = create_owner_runtime_mcp(runtime, task_capability_store=task_store,
+                                          chain_launch=chain_launch)
         app = OwnerBearerASGI(server.streamable_http_app(
             stateless_http=True, json_response=True), token)
     else:
@@ -716,7 +733,7 @@ def main(argv=None):
         from .mailbox_http_binding import create_authenticated_mailbox_http
         app = create_authenticated_mailbox_http(runtime, mailbox_tokens=credentials,
             agent_peers=peers, owner_token=token if args.preserve_owner_connector else None,
-            task_capability_store=task_store)
+            task_capability_store=task_store, chain_launch=chain_launch)
         del credentials
     if worker_token is not None:
         from .task_connector_http import attach_task_connector
@@ -725,9 +742,11 @@ def main(argv=None):
             from .host_delivery_binding import HostDeliveryBinding
             delivery_binding = HostDeliveryBinding(runtime, task_store,
                 args.chain_delivery_approval_file)
-        app = attach_task_connector(task_store, app,
+        router = attach_task_connector(task_store, app,
             worker_token=worker_token, other_tokens=other_tokens,
             delivery_binding=delivery_binding)
+        if chain_host is not None:
+            chain_host.attach_router(router)
     import uvicorn
     # Exactly one process. No reload/workers, no public listen, no access log.
     uvicorn.run(app, host="127.0.0.1", port=port,

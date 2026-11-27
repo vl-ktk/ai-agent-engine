@@ -14,6 +14,7 @@ from dataclasses import asdict
 from .task_exchange_coordinator import ExchangeAuthorization
 from .task_exchange_recovery import ExchangeRecovery
 from .task_chain import TaskChain
+import inspect
 
 
 def register_task_owner_tools(server, store, principals, *, launch_admitted=None):
@@ -199,7 +200,11 @@ def register_task_owner_tools(server, store, principals, *, launch_admitted=None
                     return dict(state, delivery_admission=existing[0])
                 store._db.execute("""INSERT INTO ae_chain_offer_receipts
                     VALUES(?,?,?,'UNKNOWN')""", scope)
-            offered = invoke(launch_admitted, state["chain_id"])
+            offered = launch_admitted(state["chain_id"])
+            if inspect.isawaitable(offered):
+                # A trusted host may need the already authorized transport to
+                # prepare its scope before it can offer a chain.
+                offered = await offered
             if offered is True:
                 with store._transaction():
                     store._db.execute("""UPDATE ae_chain_offer_receipts SET outcome='OFFERED'
