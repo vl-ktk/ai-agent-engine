@@ -15,18 +15,36 @@ TABLES = ('ae_chatgpt_routes', 'ae_task_assignments', 'ae_task_capabilities',
           'ae_task_chains', 'ae_capability_dispatch', 'ae_chain_offer_receipts')
 
 
+# Leave operational headroom on the VPS even for a one-shot local snapshot.
+FREE_RESERVE_BYTES = 64 * 1024 ** 2
+
+
+def _require_space(folder, required):
+    space = os.statvfs(folder)
+    if space.f_bavail * space.f_frsize < required + FREE_RESERVE_BYTES:
+        raise RuntimeError('insufficient backup space')
+
+
+def _page_geometry(db):
+    return (db.execute('PRAGMA page_size').fetchone()[0],
+            db.execute('PRAGMA page_count').fetchone()[0])
+
+
 def _copy(source, target):
     deadline = time.monotonic() + 60
-
-    def progress(status, remaining, total):
-        if time.monotonic() >= deadline:
-            raise TimeoutError('snapshot deadline exceeded')
-
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    os.close(fd)
     with closing(sqlite3.connect(source.resolve(strict=True).as_uri() + '?mode=ro',
                                  uri=True, timeout=5)) as src:
         src.execute('PRAGMA query_only=ON')
+        page_size, page_count = _page_geometry(src)
+        _require_space(target.parent, page_size * page_count)
+
+        def progress(status, remaining, total):
+            if time.monotonic() >= deadline:
+                raise TimeoutError('snapshot deadline exceeded')
+            _require_space(target.parent, page_size * remaining)
+
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
         with closing(sqlite3.connect(target, timeout=5)) as dst:
             src.backup(dst, pages=128, progress=progress, sleep=0.05)
             dst.execute('PRAGMA journal_mode=DELETE')
@@ -63,6 +81,11 @@ def snapshot(source, destination, *, release_check=None):
             or stat.S_IMODE(parent.st_mode) != 0o700):
         raise PermissionError('backup parent is not private')
     release = release_check() if release_check else None
+    # Account for the persistent snapshot and the isolated restore copy.
+    with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True, timeout=5)) as db:
+        db.execute('PRAGMA query_only=ON')
+        page_size, page_count = _page_geometry(db)
+    _require_space(destination.parent, 2 * page_size * page_count)
     destination.mkdir(mode=0o700, exist_ok=False)
     copy = destination / 'tasks.sqlite'
     _copy(source, copy)
