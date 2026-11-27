@@ -65,6 +65,8 @@ async def main():
             report["after"] = {key: after.get(key) for key in
                                ("status", "task_id", "task_state",
                                 "unknown_operations")}
+            print("OWNER_SESSION_STATE " + json.dumps(report, sort_keys=True),
+                  flush=True)
             if after.get("status") != "IDLE" or after.get("task_id") is not None:
                 raise RuntimeError("OWNER_SESSION_NOT_RELEASED")
     report["owner_session_idle"] = True
@@ -104,6 +106,9 @@ def main():
         codes = re.findall(rb"RuntimeError: ([A-Za-z_]{5,120})", result.stderr)
         print("OWNER_SESSION HOLD_" + (codes[-1].decode() if codes
               else "CHILD_FAILED"), flush=True)
+        for line in result.stdout.decode().splitlines():
+            if line.startswith("OWNER_SESSION_STATE "):
+                print(line, flush=True)
         raise SystemExit(1)
     line = next((x for x in result.stdout.decode().splitlines()
                  if x.startswith("OWNER_SESSION_RELEASED ")), None)
