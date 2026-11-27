@@ -114,8 +114,8 @@ def expression(ids):
 
 
 def main():
-    helpers = runpy.run_path(str(Path(__file__).with_name(
-        "web18_verify_browser_session.py")), run_name="web18_cdp_helpers")
+    helpers = runpy.run_path(str(Path(os.environ["AE_ADMIN_SCRIPT_DIR"]) /
+        "web18_verify_browser_session.py"), run_name="web18_cdp_helpers")
     local_pages = helpers["local_pages"]
     safe_target = helpers["safe_target"]
     evaluate = helpers["cdp_read_only_evaluate"]
@@ -182,7 +182,8 @@ def main():
     if fields.get("ActiveState") != "active":
         raise RuntimeError("BROWSER_SERVICE_HOLD")
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
-           "HOME": str(STATE), "AE_REQUEST_ID": request}
+           "HOME": str(STATE), "AE_REQUEST_ID": request,
+           "AE_ADMIN_SCRIPT_DIR": str(Path(__file__).resolve().parent)}
     result = subprocess.run(["/usr/sbin/runuser", "-u", "ae-runtime", "--",
         "/usr/bin/python3", "-I", "-c", CHILD], env=env, capture_output=True,
         timeout=300)

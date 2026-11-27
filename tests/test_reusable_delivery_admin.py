@@ -93,6 +93,59 @@ class ReusableDeliveryAdminTests(unittest.TestCase):
         self.assertIn("--reusable-chain-delivery", source)
         self.assertIn("--chain-delivery-approval-file", source)
 
+    def test_composer_probe_child_never_depends_on_a_script_path(self):
+        probe = load("stage2_12_reusable_delivery_composer_probe")
+        source = probe.CHILD
+        compile(source, "composer-probe-child", "exec")
+        # The child runs as `python -c`, where __file__ does not exist.
+        self.assertNotIn("__file__", source)
+        self.assertIn("AE_ADMIN_SCRIPT_DIR", source)
+        self.assertIn("AE_ADMIN_SCRIPT_DIR",
+                      (SCRIPTS / "stage2_12_reusable_delivery_composer_probe.py")
+                      .read_text(encoding="utf-8"))
+
+    def test_composer_probe_child_fails_with_a_domain_error_not_a_name_error(self):
+        probe = load("stage2_12_reusable_delivery_composer_probe")
+        import sys
+        import types
+        stub = types.ModuleType("runpy")
+
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("PROBE_STUB")
+
+        stub.run_path = boom
+        original = sys.modules.get("runpy")
+        sys.modules["runpy"] = stub
+        import os
+        previous = os.environ.get("AE_ADMIN_SCRIPT_DIR")
+        os.environ["AE_ADMIN_SCRIPT_DIR"] = str(SCRIPTS)
+        try:
+            with self.assertRaises(RuntimeError) as caught:
+                exec(compile(probe.CHILD, "composer-probe-child", "exec"),
+                     {"__name__": "__main__"})
+            self.assertEqual(str(caught.exception), "PROBE_STUB")
+        finally:
+            if previous is None:
+                os.environ.pop("AE_ADMIN_SCRIPT_DIR", None)
+            else:
+                os.environ["AE_ADMIN_SCRIPT_DIR"] = previous
+            if original is None:
+                sys.modules.pop("runpy", None)
+            else:
+                sys.modules["runpy"] = original
+
+    def test_composer_probe_publishes_counts_only_and_never_a_url(self):
+        probe = load("stage2_12_reusable_delivery_composer_probe")
+        source = (SCRIPTS / "stage2_12_reusable_delivery_composer_probe.py") \
+            .read_text(encoding="utf-8")
+        self.assertIn("COMPOSER_PROBE", source)
+        self.assertIn("probe_only", probe.CHILD)
+        # No raw page text or conversation body may be published.
+        self.assertNotIn("innerText", source.split("return {")[0].split(
+            "const editorText")[0])
+        self.assertNotIn("location.href", source)
+        self.assertNotIn("webSocketDebuggerUrl", source)
+
 
 if __name__ == "__main__":
     unittest.main()
