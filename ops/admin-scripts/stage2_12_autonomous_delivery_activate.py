@@ -115,7 +115,10 @@ def main():
               worker.CONFIG)}
     routes = rollout.fingerprint()
     before = {u: base.system_active(u) for u in worker.KEEP}
-    need(all(before[u] for u in worker.KEEP), "BASELINE_SERVICE_HOLD")
+    # The browser transport is not a deployment precondition for the addon
+    # swap: the owner browser task starts it when a delivery needs it.
+    need(all(before[u] for u in (*worker.KEEP[:3], worker.UNIT, *worker.TUNNELS)),
+         "BASELINE_SERVICE_HOLD")
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
            "HOME": str(STATE)}
     ctl = lambda *args: base.external(["/usr/bin/systemctl", *args], timeout=90)
