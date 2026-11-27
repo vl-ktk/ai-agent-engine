@@ -51,6 +51,12 @@ def run_control(argv, *, timeout=90, env=None):
         name = os.path.basename(argv[0]).replace(".", "_")[:40]
         print("REUSABLE_DELIVERY_ACTIVATE_CHECK COMMAND_FAILED " + name + "_" +
               str(result.returncode), flush=True)
+        # Only the type of the failure is published; no text or trace.
+        kinds = re.findall(rb"([A-Za-z_.]*(?:Error|Exception)): ",
+                           result.stderr)
+        if kinds:
+            print("REUSABLE_DELIVERY_ACTIVATE_CHECK FAILURE_TYPE " +
+                  kinds[-1].decode().replace(".", "_"), flush=True)
         raise RuntimeError("NETCUP_CONTROL_COMMAND_FAILED")
     return result.stdout
 
