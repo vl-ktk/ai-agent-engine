@@ -9,6 +9,9 @@ import os
 from pathlib import Path
 import re
 import stat
+import socket
+import time
+import urllib.error
 
 CORE="0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 OLD="9a6eacda0bcb65edd55c1be2986fac05ca2162ad"
@@ -29,6 +32,29 @@ def helper(name):
 def need(ok, code):
     if not ok:
         raise RuntimeError(code)
+
+
+def checked_main(base, phase):
+    # A temporary network failure must never count as a successful main check.
+    # Retry only transient connection failures, not HTTP rejection or SHA drift.
+    for attempt in range(1, 4):
+        try:
+            base.compare_main()
+            print("DELIVERY_STAGE_CHECK "+phase+" MAIN_PASS", flush=True)
+            return
+        except urllib.error.HTTPError as exc:
+            print("DELIVERY_STAGE_CHECK "+phase+" HTTP_"+str(exc.code), flush=True)
+            raise
+        except urllib.error.URLError as exc:
+            reason = exc.reason
+            transient = (isinstance(reason, (TimeoutError, ConnectionResetError,
+                ConnectionRefusedError, ConnectionAbortedError)) or
+                (isinstance(reason, socket.gaierror) and reason.errno == socket.EAI_AGAIN))
+            print("DELIVERY_STAGE_CHECK "+phase+" NETWORK_"+type(reason).__name__
+                  +" ATTEMPT_"+str(attempt), flush=True)
+            if not transient or attempt == 3:
+                raise
+            time.sleep(attempt * 2)
 
 
 def main():
@@ -89,11 +115,13 @@ def main():
         need(out.strip()==b"WORKER_LOCAL_ISOLATION_PASS","WORKER_LOCAL_HOLD")
         for port in (9382,9383,9384):
             tunnel.ready(port,attempts=5)
-    base.compare_main()
+    checked_main(base, "PRECHECK")
     verify_live()
+    print("DELIVERY_STAGE_CHECK LIVE_BASELINE_PASS", flush=True)
     need(not RECEIPT.exists() and not RECEIPT.is_symlink(),"STAGE_RECEIPT_EXISTS")
-    base.compare_main()
+    checked_main(base, "BEFORE_INSTALL")
     staged=base.stage_new_release(source)
+    print("DELIVERY_STAGE_CHECK WHEEL_INSTALLED", flush=True)
     out=base.external([str(staged),"-I","-c",
         "from importlib.metadata import version; "
         "from ai_agent_engine.task_capabilities import TaskCapabilityStore; "
@@ -128,8 +156,9 @@ def main():
         "assert callable(OwnerBrowserRuntime.dispatch_capability_task); "
         "print(version('ai-agent-engine'))"],timeout=40)
     need(out.strip().decode()==VERSION,"STAGED_VERSION_HOLD")
-    base.compare_main()
+    checked_main(base, "AFTER_INSTALL")
     verify_live()
+    print("DELIVERY_STAGE_CHECK LIVE_UNCHANGED", flush=True)
     # Root-only receipt binds the later activation to this reviewed wheel SHA.
     fd=os.open(RECEIPT,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     with os.fdopen(fd,"w",encoding="utf-8") as f:
