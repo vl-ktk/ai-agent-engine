@@ -116,3 +116,117 @@ class CapabilityMCPTests(unittest.IsolatedAsyncioTestCase):
     def test_untrusted_store_refused(self):
         with self.assertRaisesRegex(ValueError,"TRUSTED_TASK_CAPABILITY_STORE_REQUIRED"):
             create_task_capability_mcp(object())
+
+
+@unittest.skipUnless(Client is not None, "optional MCP SDK v2")
+class RepeatableOwnerAdmissionTests(unittest.IsolatedAsyncioTestCase):
+    # Real SDK, durable SQLite, dispatcher and event consumer. External
+    # activation is a disposable local port, not a provider/browser session.
+    from tests.test_task_capability_dispatch import DispatchTests
+    setUp = DispatchTests.setUp
+    fixture = DispatchTests.fixture
+
+    async def test_owner_admission_launches_three_chains_on_authorized_fixture(self):
+        import asyncio
+        from contextlib import suppress
+        from mcp.server import MCPServer
+        from ai_agent_engine.task_capability_owner_mcp import register_task_owner_tools
+        from ai_agent_engine.task_connector_http import TaskConnectorRouter
+        from ai_agent_engine.task_chain_delivery import AsyncChainDeliveryCoordinator, ChainDeliveryAuthorization
+        from ai_agent_engine.task_capability_dispatch import CapabilityDispatcher, ActivationReceipt
+        from ai_agent_engine.chatgpt_web_send_only import SendStatus
+
+        principals = {"gpt1": self.sender, "gpt2": MessagePrincipal(
+            "owner", "project", "gpt2", frozenset({"gpt1"}))}
+        parent = self
+        sent = []
+        results = []
+        policy = {"allowed": True}
+
+        class Port:
+            def activate(self, req):
+                task = req.approval.task_id
+                sent.append(task)
+                body = json.loads(parent.store.read_task(task, req.grant.token)["body"])
+                if body["type"] == "agent_task_planning":
+                    result = {"type": "agent_task_proposal", "recipient_id": "gpt2",
+                              "task": body["objective"].split("\\n", 1)[0]}
+                elif body["type"] == "approved_agent_task":
+                    result = {"echo": body["task"]}
+                    results.append(body["task"])
+                else:
+                    parent.assertEqual(json.loads(body["result_body"]),
+                                       {"echo": body["objective"]})
+                    result = {"type": "chain_review", "in_reply_to": body["in_reply_to"],
+                              "decision": "finish", "review": "Verified", "next_task": ""}
+                parent.store.submit_result(task, req.grant.token, kind="result",
+                                           body=json.dumps(result))
+                return ActivationReceipt(req.attempt_id, SendStatus.SUBMITTED)
+
+        dispatcher = CapabilityDispatcher(self.store, self.routes, Port())
+        async def send(approval, operation_id):
+            dispatcher.dispatch(approval)
+
+        def launch_admitted(chain_id):
+            # Trusted fixture composition supplies its own independent policy.
+            # No permission data or callable is accepted from MCP arguments.
+            if not policy["allowed"]:
+                return False
+            chain = self.store._task_chain
+            with self.store._transaction():
+                record = chain._record(chain_id)
+                spec = chain._decode(record)
+            auth = ChainDeliveryAuthorization("owner", "project", chain_id, record[1],
+                "gpt1", "gpt2", 1, 1, spec["expires_at"])
+            coordinator = AsyncChainDeliveryCoordinator(chain, dispatcher, auth,
+                lambda current, approval: policy["allowed"] and current == auth, send)
+            return router.offer_delivery(coordinator)
+
+        server = MCPServer("Disposable owner")
+        register_task_owner_tools(server, self.store, principals,
+                                  launch_admitted=launch_admitted)
+        router = TaskConnectorRouter(None, None, worker_token="b"*48,
+            other_tokens=("a"*48,), recovery=self.store._exchange_recovery)
+        consumer = asyncio.create_task(router._consume_internal())
+        try:
+            async with Client(server) as owner, Client(create_task_capability_mcp(self.store)) as worker:
+                ids = set()
+                for i, objective in enumerate(("Verify one", "Verify two", "Verify three")):
+                    args = {"request_id": f"owner-launch-{i}", "planner_id": "gpt1",
+                            "executor_id": "gpt2", "objective": objective, "max_cycles": 1}
+                    self.assertTrue((await worker.call_tool("task_chain_admit", args)).is_error)
+                    admitted = await owner.call_tool("task_chain_admit", args)
+                    self.assertFalse(admitted.is_error, str(admitted))
+                    state = json.loads(admitted.content[0].text)
+                    self.assertEqual(state["delivery_admission"], "OFFERED")
+                    cid = state["chain_id"]
+                    ids.add(cid)
+                    for _ in range(100):
+                        status = await owner.call_tool("task_chain_status", {"chain_id": cid})
+                        self.assertFalse(status.is_error)
+                        if json.loads(status.content[0].text)["phase"] == "COMPLETE":
+                            break
+                        await asyncio.sleep(.025)
+                    else:
+                        self.fail("admitted chain did not complete")
+                    replay = await owner.call_tool("task_chain_admit", args)
+                    self.assertFalse(replay.is_error)
+                    self.assertEqual(json.loads(replay.content[0].text)["chain_id"], cid)
+                    self.assertEqual(json.loads(replay.content[0].text)["delivery_admission"], "NOT_OFFERED")
+                self.assertEqual(len(ids), 3)
+                self.assertEqual(results, ["Verify one", "Verify two", "Verify three"])
+                self.assertEqual(len(sent), 9)
+                self.assertEqual(len(set(sent)), 9)
+                policy["allowed"] = False
+                blocked = await owner.call_tool("task_chain_admit", dict(args,
+                    request_id="owner-launch-blocked", objective="Do not dispatch"))
+                self.assertFalse(blocked.is_error)
+                denied = json.loads(blocked.content[0].text)
+                self.assertEqual(denied["delivery_admission"], "NOT_OFFERED")
+                self.assertEqual(denied["phase"], "DISPATCH_PLANNING")
+                await asyncio.sleep(.3)
+                self.assertEqual(len(sent), 9)
+        finally:
+            consumer.cancel()
+            with suppress(asyncio.CancelledError):
+                await consumer
