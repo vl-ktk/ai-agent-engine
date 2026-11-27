@@ -70,6 +70,7 @@ EXECUTOR="gpt2"
 ORDERS=json.loads(os.environ["AE_REUSABLE_ORDERS"])
 DEADLINE_SECONDS=float(os.environ["AE_REUSABLE_DEADLINE"])
 RUN=os.environ["AE_REQUEST_ID"][:8]
+ATTEMPTS=int(os.environ["AE_REUSABLE_ATTEMPTS"])
 
 
 def rows(query, params=()):
@@ -308,7 +309,8 @@ def main():
            "HOME": str(STATE), "AE_REQUEST_ID": request,
            "AE_REUSABLE_ORDERS": json.dumps([[objective(value), expected]
                                              for value, expected in ORDERS]),
-           "AE_REUSABLE_DEADLINE": str(ORDER_DEADLINE)}
+           "AE_REUSABLE_DEADLINE": str(ORDER_DEADLINE),
+           "AE_REUSABLE_ATTEMPTS": str(ATTEMPTS)}
     result = subprocess.run(["/usr/sbin/runuser", "-u", "ae-runtime", "--",
         str(interpreter), "-I", "-c", CHILD], env=env, capture_output=True,
         timeout=1500)
