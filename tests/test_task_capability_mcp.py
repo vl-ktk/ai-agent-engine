@@ -264,3 +264,20 @@ class RepeatableOwnerAdmissionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved["phase"], "DISPATCH_PLANNING")
             self.assertEqual(saved["next_task_id"], state["next_task_id"])
             self.assertEqual(attempts, [state["chain_id"]])
+
+            # A lost/uncertain offer is not a reason to invoke the external
+            # host hook a second time, even after owner server reconstruction.
+        restarted = MCPServer("Reconstructed disposable owner")
+        register_task_owner_tools(restarted, self.store, principals,
+                                  launch_admitted=failed_launch)
+        async with Client(restarted) as owner:
+            replay = await owner.call_tool("task_chain_admit", {
+                "request_id": "owner-launch-exception", "planner_id": "gpt1",
+                "executor_id": "gpt2", "objective": "Recover existing admission",
+                "max_cycles": 1})
+            self.assertFalse(replay.is_error, str(replay))
+            restored = json.loads(replay.content[0].text)
+            self.assertEqual(restored["chain_id"], state["chain_id"])
+            self.assertEqual(restored["delivery_admission"], "UNKNOWN")
+            self.assertEqual(attempts, [state["chain_id"]])
+
