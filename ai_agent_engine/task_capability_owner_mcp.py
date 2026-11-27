@@ -16,7 +16,11 @@ from .task_exchange_recovery import ExchangeRecovery
 from .task_chain import TaskChain
 
 
-def register_task_owner_tools(server, store, principals):
+def register_task_owner_tools(server, store, principals, *, launch_admitted=None):
+    # Trusted server composition only; not a tool parameter or worker callback.
+    # A configured launch hook must supply its own independently authorized port.
+    if launch_admitted is not None and not callable(launch_admitted):
+        raise ValueError("TRUSTED_CHAIN_LAUNCH_REQUIRED")
     if type(store) is not TaskCapabilityStore:
         raise ValueError("TRUSTED_TASK_CAPABILITY_STORE_REQUIRED")
     if (type(principals) is not dict or not principals or any(
@@ -160,16 +164,24 @@ def register_task_owner_tools(server, store, principals):
 
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
-                                             idempotentHint=True, openWorldHint=False))
+                                             idempotentHint=True,
+                                             openWorldHint=launch_admitted is not None))
     async def task_chain_admit(request_id: str, planner_id: str, executor_id: str,
                                objective: str, max_cycles: int, ttl_seconds: int=900):
         """Owner only: admit a goal for planner-led dependent task/review cycles.
-        Internal assignment reservation only; no grant issuance or chat activation.
+        Normally reserves internal assignments only. If a trusted host explicitly
+        supplies an independently authorized transport, it may offer this chain
+        for delivery; the offer is not a receipt, grant or proof of activation.
         The planner proposes each next task or reports completion after review.
         """
-        return invoke(chain.admit,request_id=request_id,planner_id=planner_id,
-                      executor_id=executor_id,objective=objective,
-                      max_cycles=max_cycles,ttl_seconds=ttl_seconds)
+        state = invoke(chain.admit,request_id=request_id,planner_id=planner_id,
+                       executor_id=executor_id,objective=objective,
+                       max_cycles=max_cycles,ttl_seconds=ttl_seconds)
+        if launch_admitted is None:
+            return state
+        offered = (state["phase"] not in ("COMPLETE", "HOLD")
+                   and invoke(launch_admitted, state["chain_id"]) is True)
+        return dict(state, delivery_admission="OFFERED" if offered else "NOT_OFFERED")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def task_chain_status(chain_id: str):
