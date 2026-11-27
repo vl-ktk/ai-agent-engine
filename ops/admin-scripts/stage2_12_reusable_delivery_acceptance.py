@@ -31,6 +31,8 @@ PLANNER = "gpt1"
 EXECUTOR = "gpt2"
 ORDER_DEADLINE = 300
 ATTEMPTS = 3
+SETTLE_SECONDS = 60
+RETRYABLE = ("UNKNOWN_SEND","NOT_SENT","UNTRACKED_GRANT","UNTRACKED_RECEIPT")
 
 ORDERS = (
     ("сумму чисел 3, 7, 12, 15, 23", 60),
@@ -71,6 +73,8 @@ ORDERS=json.loads(os.environ["AE_REUSABLE_ORDERS"])
 DEADLINE_SECONDS=float(os.environ["AE_REUSABLE_DEADLINE"])
 RUN=os.environ["AE_REQUEST_ID"][:8]
 ATTEMPTS=int(os.environ["AE_REUSABLE_ATTEMPTS"])
+SETTLE_SECONDS=float(os.environ["AE_REUSABLE_SETTLE"])
+RETRYABLE=("UNKNOWN_SEND","NOT_SENT","UNTRACKED_GRANT","UNTRACKED_RECEIPT")
 
 
 def rows(query, params=()):
@@ -144,6 +148,10 @@ async def main():
                     request_id="reusable_%s_order_%02d_try_%d"%(RUN,index,attempt)
                     live_task=await ensure_task()
                     attempt_task_id=live_task.get("task_id")
+                    # The ordinary chat may still be generating the previous
+                    # answer. A refused send is definite and never retried on
+                    # the same chain; the owner waits and issues it again.
+                    await asyncio.sleep(SETTLE_SECONDS)
                     admitted=await call("task_chain_admit", request_id=request_id,
                         planner_id=PLANNER, executor_id=EXECUTOR, objective=text,
                         max_cycles=3, ttl_seconds=3600)
@@ -160,9 +168,9 @@ async def main():
                         reason=live.get("reason")
                         if phase=="COMPLETE":
                             break
-                        if phase=="HOLD" and reason not in (None,"UNKNOWN_SEND"):
-                            # An uncertain dispatch fence is still in flight;
-                            # every other hold reason is a terminal failure.
+                        if phase=="HOLD" and reason not in (None,)+RETRYABLE:
+                            # A transport level hold is retried on a fresh
+                            # chain; every other hold reason is terminal.
                             raise RuntimeError("CHAIN_HOLD_"+str(reason))
                         await asyncio.sleep(2.0)
                     if phase=="COMPLETE":
@@ -310,7 +318,8 @@ def main():
            "AE_REUSABLE_ORDERS": json.dumps([[objective(value), expected]
                                              for value, expected in ORDERS]),
            "AE_REUSABLE_DEADLINE": str(ORDER_DEADLINE),
-           "AE_REUSABLE_ATTEMPTS": str(ATTEMPTS)}
+           "AE_REUSABLE_ATTEMPTS": str(ATTEMPTS),
+           "AE_REUSABLE_SETTLE": str(SETTLE_SECONDS)}
     result = subprocess.run(["/usr/sbin/runuser", "-u", "ae-runtime", "--",
         str(interpreter), "-I", "-c", CHILD], env=env, capture_output=True,
         timeout=1500)
