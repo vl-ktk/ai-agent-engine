@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import tempfile
 
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
@@ -36,6 +37,22 @@ def helper(name):
 def need(ok, code):
     if not ok:
         raise RuntimeError(code)
+
+
+def run_control(argv, *, timeout=90, env=None):
+    """Run a control command and name it when it fails.
+
+    Only the command name and the exit code are published; no output of the
+    command ever leaves the host.
+    """
+    result = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL,
+                            timeout=timeout, check=False, env=env)
+    if result.returncode:
+        name = os.path.basename(argv[0]).replace(".", "_")[:40]
+        print("REUSABLE_DELIVERY_ACTIVATE_CHECK COMMAND_FAILED " + name + "_" +
+              str(result.returncode), flush=True)
+        raise RuntimeError("NETCUP_CONTROL_COMMAND_FAILED")
+    return result.stdout
 
 
 def load_receipt(path, *, old, core, version, uid=0):
@@ -129,7 +146,7 @@ def main():
          "BASELINE_SERVICE_HOLD")
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
            "HOME": str(STATE)}
-    ctl = lambda *args: base.external(["/usr/bin/systemctl", *args], timeout=90)
+    ctl = lambda *args: run_control(["/usr/bin/systemctl", *args], timeout=90)
     probe = helper("stage2_12_chat_rotation_activate").new_probe(
         helper("stage2_12_registered_chat_activate").new_probe(
         helper("stage2_12_isolated_task_activate").new_probe(worker.PROBE)))
@@ -149,8 +166,9 @@ def main():
         return value.split("/", 1)[1]
 
     def unchanged():
-        fields = base.external(["/usr/bin/systemctl", "show", worker.UNIT, "--no-pager",
-            "--property=FragmentPath", "--property=DropInPaths"]).decode().splitlines()
+        fields = run_control(["/usr/bin/systemctl", "show", worker.UNIT,
+            "--no-pager", "--property=FragmentPath",
+            "--property=DropInPaths"]).decode().splitlines()
         need(set(fields) == {"FragmentPath=" + str(auth.UNIT_PATH), "DropInPaths="}
              and auth.unit_bytes(auth.UNIT_PATH) in (raw, desired)
              and os.readlink(ROOT / "current") == "releases/" + CORE
@@ -176,7 +194,7 @@ def main():
         need(current() == target and base.system_active(worker.UNIT), "LOCAL_RELEASE_HOLD")
         base.http_health()
         interpreter = APP / "releases" / target / "venv/bin/python"
-        out = base.external(["/usr/sbin/runuser", "-u", "ae-runtime", "--",
+        out = run_control(["/usr/sbin/runuser", "-u", "ae-runtime", "--",
             str(interpreter), "-I", "-c", probe], timeout=200, env=env)
         need(out.strip() == b"WORKER_LOCAL_ISOLATION_PASS", "LOCAL_PROBE_HOLD")
 
@@ -187,13 +205,14 @@ def main():
         for port in (9382, 9383, 9384):
             tunnel.ready(port, attempts=20)
 
+    print("REUSABLE_DELIVERY_ACTIVATE_CHECK BASELINE_PASS", flush=True)
     need(current() == old, "BASELINE_ADDON_HOLD")
     release = APP / "releases" / new
     s = release.lstat()
     need(stat.S_ISDIR(s.st_mode) and s.st_uid == 0 and not s.st_mode & 0o022,
          "STAGED_RELEASE_HOLD")
     interpreter = release / "venv/bin/python"
-    result = base.external([str(interpreter), "-I", "-c",
+    result = run_control([str(interpreter), "-I", "-c",
         "from importlib.metadata import version; "
         "from ai_agent_engine.reusable_chain_delivery import "
         "ReusableChainDeliveryHost; "
@@ -207,6 +226,7 @@ def main():
         "assert callable(inspect_residual_draft); "
         "print(version('ai-agent-engine'))"], timeout=40)
     need(result.strip().decode() == VERSION, "STAGED_VERSION_HOLD")
+    print("REUSABLE_DELIVERY_ACTIVATE_CHECK STAGED_RELEASE_PASS", flush=True)
     base.compare_main()
 
     def swap(target):
@@ -225,12 +245,15 @@ def main():
             ctl("daemon-reload")
 
     base.compare_main()
+    print("REUSABLE_DELIVERY_ACTIVATE_CHECK SWITCH_START", flush=True)
     local(old)
+    print("REUSABLE_DELIVERY_ACTIVATE_CHECK LOCAL_OLD_PASS", flush=True)
     guard.switch(old=old, new=new, stop=stop,
         start_local=lambda: ctl("start", worker.UNIT),
         start_ingress=lambda: ctl("start", *worker.TUNNELS),
         current=current, swap=swap, stopped_check=stopped_check, drain=drain,
         verify_local=local, verify_ingress=ingress)
+    print("REUSABLE_DELIVERY_ACTIVATE_CHECK SWITCH_DONE", flush=True)
     print("REUSABLE_DELIVERY_ACTIVATE " + json.dumps({
         "status": "ACTIVATED_PASS", "version": VERSION, "addon": new,
         "rollback": old, "core": CORE, "worker_connector_enabled": True,
