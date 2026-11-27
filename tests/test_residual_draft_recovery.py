@@ -176,12 +176,12 @@ class ResidualDraftPortTests(unittest.TestCase):
         port._check_grant = lambda request: None
         return port
 
-    def test_our_own_undelivered_draft_is_cleared(self):
+    def test_our_own_undelivered_draft_is_recognised_and_never_cleared(self):
         port = self.port(page_facts())
-        decision = port._recover_residual_draft(FakeRequest())
-        self.assertEqual(decision, CLEAR_RESIDUAL_DRAFT)
-        self.assertEqual(port._browser.filled,
-                         [("textbox", "Ask ChatGPT", "")])
+        self.assertTrue(port._recover_residual_draft(FakeRequest()))
+        # The draft is never cleared or re-filled here: the fill of this
+        # dispatch replaces it and the exact content is verified again.
+        self.assertEqual(port._browser.filled, [])
 
     def test_a_foreign_draft_is_never_cleared(self):
         from ai_agent_engine.browser_operator import BrowserHold
@@ -209,7 +209,9 @@ class ResidualDraftPortTests(unittest.TestCase):
 
     def test_an_empty_composer_is_left_alone(self):
         port = self.port(page_facts(editor_count=0))
-        self.assertIsNone(port._recover_residual_draft(FakeRequest()))
+        self.assertFalse(port._recover_residual_draft(FakeRequest()))
+        port = self.port(page_facts(draft_length=0))
+        self.assertFalse(port._recover_residual_draft(FakeRequest()))
         self.assertEqual(port._browser.filled, [])
 
 

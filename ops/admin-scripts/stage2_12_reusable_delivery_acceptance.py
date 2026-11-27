@@ -19,7 +19,7 @@ import subprocess
 import time
 
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
-VERSION = "0.3.73a0"
+VERSION = "0.3.74a0"
 ROOT = Path("/opt/ai-agent-engine")
 APP = ROOT / "web18-mcp"
 STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
@@ -117,7 +117,12 @@ async def main():
             async def call(name,/,**arguments):
                 result=await client.call_tool(name, arguments)
                 if result.is_error:
-                    raise RuntimeError("OWNER_TOOL_FAILED_"+name)
+                    # Only the sanitized code of the refusal is published.
+                    text=next((x.text for x in result.content
+                               if x.type=="text"), "") or ""
+                    match=re.search(r"\b([A-Z][A-Z0-9_]{3,60})\b", str(text))
+                    raise RuntimeError("OWNER_TOOL_FAILED_"+name+"_"+
+                                      (match.group(1) if match else "UNKNOWN"))
                 text=next((x.text for x in result.content if x.type=="text"), None)
                 return json.loads(text) if text else None
             names={t.name for t in (await client.list_tools()).tools}

@@ -7,6 +7,7 @@ an authorization to continue.
 """
 from hashlib import sha256
 from hmac import compare_digest
+import re
 from .browser_operator import BrowserHold
 from .chatgpt_web_route_capture import (
     PinnedProjectChat, observe_selected_successor, _conversation_id,
@@ -47,7 +48,7 @@ class LeasedCapabilityPort:
                 continue
         raise BrowserHold("DISPATCH_ROUTE_UNVERIFIED")
 
-    def _composer(self, *, expected=None):
+    def _composer(self, *, expected=None, residual=False):
         # Snapshot stays inside the leased host. No untrusted page text or
         # capability is returned to the owner model.
         snapshot = self._browser.snapshot()
@@ -65,6 +66,11 @@ class LeasedCapabilityPort:
         line = lines[matches[0]+1].strip()
         if expected is None:
             if line != "- paragraph":
+                if residual:
+                    # Our own provably undelivered draft: the fill of this
+                    # dispatch replaces it, and the exact content is verified
+                    # again before the send button is pressed.
+                    return
                 raise BrowserHold("DISPATCH_COMPOSER_NOT_EMPTY")
         else:
             # The exact fixed prompt must occupy the single editor paragraph.
@@ -97,19 +103,19 @@ class LeasedCapabilityPort:
                     and assignment[2] == "task")
 
     def _recover_residual_draft(self, request):
-        """Remove our own provably undelivered residual draft.
+        """Recognise our own provably undelivered residual draft.
 
-        An uncertain delivery is never sent again. Only the exact dispatch
-        prompt of this engine whose task provably never reached the chat may
-        be cleared from the composer; any other content of the owner is left
-        untouched and the dispatch holds.
+        An uncertain delivery is never sent again and never re-filled. Only
+        the exact dispatch prompt of this engine whose task provably never
+        reached the chat may be replaced by the next dispatch; any other
+        content of the owner is left untouched and the dispatch holds.
         """
         route = request.route
         _, page, _ = self._browser._current()
         facts = inspect_residual_draft(page)
         if facts["editor_count"] == 0 or facts["draft_length"] == 0:
             # An empty composer is the normal case: nothing to recover.
-            return None
+            return False
         decision = decide_residual_draft(
             ours=facts["ours"],
             task_id=facts["draft_task_id"],
@@ -122,8 +128,7 @@ class LeasedCapabilityPort:
             raise BrowserHold("DISPATCH_RESIDUAL_DRAFT_" + decision)
         with self._store._lock:
             self._check_grant(request)
-        self._browser.fill("textbox", "Ask ChatGPT", "")
-        return decision
+        return True
 
     def activate(self, request):
         if type(request) is not ActivationRequest:
@@ -142,8 +147,8 @@ class LeasedCapabilityPort:
                 raise BrowserHold("DISPATCH_ROUTE_UNAVAILABLE")
             browser.select_tab(matches[0])
             self._route_verified(route)
-            self._recover_residual_draft(request)
-            self._composer()
+            residual = self._recover_residual_draft(request)
+            self._composer(residual=residual)
             with self._store._lock:
                 self._check_grant(request)
             prompt = dispatch_prompt(route.agent_id, grant.task_id, grant.token)
@@ -159,7 +164,10 @@ class LeasedCapabilityPort:
                 self._route_verified(route)
                 if browser.click("button","Send")["status"] == "CLICK_ATTEMPTED":
                     status = SendStatus.SUBMITTED
-        except Exception:
-            # Sanitized receipt; no error text, page URL or capability.
-            pass
+        except Exception as exc:
+            # Sanitized receipt; no error text, page URL or capability. Only
+            # the internal code of the hold is logged for the owner.
+            code = getattr(exc, "code", None)
+            if type(code) is str and re.fullmatch("[A-Z0-9_]{1,60}", code):
+                print("AE_DISPATCH_HOLD " + code, flush=True)
         return ActivationReceipt(attempt,status)
