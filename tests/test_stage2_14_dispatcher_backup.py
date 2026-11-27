@@ -1,3 +1,4 @@
+from contextlib import closing
 import hashlib
 import importlib.util
 import json
@@ -6,6 +7,8 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'ops/admin-scripts/stage2_14_dispatcher_backup.py'
 TABLES = ('ae_chatgpt_routes', 'ae_task_assignments', 'ae_task_capabilities',
@@ -43,7 +46,7 @@ class DispatcherBackupTests(unittest.TestCase):
         self.assertEqual(receipt['sha256'], hashlib.sha256(copy.read_bytes()).hexdigest())
         self.assertEqual(json.loads((self.dest / 'manifest.json').read_text()), receipt)
         self.assertNotIn('private fixture', json.dumps(receipt))
-        with sqlite3.connect(copy) as db:
+        with closing(sqlite3.connect(copy)) as db:
             self.assertEqual(db.execute('SELECT * FROM ae_task_chains').fetchall(), [(1, 'private fixture')])
         self.assertEqual(self.writer.execute('SELECT count(*) FROM ae_task_chains').fetchone(), (2,))
         self.assertEqual(self.dest.stat().st_mode & 0o777, 0o700)
@@ -117,3 +120,19 @@ class DispatcherBackupTests(unittest.TestCase):
         expected = {'version': '0.3.75a0', 'addon': addon, 'rollback': rollback, 'core': core}
         with self.assertRaises((RuntimeError, FileNotFoundError)):
             self.mod.release_state(root, expected, uid=os.geteuid())
+
+    def test_insufficient_disk_space_refuses_before_creating_snapshot(self):
+        # Simulate a nearly full volume without filling the actual test disk.
+        with patch.object(self.mod.os, 'statvfs', return_value=SimpleNamespace(
+                f_bavail=1, f_frsize=4096)):
+            with self.assertRaisesRegex(RuntimeError, 'insufficient backup space'):
+                self.mod.snapshot(self.source, self.dest)
+        self.assertFalse(self.dest.exists())
+
+    def test_disk_space_loss_during_backup_does_not_publish_manifest(self):
+        plenty = SimpleNamespace(f_bavail=1_000_000, f_frsize=4096)
+        low = SimpleNamespace(f_bavail=1, f_frsize=4096)
+        with patch.object(self.mod.os, 'statvfs', side_effect=(plenty, plenty, low)):
+            with self.assertRaisesRegex(RuntimeError, 'insufficient backup space'):
+                self.mod.snapshot(self.source, self.dest)
+        self.assertFalse((self.dest / 'manifest.json').exists())
