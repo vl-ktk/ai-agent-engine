@@ -68,6 +68,12 @@ async def main():
                 if not spec.get("objective","").startswith("Посчитать для набора"):
                     continue
                 live=await call("task_chain_status", chain_id=chain_id)
+                started=float(spec.get("expires_at",0))-float(spec.get("ttl_seconds",0))
+                done=rows("SELECT max(completed_at) FROM ae_task_capabilities WHERE "
+                          "owner_id=? AND project_id=? AND task_id IN (SELECT task_id FROM "
+                          "ae_task_assignments WHERE owner_id=? AND project_id=? AND "
+                          "request_id LIKE ?)", (OWNER,PROJECT,OWNER,PROJECT,chain_id+"-%"))
+                duration=(done[0][0]-started) if done and done[0][0] else None
                 assignments=rows("SELECT task_id,sender_id,recipient_id,request_id FROM "
                                   "ae_task_assignments WHERE owner_id=? AND project_id=? "
                                   "AND request_id LIKE ?", (OWNER,PROJECT,chain_id+"-%"))
@@ -93,7 +99,7 @@ async def main():
                     "reason":live.get("reason") if isinstance(live,dict) else None,
                     "next_task_id":live.get("next_task_id") if isinstance(live,dict) else None,
                     "recipient":live.get("recipient_id") if isinstance(live,dict) else None,
-                    "assignments":entries,
+                    "assignments":entries,"started_at":started,"duration":duration,
                     "journal":[{"op":row[0][:24],"outcome":row[2]} for row in journal]})
             report["offers"]=rows("SELECT chain_id,outcome FROM ae_chain_offer_receipts "
                                   "WHERE owner_id=? AND project_id=?",
