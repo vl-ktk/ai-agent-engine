@@ -14,9 +14,14 @@ from dataclasses import asdict
 from .task_exchange_coordinator import ExchangeAuthorization
 from .task_exchange_recovery import ExchangeRecovery
 from .task_chain import TaskChain
+import inspect
 
 
-def register_task_owner_tools(server, store, principals):
+def register_task_owner_tools(server, store, principals, *, launch_admitted=None):
+    # Trusted server composition only; not a tool parameter or worker callback.
+    # A configured launch hook must supply its own independently authorized port.
+    if launch_admitted is not None and not callable(launch_admitted):
+        raise ValueError("TRUSTED_CHAIN_LAUNCH_REQUIRED")
     if type(store) is not TaskCapabilityStore:
         raise ValueError("TRUSTED_TASK_CAPABILITY_STORE_REQUIRED")
     if (type(principals) is not dict or not principals or any(
@@ -28,6 +33,15 @@ def register_task_owner_tools(server, store, principals):
     store._exchange_recovery=recovery
     chain=TaskChain(store,principals)
     store._task_chain=chain
+    if launch_admitted is not None:
+        # A receipt records an attempt to offer an admitted chain, not
+        # authority to deliver it. Commit UNKNOWN before calling the port.
+        with store._transaction():
+            store._db.execute("""CREATE TABLE IF NOT EXISTS ae_chain_offer_receipts (
+                owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+                chain_id TEXT NOT NULL, outcome TEXT NOT NULL
+                    CHECK(outcome IN ('UNKNOWN','OFFERED')),
+                PRIMARY KEY(owner_id,project_id,chain_id))""")
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
 
@@ -160,16 +174,54 @@ def register_task_owner_tools(server, store, principals):
 
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
-                                             idempotentHint=True, openWorldHint=False))
+                                             idempotentHint=True,
+                                             openWorldHint=launch_admitted is not None))
     async def task_chain_admit(request_id: str, planner_id: str, executor_id: str,
                                objective: str, max_cycles: int, ttl_seconds: int=900):
         """Owner only: admit a goal for planner-led dependent task/review cycles.
-        Internal assignment reservation only; no grant issuance or chat activation.
+        Normally reserves internal assignments only. If a trusted host explicitly
+        supplies an independently authorized transport, it may offer this chain
+        for delivery; the offer is not a receipt, grant or proof of activation.
         The planner proposes each next task or reports completion after review.
         """
-        return invoke(chain.admit,request_id=request_id,planner_id=planner_id,
-                      executor_id=executor_id,objective=objective,
-                      max_cycles=max_cycles,ttl_seconds=ttl_seconds)
+        state = invoke(chain.admit,request_id=request_id,planner_id=planner_id,
+                       executor_id=executor_id,objective=objective,
+                       max_cycles=max_cycles,ttl_seconds=ttl_seconds)
+        if launch_admitted is None:
+            return state
+        if state["phase"] in ("COMPLETE", "HOLD"):
+            return dict(state, delivery_admission="NOT_OFFERED")
+        scope = (*store._scope, state["chain_id"])
+        try:
+            with store._transaction():
+                existing = store._db.execute("""SELECT outcome FROM ae_chain_offer_receipts
+                    WHERE owner_id=? AND project_id=? AND chain_id=?""", scope).fetchone()
+                if existing is not None:
+                    return dict(state, delivery_admission=existing[0])
+                store._db.execute("""INSERT INTO ae_chain_offer_receipts
+                    VALUES(?,?,?,'UNKNOWN')""", scope)
+            offered = launch_admitted(state["chain_id"])
+            if inspect.isawaitable(offered):
+                # A trusted host may need the already authorized transport to
+                # prepare its scope before it can offer a chain.
+                offered = await offered
+            if offered is True:
+                with store._transaction():
+                    store._db.execute("""UPDATE ae_chain_offer_receipts SET outcome='OFFERED'
+                        WHERE owner_id=? AND project_id=? AND chain_id=?""", scope)
+                return dict(state, delivery_admission="OFFERED")
+            if offered is False:
+                # A definite refusal has no external effect; permit an explicit
+                # retry of the same admitted chain if conditions later change.
+                with store._transaction():
+                    store._db.execute("""DELETE FROM ae_chain_offer_receipts
+                        WHERE owner_id=? AND project_id=? AND chain_id=?""", scope)
+                return dict(state, delivery_admission="NOT_OFFERED")
+        except Exception:
+            # Preserve chain identity and UNKNOWN across reconstruction. Never
+            # re-offer an uncertain attempt or leak a private transport error.
+            pass
+        return dict(state, delivery_admission="UNKNOWN")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def task_chain_status(chain_id: str):
