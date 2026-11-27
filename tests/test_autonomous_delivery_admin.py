@@ -103,6 +103,14 @@ class AutonomousDeliveryAdminTests(unittest.TestCase):
         self.assertIn("worker.KEEP[:3]", source)
         self.assertNotIn("all(before[u] for u in worker.KEEP)", source)
 
+    def test_activation_service_baseline_covers_every_unit_it_reads(self):
+        source = (SCRIPTS / "stage2_12_autonomous_delivery_activate.py").read_text(
+            encoding="utf-8")
+        # The baseline snapshot must contain every unit the script later reads
+        # from it, including the writer and the tunnels.
+        self.assertIn("services = (*worker.KEEP, worker.UNIT, *worker.TUNNELS)", source)
+        self.assertIn("before = {u: base.system_active(u) for u in services}", source)
+
 
 if __name__ == "__main__":
     unittest.main()
