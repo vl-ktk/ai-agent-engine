@@ -100,7 +100,7 @@ def contains(value, expected):
 async def main():
     owner_token=private_file(STATE/"owner-token").decode("ascii").strip()
     headers={"Authorization":"Bearer "+owner_token}
-    report={"orders":[]}
+    report={"orders":[],"attempts":[]}
     async with httpx.AsyncClient(headers=headers, timeout=180) as http:
         async with Client(streamable_http_client(ORIGIN+"/mcp", http_client=http)) as client:
             async def call(name,/,**arguments):
@@ -316,8 +316,14 @@ def main():
         result.stderr)
     if result.returncode:
         codes = re.findall(rb"RuntimeError: ([A-Za-z_]{5,120})", result.stderr)
-        print("REUSABLE_DELIVERY HOLD_" +
-              (codes[-1].decode() if codes else "CHILD_FAILED"), flush=True)
+        if codes:
+            print("REUSABLE_DELIVERY HOLD_" + codes[-1].decode(), flush=True)
+        else:
+            # Only the exception type is published; no private text or trace.
+            kinds = re.findall(rb"([A-Za-z_.]*(?:Error|Exception)): ", result.stderr)
+            print("REUSABLE_DELIVERY HOLD_CHILD_FAILED_" +
+                  (kinds[-1].decode().replace(".", "_") if kinds else "UNKNOWN"),
+                  flush=True)
         raise SystemExit(1)
     line = next((x for x in result.stdout.decode().splitlines()
                  if x.startswith("REUSABLE_DELIVERY_RECEIPT ")), None)
