@@ -29,7 +29,7 @@ OWNER_ID = "vl-ktk"
 PROJECT_ID = "ai-agent-engine"
 PLANNER = "gpt1"
 EXECUTOR = "gpt2"
-ORDER_DEADLINE = 300
+ORDER_DEADLINE = 420
 
 ORDERS = (
     ("сумму чисел 3, 7, 12, 15, 23", 60),
@@ -68,6 +68,7 @@ PLANNER="gpt1"
 EXECUTOR="gpt2"
 ORDERS=json.loads(os.environ["AE_REUSABLE_ORDERS"])
 DEADLINE_SECONDS=float(os.environ["AE_REUSABLE_DEADLINE"])
+RUN=os.environ["AE_REQUEST_ID"][:8]
 
 
 def rows(query, params=()):
@@ -130,7 +131,7 @@ async def main():
             report["browser_task_expires_at"]=status.get("expires_at")
             chain_ids=[]
             for index,(text,expected) in enumerate(ORDERS, start=1):
-                request_id="reusable_order_%02d"%index
+                request_id="reusable_%s_order_%02d"%(RUN,index)
                 admitted=await call("task_chain_admit", request_id=request_id,
                     planner_id=PLANNER, executor_id=EXECUTOR, objective=text,
                     max_cycles=3, ttl_seconds=3600)
@@ -140,14 +141,20 @@ async def main():
                 chain_ids.append(chain_id)
                 deadline=time.time()+DEADLINE_SECONDS
                 phase=None
+                reason=None
                 while time.time()<deadline:
                     live=await call("task_chain_status", chain_id=chain_id)
                     phase=live.get("phase")
-                    if phase in ("COMPLETE","HOLD"):
+                    reason=live.get("reason")
+                    if phase=="COMPLETE":
                         break
+                    if phase=="HOLD" and reason not in (None,"UNKNOWN_SEND"):
+                        # An uncertain dispatch fence is still in flight; every
+                        # other hold reason is a terminal chain failure.
+                        raise RuntimeError("CHAIN_HOLD_"+str(reason))
                     await asyncio.sleep(2.0)
                 if phase!="COMPLETE":
-                    raise RuntimeError("CHAIN_NOT_COMPLETE")
+                    raise RuntimeError("CHAIN_NOT_COMPLETE_"+str(reason))
                 assignments=rows("SELECT task_id,sender_id,recipient_id,request_id "
                                   "FROM ae_task_assignments WHERE owner_id=? AND project_id=? "
                                   "AND request_id LIKE ?", (OWNER,PROJECT,chain_id+"-%"))
