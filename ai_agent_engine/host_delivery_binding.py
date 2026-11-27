@@ -27,6 +27,7 @@ class HostDeliveryBinding:
         self.store = store
         self.approval_path = approval_path
         self._seen = set()
+        self._disabled = False
 
     def _read(self):
         from .browser_runtime import private_file
@@ -51,6 +52,8 @@ class HostDeliveryBinding:
         The approval is never created or renewed here. Browser sessions are
         held on service restart by the existing runtime; no automatic recovery.
         """
+        if self._disabled:
+            return None
         try:
             fingerprint, doc, auth = self._read()
             if type(auth.chain_id) is not str or auth.chain_id in self._seen:
@@ -59,13 +62,11 @@ class HostDeliveryBinding:
             status = self.runtime.status()
             if status["status"] != "RUNNING" or status["task_id"] != doc["browser_task_id"]:
                 return None
-            self._seen.add(auth.chain_id)
-            if len(self._seen) > 256:
+            if len(self._seen) >= 256:
                 # Bound retained identifiers; refuse all further admissions.
                 self._disabled = True
                 return None
-            if getattr(self, "_disabled", False):
-                return None
+            self._seen.add(auth.chain_id)
             if (auth.owner_id, auth.project_id) != self.store._scope:
                 return None
             agents = frozenset((auth.planner_id, auth.executor_id))
