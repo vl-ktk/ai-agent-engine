@@ -30,7 +30,7 @@ def validate_worker_token(token, *, other_tokens):
 class TaskConnectorRouter:
     """Exact worker path; a worker credential can never reach legacy tools."""
     def __init__(self, legacy_app, worker_app, *, worker_token, other_tokens, recovery=None,
-                 delivery=None):
+                 delivery=None, delivery_binding=None):
         validate_worker_token(worker_token, other_tokens=other_tokens)
         self._legacy = legacy_app
         self._worker = worker_app
@@ -43,6 +43,12 @@ class TaskConnectorRouter:
                     or recovery is None or delivery.chain.store is not recovery.store):
                 raise ValueError("CHAIN_DELIVERY_HOST_REQUIRED")
         self._delivery = delivery
+        if delivery_binding is not None:
+            from .host_delivery_binding import HostDeliveryBinding
+            if (type(delivery_binding) is not HostDeliveryBinding or delivery is not None
+                    or recovery is None or delivery_binding.store is not recovery.store):
+                raise ValueError("CHAIN_DELIVERY_HOST_REQUIRED")
+        self._delivery_binding = delivery_binding
         self._digest = hashlib.sha256(("Bearer "+worker_token).encode("ascii")).digest()
 
     def _worker_auth(self, scope):
@@ -102,6 +108,8 @@ class TaskConnectorRouter:
                         chain.reconcile_internal()
                 except Exception:
                     logging.getLogger(__name__).warning("EXCHANGE_INTERNAL_RECONCILE_HOLD")
+                if self._delivery is None and self._delivery_binding is not None:
+                    self._delivery = self._delivery_binding.take()
                 if self._delivery is not None:
                     try:
                         state = await self._delivery.run_ready_async()
@@ -123,10 +131,11 @@ def build_task_store(runtime):
 
 
 def attach_task_connector(store, legacy_app, *, worker_token, other_tokens,
-                          delivery=None):
+                          delivery=None, delivery_binding=None):
     validate_worker_token(worker_token,other_tokens=other_tokens)
     worker=create_task_capability_mcp(store).streamable_http_app(
         stateless_http=True,json_response=True)
     return TaskConnectorRouter(legacy_app,worker,worker_token=worker_token,
                                other_tokens=other_tokens,
-                               recovery=getattr(store,"_exchange_recovery",None), delivery=delivery)
+                               recovery=getattr(store,"_exchange_recovery",None), delivery=delivery,
+                               delivery_binding=delivery_binding)
