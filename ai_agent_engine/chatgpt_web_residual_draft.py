@@ -92,7 +92,7 @@ def decide_residual_draft(*, ours, task_id, known_task, transcript_has_task_id,
     return CLEAR_RESIDUAL_DRAFT
 
 
-_RESIDUAL_JS = """() => {
+_RESIDUAL_JS = """(() => {
   const PREFIX = %s;
   const MIDDLE = %s;
   const TAIL = %s;
@@ -143,7 +143,7 @@ _RESIDUAL_JS = """() => {
     transcript_editor_only: insideEditor,
     origin_valid: location.origin === 'https://chatgpt.com'
   };
-}""" % (json.dumps(PROMPT_PREFIX, ensure_ascii=False),
+})()""" % (json.dumps(PROMPT_PREFIX, ensure_ascii=False),
        json.dumps(PROMPT_MIDDLE, ensure_ascii=False),
        json.dumps(PROMPT_TAIL, ensure_ascii=False))
 
