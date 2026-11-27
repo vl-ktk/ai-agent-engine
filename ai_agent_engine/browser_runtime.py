@@ -742,11 +742,11 @@ def main(argv=None):
             from .host_delivery_binding import HostDeliveryBinding
             delivery_binding = HostDeliveryBinding(runtime, task_store,
                 args.chain_delivery_approval_file)
-        router = attach_task_connector(task_store, app,
+        app = attach_task_connector(task_store, app,
             worker_token=worker_token, other_tokens=other_tokens,
             delivery_binding=delivery_binding)
         if chain_host is not None:
-            chain_host.attach_router(router)
+            chain_host.attach_router(app)
     import uvicorn
     # Exactly one process. No reload/workers, no public listen, no access log.
     uvicorn.run(app, host="127.0.0.1", port=port,
