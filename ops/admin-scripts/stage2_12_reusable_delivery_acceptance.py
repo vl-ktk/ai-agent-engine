@@ -29,7 +29,8 @@ OWNER_ID = "vl-ktk"
 PROJECT_ID = "ai-agent-engine"
 PLANNER = "gpt1"
 EXECUTOR = "gpt2"
-ORDER_DEADLINE = 420
+ORDER_DEADLINE = 300
+ATTEMPTS = 3
 
 ORDERS = (
     ("сумму чисел 3, 7, 12, 15, 23", 60),
@@ -115,15 +116,21 @@ async def main():
             if APPROVAL.exists():
                 raise RuntimeError("APPROVAL_FILE_PRESENT")
             report["approval_file_absent"]=True
-            status=await call("browser_task_status")
-            if status["status"]=="IDLE":
+            async def ensure_task():
+                state=await call("browser_task_status")
+                if state["status"]=="RUNNING":
+                    return state
+                # A stale owner session is released before a new task; the
+                # grant itself is never created or extended by this script.
+                await call("browser_task_end")
                 await call("browser_task_start",
-                    request_id="reusable_owner_delivery",
+                    request_id="reusable_%s_owner_delivery"%RUN,
                     title="Reusable owner-admitted GPT1/GPT2 delivery",
                     prompt=("Keep both registered project chats available and submit "
                             "every assigned task result through task_submit with the "
                             "exact task_id and capability from task_read."))
-                status=await call("browser_task_status")
+                return await call("browser_task_status")
+            status=await ensure_task()
             if status["status"]!="RUNNING":
                 raise RuntimeError("BROWSER_TASK_STATE_HOLD")
             browser_task_id=status["task_id"]
@@ -131,30 +138,43 @@ async def main():
             report["browser_task_expires_at"]=status.get("expires_at")
             chain_ids=[]
             for index,(text,expected) in enumerate(ORDERS, start=1):
-                request_id="reusable_%s_order_%02d"%(RUN,index)
-                admitted=await call("task_chain_admit", request_id=request_id,
-                    planner_id=PLANNER, executor_id=EXECUTOR, objective=text,
-                    max_cycles=3, ttl_seconds=3600)
-                chain_id=admitted["chain_id"]
-                if admitted.get("delivery_admission")!="OFFERED":
-                    raise RuntimeError("CHAIN_NOT_OFFERED")
-                chain_ids.append(chain_id)
-                deadline=time.time()+DEADLINE_SECONDS
-                phase=None
-                reason=None
-                while time.time()<deadline:
-                    live=await call("task_chain_status", chain_id=chain_id)
-                    phase=live.get("phase")
-                    reason=live.get("reason")
+                completed=None
+                for attempt in range(1, ATTEMPTS+1):
+                    request_id="reusable_%s_order_%02d_try_%d"%(RUN,index,attempt)
+                    live_task=await ensure_task()
+                    attempt_task_id=live_task.get("task_id")
+                    admitted=await call("task_chain_admit", request_id=request_id,
+                        planner_id=PLANNER, executor_id=EXECUTOR, objective=text,
+                        max_cycles=3, ttl_seconds=3600)
+                    chain_id=admitted["chain_id"]
+                    if admitted.get("delivery_admission")!="OFFERED":
+                        raise RuntimeError("CHAIN_NOT_OFFERED")
+                    chain_ids.append(chain_id)
+                    deadline=time.time()+DEADLINE_SECONDS
+                    phase=None
+                    reason=None
+                    while time.time()<deadline:
+                        live=await call("task_chain_status", chain_id=chain_id)
+                        phase=live.get("phase")
+                        reason=live.get("reason")
+                        if phase=="COMPLETE":
+                            break
+                        if phase=="HOLD" and reason not in (None,"UNKNOWN_SEND"):
+                            # An uncertain dispatch fence is still in flight;
+                            # every other hold reason is a terminal failure.
+                            raise RuntimeError("CHAIN_HOLD_"+str(reason))
+                        await asyncio.sleep(2.0)
                     if phase=="COMPLETE":
+                        completed=(chain_id,request_id,attempt_task_id)
                         break
-                    if phase=="HOLD" and reason not in (None,"UNKNOWN_SEND"):
-                        # An uncertain dispatch fence is still in flight; every
-                        # other hold reason is a terminal chain failure.
-                        raise RuntimeError("CHAIN_HOLD_"+str(reason))
-                    await asyncio.sleep(2.0)
-                if phase!="COMPLETE":
-                    raise RuntimeError("CHAIN_NOT_COMPLETE_"+str(reason))
+                    # An uncertain live delivery is never retried on the same
+                    # chain; the owner issues the same order again.
+                    report["attempts"].append({"order":index,"attempt":attempt,
+                        "request_id":request_id,"chain_id":chain_id,
+                        "phase":phase,"reason":reason})
+                if completed is None:
+                    raise RuntimeError("ORDER_NOT_COMPLETED_"+str(index))
+                chain_id,request_id,attempt_task_id=completed
                 assignments=rows("SELECT task_id,sender_id,recipient_id,request_id "
                                   "FROM ae_task_assignments WHERE owner_id=? AND project_id=? "
                                   "AND request_id LIKE ?", (OWNER,PROJECT,chain_id+"-%"))
@@ -182,7 +202,7 @@ async def main():
                     raise RuntimeError("CHAIN_RESULT_MISMATCH")
                 journal={row[0]:row for row in rows(
                     "SELECT operation_id,command,outcome FROM web18_commands WHERE task_id=? "
-                    "AND command='_dispatch_capability_task'", (browser_task_id,))}
+                    "AND command='_dispatch_capability_task'", (attempt_task_id,))}
                 automatic=0
                 for task_id,_,_,_ in assignments:
                     expected_id="chain_"+sha256((chain_id+":"+task_id).encode()).hexdigest()
@@ -194,6 +214,7 @@ async def main():
                 report["orders"].append({
                     "request_id":request_id,"chain_id":chain_id,"phase":phase,
                     "assignments":len(assignments),"executions":len(executions),
+                    "browser_task_id":attempt_task_id,
                     "automatic_dispatches":automatic,"expected_value":expected,
                     "result_matched":matched})
                 # A repeated order never opens a second chain or a second send.
