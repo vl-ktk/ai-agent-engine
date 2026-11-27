@@ -247,7 +247,7 @@ def main():
     if os.readlink(ROOT / "current") != "releases/" + CORE:
         raise RuntimeError("CORE_CHANGED_HOLD")
     if os.readlink(APP / "current") != "releases/" + \
-            "3ded2e11cb386f363954e88e736761526db977c0":
+            "5f4981211e28ae309f6ed24399ccc15f7e3019f8":
         raise RuntimeError("ADDON_POINTER_HOLD")
     interpreter = APP / "current" / "venv/bin/python"
     version = subprocess.run([str(interpreter), "-I", "-c",
