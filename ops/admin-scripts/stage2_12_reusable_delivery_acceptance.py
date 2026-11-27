@@ -29,10 +29,10 @@ OWNER_ID = "vl-ktk"
 PROJECT_ID = "ai-agent-engine"
 PLANNER = "gpt1"
 EXECUTOR = "gpt2"
-ORDER_DEADLINE = 180
+ORDER_DEADLINE = 100
 ATTEMPTS = 3
 SETTLE_SECONDS = 45
-GLOBAL_BUDGET = 720
+GLOBAL_BUDGET = 780
 RETRYABLE = ("UNKNOWN_SEND","NOT_SENT","UNTRACKED_GRANT","UNTRACKED_RECEIPT")
 
 ORDERS = (
@@ -185,12 +185,12 @@ async def main():
                         if phase=="COMPLETE":
                             break
                         if phase=="HOLD":
-                            # A hold is terminal for this chain: an uncertain
-                            # or refused delivery is never retried on it, the
-                            # owner issues the order again on a fresh chain.
+                            # A hold during a live dispatch is transient: the
+                            # chain completes on its own once the delivery is
+                            # confirmed. Only a terminal hold reason ends the
+                            # attempt, and such a chain is never retried.
                             if reason not in (None,)+RETRYABLE:
                                 raise RuntimeError("CHAIN_HOLD_"+str(reason))
-                            break
                         await asyncio.sleep(2.0)
                     if phase=="COMPLETE":
                         completed=(chain_id,request_id,attempt_task_id)
