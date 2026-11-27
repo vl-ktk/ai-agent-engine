@@ -32,6 +32,15 @@ def register_task_owner_tools(server, store, principals, *, launch_admitted=None
     store._exchange_recovery=recovery
     chain=TaskChain(store,principals)
     store._task_chain=chain
+    if launch_admitted is not None:
+        # A receipt records an attempt to offer an admitted chain, not
+        # authority to deliver it. Commit UNKNOWN before calling the port.
+        with store._transaction():
+            store._db.execute("""CREATE TABLE IF NOT EXISTS ae_chain_offer_receipts (
+                owner_id TEXT NOT NULL, project_id TEXT NOT NULL,
+                chain_id TEXT NOT NULL, outcome TEXT NOT NULL
+                    CHECK(outcome IN ('UNKNOWN','OFFERED')),
+                PRIMARY KEY(owner_id,project_id,chain_id))""")
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
 
@@ -179,15 +188,35 @@ def register_task_owner_tools(server, store, principals, *, launch_admitted=None
                        max_cycles=max_cycles,ttl_seconds=ttl_seconds)
         if launch_admitted is None:
             return state
+        if state["phase"] in ("COMPLETE", "HOLD"):
+            return dict(state, delivery_admission="NOT_OFFERED")
+        scope = (*store._scope, state["chain_id"])
         try:
-            offered = (state["phase"] not in ("COMPLETE", "HOLD")
-                       and invoke(launch_admitted, state["chain_id"]) is True)
-        except ToolError:
-            # Admission is already durable. The hook may have acted before
-            # failing; preserve the identity for read-only status recovery,
-            # without leaking the error or retrying the transport here.
-            return dict(state, delivery_admission="UNKNOWN")
-        return dict(state, delivery_admission="OFFERED" if offered else "NOT_OFFERED")
+            with store._transaction():
+                existing = store._db.execute("""SELECT outcome FROM ae_chain_offer_receipts
+                    WHERE owner_id=? AND project_id=? AND chain_id=?""", scope).fetchone()
+                if existing is not None:
+                    return dict(state, delivery_admission=existing[0])
+                store._db.execute("""INSERT INTO ae_chain_offer_receipts
+                    VALUES(?,?,?,'UNKNOWN')""", scope)
+            offered = invoke(launch_admitted, state["chain_id"])
+            if offered is True:
+                with store._transaction():
+                    store._db.execute("""UPDATE ae_chain_offer_receipts SET outcome='OFFERED'
+                        WHERE owner_id=? AND project_id=? AND chain_id=?""", scope)
+                return dict(state, delivery_admission="OFFERED")
+            if offered is False:
+                # A definite refusal has no external effect; permit an explicit
+                # retry of the same admitted chain if conditions later change.
+                with store._transaction():
+                    store._db.execute("""DELETE FROM ae_chain_offer_receipts
+                        WHERE owner_id=? AND project_id=? AND chain_id=?""", scope)
+                return dict(state, delivery_admission="NOT_OFFERED")
+        except Exception:
+            # Preserve chain identity and UNKNOWN across reconstruction. Never
+            # re-offer an uncertain attempt or leak a private transport error.
+            pass
+        return dict(state, delivery_admission="UNKNOWN")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def task_chain_status(chain_id: str):
