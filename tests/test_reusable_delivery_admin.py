@@ -119,6 +119,8 @@ class ReusableDeliveryAdminTests(unittest.TestCase):
         import os
         previous = os.environ.get("AE_ADMIN_SCRIPT_DIR")
         os.environ["AE_ADMIN_SCRIPT_DIR"] = str(SCRIPTS)
+        previous_source = os.environ.get("AE_ADMIN_SOURCE_DIR")
+        os.environ["AE_ADMIN_SOURCE_DIR"] = str(ROOT)
         try:
             with self.assertRaises(RuntimeError) as caught:
                 exec(compile(probe.CHILD, "composer-probe-child", "exec"),
@@ -129,6 +131,10 @@ class ReusableDeliveryAdminTests(unittest.TestCase):
                 os.environ.pop("AE_ADMIN_SCRIPT_DIR", None)
             else:
                 os.environ["AE_ADMIN_SCRIPT_DIR"] = previous
+            if previous_source is None:
+                os.environ.pop("AE_ADMIN_SOURCE_DIR", None)
+            else:
+                os.environ["AE_ADMIN_SOURCE_DIR"] = previous_source
             if original is None:
                 sys.modules.pop("runpy", None)
             else:

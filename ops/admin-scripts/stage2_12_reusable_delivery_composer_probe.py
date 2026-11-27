@@ -27,7 +27,7 @@ OWNER_ID = "vl-ktk"
 PROJECT_ID = "ai-agent-engine"
 
 CHILD = r'''
-import json, os, re, runpy, sqlite3
+import importlib.util, json, os, runpy, sqlite3
 from contextlib import closing
 from pathlib import Path
 
@@ -35,7 +35,6 @@ STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
 DB = STATE / "tasks.sqlite"
 OWNER = "vl-ktk"
 PROJECT = "ai-agent-engine"
-MARKER = "Поручение владельца AI Agent Engine для"
 
 
 def rows(query, params=()):
@@ -48,72 +47,19 @@ def rows(query, params=()):
         return db.execute(query, params).fetchall()
 
 
-def expression(ids):
-    return """(() => {
-      const IDS = """ + json.dumps(ids) + """;
-      const MARKER = """ + json.dumps(MARKER) + """;
-      const shown = e => !!e && e.getClientRects().length > 0 &&
-        getComputedStyle(e).visibility !== 'hidden';
-      const editors = [...document.querySelectorAll(
-        '[contenteditable="true"][role="textbox"]')].filter(shown);
-      const editor = editors.length === 1 ? editors[0] : null;
-      const editorText = editor ? (editor.innerText || '') : '';
-      const trimmed = editorText.trim();
-      const buttons = [...document.querySelectorAll('button')].filter(shown);
-      const aria = b => (((b.getAttribute('aria-label') || '') + ' ' +
-        (b.getAttribute('data-testid') || '')).toLowerCase());
-      const stop = buttons.filter(b =>
-        /stop generating|остановить генерац/.test(aria(b))).length;
-      const cont = buttons.filter(b =>
-        /continue generating|продолжить генерац/.test(aria(b))).length;
-      const send = buttons.filter(b => /send|отправ/.test(aria(b)));
-      const inEditor = n => !!n.parentElement &&
-        !!n.parentElement.closest('[contenteditable="true"]');
-      const walker = document.createTreeWalker(
-        document.body, NodeFilter.SHOW_TEXT);
-      let n = 0;
-      let transcriptMarker = 0;
-      const transcriptIds = {};
-      const editorIds = {};
-      while (walker && n < 8000) {
-        const node = walker.nextNode();
-        if (!node) break;
-        n++;
-        const value = node.nodeValue || '';
-        if (!value) continue;
-        const inside = inEditor(node);
-        if (!inside && value.includes(MARKER)) transcriptMarker++;
-        for (const id of IDS) {
-          if (!value.includes(id)) continue;
-          if (inside) {
-            if (!(id in editorIds)) editorIds[id] = true;
-          } else if (!(id in transcriptIds)) {
-            transcriptIds[id] = true;
-          }
-        }
-      }
-      return {
-        editor_count: Math.min(99, editors.length),
-        editor_text_length: Math.min(9999, trimmed.length),
-        editor_empty: editor ? trimmed.length === 0 : null,
-        editor_is_our_prompt: editor ? trimmed.startsWith(MARKER) : null,
-        editor_has_task_read: editor ? trimmed.includes('task_read') : null,
-        stop_generating_buttons: Math.min(99, stop),
-        continue_generating_buttons: Math.min(99, cont),
-        send_button_count: Math.min(99, send.length),
-        send_button_enabled: send.some(b => !b.disabled),
-        transcript_marker_nodes: Math.min(99, transcriptMarker),
-        transcript_our_prompt_ids: transcriptIds,
-        editor_our_prompt_ids: editorIds,
-        role_message_count: Math.min(999, document.querySelectorAll(
-          '[data-message-author-role]').length),
-        origin_valid: location.origin === 'https://chatgpt.com',
-        path_is_conversation: /\\/c\\/[0-9a-f-]{32,36}\\/?$/.test(location.pathname)
-      };
-    })()"""
+def residual_module():
+    """The reviewed expression of the shipped recovery code, not a copy."""
+    path = Path(os.environ["AE_ADMIN_SOURCE_DIR"]) / "ai_agent_engine" / \
+        "chatgpt_web_residual_draft.py"
+    spec = importlib.util.spec_from_file_location("ae_residual_draft", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def main():
+    module = residual_module()
+    expression = module.residual_draft_expression()
     helpers = runpy.run_path(str(Path(os.environ["AE_ADMIN_SCRIPT_DIR"]) /
         "web18_verify_browser_session.py"), run_name="web18_cdp_helpers")
     local_pages = helpers["local_pages"]
@@ -125,9 +71,6 @@ def main():
             "ae_chatgpt_routes WHERE owner_id=? AND project_id=? ORDER BY revision DESC",
             (OWNER, PROJECT)):
         routes.setdefault(agent_id, (conversation_id, project_id))
-    recent = [row[0] for row in rows(
-        "SELECT task_id FROM ae_task_assignments WHERE owner_id=? AND project_id=? "
-        "ORDER BY rowid DESC LIMIT 16", (OWNER, PROJECT))]
     pages = local_pages()
     report = {"routes": {}, "targets": 0, "conversation_targets": 0}
     for agent_id, (conversation_id, project_id) in sorted(routes.items()):
@@ -138,24 +81,29 @@ def main():
         url = page.get("url")
         if not isinstance(url, str):
             continue
-        match = re.search(r"/c/([0-9a-f-]{32,36})", url)
-        if not match:
-            continue
-        conversation_id = match.group(1)
         agent_id = next((key for key, value in routes.items()
-                         if value[0] == conversation_id), None)
+                         if "/c/" + value[0] in url), None)
         if agent_id is None:
             continue
         target = safe_target(page)
         if target is None:
             continue
         report["conversation_targets"] += 1
-        facts = evaluate(target, expression(recent))
+        facts = evaluate(target, expression)
+        if type(facts) is not dict:
+            raise RuntimeError("RESIDUAL_FACTS_UNVERIFIED")
+        facts = {key: value for key, value in facts.items()
+                 if key in ("editor_count", "draft_starts_with_prefix",
+                            "draft_has_middle", "draft_ends_with_tail",
+                            "draft_task_id", "draft_length", "generating",
+                            "transcript_has_task_id", "transcript_scanned",
+                            "transcript_editor_only", "origin_valid")}
         facts["agent_id"] = agent_id
-        facts["route_matches"] = True
         seen[agent_id] = facts
     report["composers"] = seen
     report["probe_only"] = True
+    from hashlib import sha256
+    report["expression_sha256"] = sha256(expression.encode("utf-8")).hexdigest()
     print("COMPOSER_PROBE " + json.dumps(report, sort_keys=True, ensure_ascii=False))
 main()
 '''
@@ -183,7 +131,8 @@ def main():
         raise RuntimeError("BROWSER_SERVICE_HOLD")
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
            "HOME": str(STATE), "AE_REQUEST_ID": request,
-           "AE_ADMIN_SCRIPT_DIR": str(Path(__file__).resolve().parent)}
+           "AE_ADMIN_SCRIPT_DIR": str(Path(__file__).resolve().parent),
+           "AE_ADMIN_SOURCE_DIR": str(Path(__file__).resolve().parents[2])}
     result = subprocess.run(["/usr/bin/python3", "-I", "-c", CHILD], env=env,
         capture_output=True, timeout=300)
     (Path(os.environ["AE_EVIDENCE"]) / "composer-probe-stderr").write_bytes(

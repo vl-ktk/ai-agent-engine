@@ -19,7 +19,7 @@ import subprocess
 import time
 
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
-VERSION = "0.3.72a0"
+VERSION = "0.3.73a0"
 ROOT = Path("/opt/ai-agent-engine")
 APP = ROOT / "web18-mcp"
 STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
@@ -110,6 +110,8 @@ async def main():
     owner_token=private_file(STATE/"owner-token").decode("ascii").strip()
     headers={"Authorization":"Bearer "+owner_token}
     report=REPORT
+    report["addon_release"]=os.environ.get("AE_REUSABLE_ADDON")
+    report["version"]=os.environ.get("AE_REUSABLE_VERSION")
     async with httpx.AsyncClient(headers=headers, timeout=180) as http:
         async with Client(streamable_http_client(ORIGIN+"/mcp", http_client=http)) as client:
             async def call(name,/,**arguments):
@@ -311,15 +313,28 @@ def main():
         raise RuntimeError("OWNER_ADMIN_REQUEST_REQUIRED")
     if os.readlink(ROOT / "current") != "releases/" + CORE:
         raise RuntimeError("CORE_CHANGED_HOLD")
-    if os.readlink(APP / "current") != "releases/" + \
-            "5f4981211e28ae309f6ed24399ccc15f7e3019f8":
+    addon = os.readlink(APP / "current")
+    if not re.fullmatch(r"releases/[0-9a-f]{40}", addon):
         raise RuntimeError("ADDON_POINTER_HOLD")
     interpreter = APP / "current" / "venv/bin/python"
-    version = subprocess.run([str(interpreter), "-I", "-c",
-        "from importlib.metadata import version; print(version('ai-agent-engine'))"],
+    facts = subprocess.run([str(interpreter), "-I", "-c",
+        "import importlib.util, json; "
+        "from importlib.metadata import version; "
+        "print(json.dumps({'version': version('ai-agent-engine'), "
+        "'reusable': importlib.util.find_spec("
+        "'ai_agent_engine.reusable_chain_delivery') is not None, "
+        "'residual': importlib.util.find_spec("
+        "'ai_agent_engine.chatgpt_web_residual_draft') is not None}))"],
         capture_output=True, timeout=60, check=True).stdout.decode().strip()
-    if version != VERSION:
+    try:
+        installed = json.loads(facts)
+    except ValueError:
+        raise RuntimeError("ADDON_VERSION_HOLD") from None
+    if (installed.get("version") != VERSION
+            or not installed.get("reusable")
+            or not installed.get("residual")):
         raise RuntimeError("ADDON_VERSION_HOLD")
+    addon_release = addon.split("/", 1)[1]
     unit = subprocess.run(["/usr/bin/systemctl", "show", UNIT, "--no-pager",
         "--property=ActiveState", "--property=User"],
         capture_output=True, text=True, timeout=20, check=True).stdout
@@ -348,7 +363,9 @@ def main():
            "AE_REUSABLE_DEADLINE": str(ORDER_DEADLINE),
            "AE_REUSABLE_ATTEMPTS": str(ATTEMPTS),
            "AE_REUSABLE_SETTLE": str(SETTLE_SECONDS),
-           "AE_REUSABLE_BUDGET": str(GLOBAL_BUDGET)}
+           "AE_REUSABLE_BUDGET": str(GLOBAL_BUDGET),
+           "AE_REUSABLE_ADDON": addon_release,
+           "AE_REUSABLE_VERSION": VERSION}
     evidence = Path(os.environ["AE_EVIDENCE"])
     stderr_path = evidence / "reusable-child-stderr"
     receipt_line = None

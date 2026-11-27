@@ -12,6 +12,10 @@ from .chatgpt_web_route_capture import (
     PinnedProjectChat, observe_selected_successor, _conversation_id,
     BrowserRouteCaptureHold,
 )
+from .chatgpt_web_residual_draft import (
+    CLEAR_RESIDUAL_DRAFT, decide_residual_draft, dispatch_prompt,
+    inspect_residual_draft,
+)
 from .chatgpt_web_send_only import SendStatus
 from .task_capability_dispatch import ActivationReceipt, ActivationRequest
 
@@ -81,6 +85,46 @@ class LeasedCapabilityPort:
                 or not compare_digest(row[3], sha256(grant.token.encode("ascii")).digest())):
             raise BrowserHold("DISPATCH_GRANT_CHANGED")
 
+    def _known_assignment(self, task_id, agent_id):
+        """The task id must be an assignment of this scope for this agent."""
+        if type(task_id) is not str or not task_id or type(agent_id) is not str:
+            return False
+        try:
+            assignment = self._store._assignment(task_id)
+        except Exception:
+            return False
+        return bool(assignment and assignment[0] == agent_id
+                    and assignment[2] == "task")
+
+    def _recover_residual_draft(self, request):
+        """Remove our own provably undelivered residual draft.
+
+        An uncertain delivery is never sent again. Only the exact dispatch
+        prompt of this engine whose task provably never reached the chat may
+        be cleared from the composer; any other content of the owner is left
+        untouched and the dispatch holds.
+        """
+        route = request.route
+        _, page, _ = self._browser._current()
+        facts = inspect_residual_draft(page)
+        if facts["editor_count"] == 0 or facts["draft_length"] == 0:
+            # An empty composer is the normal case: nothing to recover.
+            return None
+        decision = decide_residual_draft(
+            ours=facts["ours"],
+            task_id=facts["draft_task_id"],
+            known_task=self._known_assignment(facts["draft_task_id"],
+                                              route.agent_id),
+            transcript_has_task_id=facts["transcript_has_task_id"],
+            transcript_scanned=facts["transcript_scanned"],
+            generating=facts["generating"])
+        if decision != CLEAR_RESIDUAL_DRAFT:
+            raise BrowserHold("DISPATCH_RESIDUAL_DRAFT_" + decision)
+        with self._store._lock:
+            self._check_grant(request)
+        self._browser.fill("textbox", "Ask ChatGPT", "")
+        return decision
+
     def activate(self, request):
         if type(request) is not ActivationRequest:
             raise BrowserHold("UNTRUSTED_DISPATCH_REQUEST")
@@ -98,18 +142,11 @@ class LeasedCapabilityPort:
                 raise BrowserHold("DISPATCH_ROUTE_UNAVAILABLE")
             browser.select_tab(matches[0])
             self._route_verified(route)
+            self._recover_residual_draft(request)
             self._composer()
             with self._store._lock:
                 self._check_grant(request)
-            prompt = (
-                f"Поручение владельца AI Agent Engine для {route.agent_id.upper()}. "
-                "Используй именно подключённый AI Agent Engine Workers. "
-                f"Вызови task_read с task_id {grant.task_id} и capability {grant.token}. "
-                "Выполни полученное задание и вызови task_submit с тем же task_id "
-                "и capability, kind=result или error, body в формате из задания. "
-                "Не повторяй временный ключ в ответе. Никаких других действий. "
-                "Если инструмент недоступен, сообщи об этом без имитации результата."
-            )
+            prompt = dispatch_prompt(route.agent_id, grant.task_id, grant.token)
             # Once fill starts, an uncertain outcome includes a residual draft.
             # Never clear, re-fill or re-send it automatically.
             status = SendStatus.UNKNOWN_SEND

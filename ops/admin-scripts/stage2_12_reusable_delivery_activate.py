@@ -16,8 +16,8 @@ import stat
 import tempfile
 
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
-VERSION = "0.3.72a0"
-OLD = "3ded2e11cb386f363954e88e736761526db977c0"
+VERSION = "0.3.73a0"
+OLD = "5f4981211e28ae309f6ed24399ccc15f7e3019f8"
 ROOT = Path("/opt/ai-agent-engine")
 APP = ROOT / "web18-mcp"
 STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
@@ -55,11 +55,15 @@ def load_receipt(path, *, old, core, version, uid=0):
 
 
 def desired_unit(raw, exec_line, approval_flag):
-    """Replace the per-chain approval path with the reusable host opt-in."""
+    """Keep the reusable opt-in on the reviewed command line."""
     text = raw.decode("utf-8")
     lines = text.splitlines()
-    need([s for s in lines if s.startswith("ExecStart=")]
-         == [exec_line + approval_flag], "UNIT_DRIFT")
+    current = [s for s in lines if s.startswith("ExecStart=")]
+    need(current in ([exec_line + approval_flag], [exec_line + REUSABLE_FLAG]),
+         "UNIT_DRIFT")
+    if current == [exec_line + REUSABLE_FLAG]:
+        # The reusable opt-in is already in place; nothing may be rewritten.
+        return raw
     needle = (exec_line + approval_flag + "\n").encode()
     need(raw.count(needle) == 1, "UNIT_LINE_HOLD")
     return raw.replace(needle, (exec_line + REUSABLE_FLAG + "\n").encode(), 1)
@@ -112,7 +116,8 @@ def main():
     raw = auth.unit_bytes(auth.UNIT_PATH)
     exec_line = auth.AUTH_EXEC + worker.FLAG
     need([s for s in raw.decode().splitlines() if s.startswith("ExecStart=")]
-         == [exec_line + delivery.APPROVAL_FLAG], "WORKER_UNIT_HOLD")
+         in ([exec_line + delivery.APPROVAL_FLAG], [exec_line + REUSABLE_FLAG]),
+         "WORKER_UNIT_HOLD")
     desired = desired_unit(raw, exec_line, delivery.APPROVAL_FLAG)
     configs = {p: read(p) for p in (STATE / "config.json",
               STATE / "tunnel/config.yaml", STATE / "tunnel-gpt1/config.yaml",
@@ -192,9 +197,14 @@ def main():
         "from importlib.metadata import version; "
         "from ai_agent_engine.reusable_chain_delivery import "
         "ReusableChainDeliveryHost; "
+        "from ai_agent_engine.chatgpt_web_residual_draft import "
+        "decide_residual_draft, dispatch_prompt, inspect_residual_draft; "
         "from ai_agent_engine.task_connector_http import TaskConnectorRouter; "
         "assert callable(ReusableChainDeliveryHost.launch); "
         "assert callable(TaskConnectorRouter.offer_delivery); "
+        "assert callable(decide_residual_draft); "
+        "assert callable(dispatch_prompt); "
+        "assert callable(inspect_residual_draft); "
         "print(version('ai-agent-engine'))"], timeout=40)
     need(result.strip().decode() == VERSION, "STAGED_VERSION_HOLD")
     base.compare_main()
@@ -203,7 +213,8 @@ def main():
         if target == new:
             base.compare_main()
             need(current() == old, "ADDON_DRIFT")
-            replace_unit(auth, auth.UNIT_PATH, raw, desired)
+            if desired != raw:
+                replace_unit(auth, auth.UNIT_PATH, raw, desired)
             ctl("daemon-reload")
             rollout.swap(target)
         else:

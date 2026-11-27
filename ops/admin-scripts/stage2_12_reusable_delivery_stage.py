@@ -16,8 +16,8 @@ import time
 import urllib.error
 
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
-OLD = "3ded2e11cb386f363954e88e736761526db977c0"
-VERSION = "0.3.72a0"
+OLD = "5f4981211e28ae309f6ed24399ccc15f7e3019f8"
+VERSION = "0.3.73a0"
 ROOT = Path("/opt/ai-agent-engine")
 APP = ROOT / "web18-mcp"
 STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
@@ -80,8 +80,11 @@ def main():
     need(all(before[u] for u in (*worker.KEEP[:3], worker.UNIT, *worker.TUNNELS)),
          "BASELINE_SERVICE_HOLD")
     raw = auth.unit_bytes(auth.UNIT_PATH)
-    need([s for s in raw.decode().splitlines() if s.startswith("ExecStart=")]
-         == [auth.AUTH_EXEC + worker.FLAG + delivery.APPROVAL_FLAG],
+    reusable = helper("stage2_12_reusable_delivery_activate")
+    exec_lines = [s for s in raw.decode().splitlines()
+                  if s.startswith("ExecStart=")]
+    need(exec_lines in ([auth.AUTH_EXEC + worker.FLAG + delivery.APPROVAL_FLAG],
+                        [auth.AUTH_EXEC + worker.FLAG + reusable.REUSABLE_FLAG]),
          "WORKER_UNIT_HOLD")
     configs = {p: read(p) for p in (STATE / "config.json",
               STATE / "tunnel/config.yaml", STATE / "tunnel-gpt1/config.yaml",
@@ -116,6 +119,8 @@ def main():
         "from importlib.metadata import version; "
         "from ai_agent_engine.reusable_chain_delivery import "
         "ReusableChainDeliveryHost; "
+        "from ai_agent_engine.chatgpt_web_residual_draft import "
+        "decide_residual_draft, dispatch_prompt, inspect_residual_draft; "
         "from ai_agent_engine.task_connector_http import TaskConnectorRouter; "
         "from ai_agent_engine.task_capability_owner_mcp import "
         "register_task_owner_tools; "
@@ -125,6 +130,9 @@ def main():
         "assert callable(TaskConnectorRouter.offer_delivery); "
         "assert callable(AsyncChainDeliveryCoordinator.run_ready_async); "
         "assert callable(bind_scoped_browser_chain); "
+        "assert callable(decide_residual_draft); "
+        "assert callable(dispatch_prompt); "
+        "assert callable(inspect_residual_draft); "
         "print(version('ai-agent-engine'))"], timeout=40)
     need(out.strip().decode() == VERSION, "STAGED_VERSION_HOLD")
     checked_main(base, "AFTER_INSTALL")

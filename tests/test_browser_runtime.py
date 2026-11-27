@@ -242,6 +242,16 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             def aria_snapshot(self,timeout=None):
                 return '- textbox "Ask ChatGPT":\n  - paragraph'+(
                     ": "+text["value"]+'\n- button "Send"' if text["value"] else "")
+        # The residual draft inspection reads the composer of the ordinary
+        # chat; the empty composer is the normal case.
+        def evaluate(_expression):
+            return {"editor_count": 1, "draft_starts_with_prefix": False,
+                    "draft_has_middle": False, "draft_ends_with_tail": False,
+                    "draft_task_id": None, "draft_length": 0,
+                    "generating": False, "transcript_has_task_id": False,
+                    "transcript_scanned": 0, "transcript_editor_only": False,
+                    "origin_valid": True}
+        target.evaluate = evaluate
         self_test = self
         original_locator = target.locator
         target.locator = lambda selector: Body() if selector=="body" else original_locator(selector)
