@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "214d3af9d0f745079aad190987b3026e",
+  "source_sha": "bc27608a324af253dcb3f778dc4c54e6bf058c2e",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_14_dispatcher_backup.py",
+  "script_sha256": "1d030a1776d4fc7bda79155505055b8b3acf868c006c0618433df8c54fc3a051"
+}
