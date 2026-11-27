@@ -194,5 +194,29 @@ class ReusableDeliveryAdminTests(unittest.TestCase):
             self.assertEqual(sorted(used - defined), [], name)
 
 
+    def test_a_stale_staging_receipt_is_removed_but_a_pending_one_holds(self):
+        stage = load("stage2_12_reusable_delivery_stage")
+        active = "5f4981211e28ae309f6ed24399ccc15f7e3019f8"
+        stale = {"source": active, "version": "0.3.72a0", "old": "x" * 40,
+                 "core": "y" * 40}
+        self.assertEqual(
+            stage.receipt_state(stale, current_release=active,
+                                version=stage.VERSION), "STALE")
+        self.assertEqual(
+            stage.receipt_state(stale, current_release="z" * 40,
+                                version=stage.VERSION), "HOLD")
+        self.assertEqual(
+            stage.receipt_state(dict(stale, version=stage.VERSION),
+                                current_release=active,
+                                version=stage.VERSION), "HOLD")
+        self.assertEqual(
+            stage.receipt_state({"source": active}, current_release=active,
+                                version=stage.VERSION), "HOLD")
+        self.assertEqual(
+            stage.receipt_state(dict(stale, source="not-a-sha"),
+                                current_release=active,
+                                version=stage.VERSION), "HOLD")
+
+
 if __name__ == "__main__":
     unittest.main()

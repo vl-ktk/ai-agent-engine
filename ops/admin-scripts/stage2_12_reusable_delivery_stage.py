@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import time
 import urllib.error
 
@@ -58,6 +59,27 @@ def checked_main(base, phase):
             if not transient or attempt == 3:
                 raise
             time.sleep(attempt * 2)
+
+
+def receipt_state(receipt, *, current_release, version):
+    """Classify a staging receipt left on the host.
+
+    A receipt of an older release that is already the active addon is a stale
+    marker of a finished staging: it is removed so that the new release can
+    be staged. Any other receipt holds, so that a pending activation of a
+    reviewed release is never lost.
+    """
+    if (type(receipt) is not dict
+            or set(receipt) != {"source", "version", "old", "core"}
+            or type(receipt["version"]) is not str
+            or type(receipt["source"]) is not str
+            or not re.fullmatch("[0-9a-f]{40}", receipt["source"])):
+        return "HOLD"
+    if receipt["version"] == version:
+        return "HOLD"
+    if receipt["source"] == current_release:
+        return "STALE"
+    return "HOLD"
 
 
 def main():
@@ -109,7 +131,25 @@ def main():
     checked_main(base, "PRECHECK")
     verify_live()
     print("REUSABLE_STAGE_CHECK LIVE_BASELINE_PASS", flush=True)
-    need(not RECEIPT.exists() and not RECEIPT.is_symlink(), "STAGE_RECEIPT_EXISTS")
+    if RECEIPT.exists() or RECEIPT.is_symlink():
+        # A staging receipt of a release that is already active is a stale
+        # marker of a finished staging and may be removed. Any other receipt
+        # holds, so a pending activation is never lost.
+        stale = None
+        if RECEIPT.is_symlink():
+            need(False, "STAGE_RECEIPT_EXISTS")
+        fd = os.open(RECEIPT, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            info = os.fstat(f.fileno())
+            need(stat.S_ISREG(info.st_mode) and info.st_uid == 0
+                 and stat.S_IMODE(info.st_mode) == 0o600
+                 and info.st_size <= 1024, "STAGE_RECEIPT_EXISTS")
+            stale = json.load(f)
+        current_release = os.readlink(APP / "current").split("/", 1)[1]
+        need(receipt_state(stale, current_release=current_release,
+                           version=VERSION) == "STALE", "STAGE_RECEIPT_EXISTS")
+        RECEIPT.unlink()
+        print("REUSABLE_STAGE_CHECK STALE_RECEIPT_REMOVED", flush=True)
     checked_main(base, "BEFORE_INSTALL")
     staged = base.stage_new_release(source)
     print("REUSABLE_STAGE_CHECK WHEEL_INSTALLED", flush=True)
