@@ -84,16 +84,16 @@ class AutonomousDeliveryAdminTests(unittest.TestCase):
         for forbidden in ("print(token", "print(capability", "print(grant"):
             self.assertNotIn(forbidden, acceptance.CHILD)
 
-    def test_acceptance_starts_the_existing_browser_transport(self):
+    def test_acceptance_uses_the_project_browser_health_check(self):
         acceptance = load("stage2_12_autonomous_delivery_acceptance")
-        self.assertEqual(acceptance.CHROMIUM, "ae-web18-chromium.service")
         self.assertTrue(callable(acceptance.ensure_browser_transport))
-        self.assertTrue(callable(acceptance.cdp_ready))
         source = (SCRIPTS / "stage2_12_autonomous_delivery_acceptance.py").read_text(
             encoding="utf-8")
-        self.assertIn("def ensure_browser_transport", source)
-        self.assertIn('"start", CHROMIUM', source)
-        self.assertIn("cdp_ready", source)
+        # The acceptance reuses the canonical project CDP check and never
+        # starts a second browser session of its own.
+        self.assertIn("web18_chromium_recovery_readonly", source)
+        self.assertIn("cdp_status", source)
+        self.assertNotIn('"start", CHROMIUM', source)
 
     def test_activation_does_not_require_the_browser_service(self):
         source = (SCRIPTS / "stage2_12_autonomous_delivery_activate.py").read_text(

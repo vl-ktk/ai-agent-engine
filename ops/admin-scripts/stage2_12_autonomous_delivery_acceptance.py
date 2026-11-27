@@ -194,34 +194,28 @@ asyncio.run(main())
 '''
 
 
-def unit_active(unit):
-    return subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", unit],
-        capture_output=True, timeout=20).returncode == 0
-
-
-def cdp_ready():
-    """Only a boolean: the private browser must answer on its loopback port."""
-    import socket
-    try:
-        with socket.create_connection(("127.0.0.1", 9222), timeout=3) as conn:
-            conn.sendall(b"GET /json/version HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
-            return b"200" in conn.recv(64)
-    except OSError:
-        return False
+def helper(name):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        name, Path(__file__).with_name(name + ".py"))
+    obj = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(obj)
+    return obj
 
 
 def ensure_browser_transport():
-    """Start the existing private browser service and wait for its CDP port.
+    """The private browser must answer on its loopback CDP port.
 
-    The browser is the transport of the delivery, not a new capability: the
-    same reviewed service, profile, port and owner identity are reused.
+    The browser is the delivery transport, not a new capability: the same
+    reviewed profile, port and owner identity are reused. The canonical
+    project check is used, so the acceptance never invents its own notion
+    of a healthy browser and never starts a second browser session.
     """
-    if not unit_active(CHROMIUM):
-        subprocess.run(["/usr/bin/systemctl", "start", CHROMIUM],
-                       capture_output=True, timeout=120, check=True)
-    deadline = time.time() + 120
+    diagnosis = helper("web18_chromium_recovery_readonly")
+    deadline = time.time() + 90
     while time.time() < deadline:
-        if unit_active(CHROMIUM) and cdp_ready():
+        status = diagnosis.cdp_status()
+        if status.get("tcp_9222_reachable") and status.get("cdp_http_200"):
             return
         time.sleep(3)
     raise RuntimeError("BROWSER_TRANSPORT_HOLD")
