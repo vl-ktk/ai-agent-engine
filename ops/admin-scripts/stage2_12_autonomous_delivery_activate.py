@@ -114,7 +114,8 @@ def main():
               STATE / "tunnel/config.yaml", STATE / "tunnel-gpt1/config.yaml",
               worker.CONFIG)}
     routes = rollout.fingerprint()
-    before = {u: base.system_active(u) for u in worker.KEEP}
+    services = (*worker.KEEP, worker.UNIT, *worker.TUNNELS)
+    before = {u: base.system_active(u) for u in services}
     # The browser transport is not a deployment precondition for the addon
     # swap: the owner browser task starts it when a delivery needs it.
     need(all(before[u] for u in (*worker.KEEP[:3], worker.UNIT, *worker.TUNNELS)),
@@ -227,7 +228,13 @@ if __name__ == "__main__":
         main()
     except Exception as exc:
         code = str(exc)
-        print("AUTONOMOUS_DELIVERY_ACTIVATE HOLD_" + (
-            code if re.fullmatch("[A-Z0-9_]{1,120}", code) else type(exc).__name__),
-            flush=True)
+        if re.fullmatch("[A-Z0-9_]{1,120}", code):
+            print("AUTONOMOUS_DELIVERY_ACTIVATE HOLD_" + code, flush=True)
+        elif isinstance(exc, KeyError) and re.fullmatch("[A-Za-z0-9_.:-]{1,80}", str(exc)):
+            # A missing dictionary key is a fixed structural defect, never data.
+            print("AUTONOMOUS_DELIVERY_ACTIVATE HOLD_MISSING_KEY_" +
+                  str(exc).strip("'"), flush=True)
+        else:
+            print("AUTONOMOUS_DELIVERY_ACTIVATE HOLD_" + type(exc).__name__,
+                  flush=True)
         raise SystemExit(1) from None
