@@ -5,6 +5,7 @@ No new browser connection, tab creation, public endpoint, provider permission
 changes, or transcript export. A native confirmation or uncertain UI is not
 an authorization to continue.
 """
+import json
 from hashlib import sha256
 from hmac import compare_digest
 import re
@@ -130,6 +131,28 @@ class LeasedCapabilityPort:
             self._check_grant(request)
         return True
 
+    def _snapshot_signature(self):
+        """A sanitized shape of the composer snapshot for the owner log."""
+        try:
+            snapshot = self._browser.snapshot()
+        except Exception:
+            return {"snapshot": "UNAVAILABLE"}
+        lines = str(snapshot.get("untrusted_accessibility", "")).splitlines()
+        editors = [i for i, line in enumerate(lines)
+                   if line.strip().rstrip(":") == '- textbox "Ask ChatGPT"']
+        signature = {"truncated": bool(snapshot.get("truncated")),
+                     "host_ok": snapshot.get("host") == "chatgpt.com",
+                     "lines": len(lines), "editors": len(editors),
+                     "send_buttons": sum(
+                         1 for line in lines
+                         if line.strip().rstrip(":") == '- button "Send"')}
+        if len(editors) == 1:
+            index = editors[0]
+            following = lines[index + 1].strip() if index + 1 < len(lines) else ""
+            signature["following_kind"] = following.split(":")[0].strip()[:40]
+            signature["following_length"] = len(following)
+        return signature
+
     def activate(self, request):
         if type(request) is not ActivationRequest:
             raise BrowserHold("UNTRUSTED_DISPATCH_REQUEST")
@@ -147,8 +170,11 @@ class LeasedCapabilityPort:
                 raise BrowserHold("DISPATCH_ROUTE_UNAVAILABLE")
             browser.select_tab(matches[0])
             self._route_verified(route)
+            print("AE_DISPATCH_STEP ROUTE_VERIFIED", flush=True)
             residual = self._recover_residual_draft(request)
+            print("AE_DISPATCH_STEP RESIDUAL_CHECKED", flush=True)
             self._composer(residual=residual)
+            print("AE_DISPATCH_STEP COMPOSER_EMPTY", flush=True)
             with self._store._lock:
                 self._check_grant(request)
             prompt = dispatch_prompt(route.agent_id, grant.task_id, grant.token)
@@ -156,18 +182,27 @@ class LeasedCapabilityPort:
             # Never clear, re-fill or re-send it automatically.
             status = SendStatus.UNKNOWN_SEND
             browser.fill("textbox","Ask ChatGPT",prompt)
+            print("AE_DISPATCH_STEP FILLED", flush=True)
             self._route_verified(route)
+            print("AE_DISPATCH_STEP ROUTE_VERIFIED_AFTER_FILL", flush=True)
             self._composer(expected=prompt)
+            print("AE_DISPATCH_STEP COMPOSER_VERIFIED", flush=True)
             self._tools._assert_running()
             with self._store._lock:
                 self._check_grant(request)
                 self._route_verified(route)
                 if browser.click("button","Send")["status"] == "CLICK_ATTEMPTED":
                     status = SendStatus.SUBMITTED
+            print("AE_DISPATCH_STEP CLICKED", flush=True)
         except Exception as exc:
             # Sanitized receipt; no error text, page URL or capability. Only
             # the internal code of the hold is logged for the owner.
             code = getattr(exc, "code", None)
             if type(code) is str and re.fullmatch("[A-Z0-9_]{1,60}", code):
                 print("AE_DISPATCH_HOLD " + code, flush=True)
+            else:
+                kind = type(exc).__name__.upper()[:40]
+                print("AE_DISPATCH_HOLD EXCEPTION_" + kind, flush=True)
+            print("AE_DISPATCH_SIGNATURE " + json.dumps(
+                self._snapshot_signature(), sort_keys=True), flush=True)
         return ActivationReceipt(attempt,status)
