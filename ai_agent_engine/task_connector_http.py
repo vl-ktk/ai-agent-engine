@@ -29,11 +29,20 @@ def validate_worker_token(token, *, other_tokens):
 
 class TaskConnectorRouter:
     """Exact worker path; a worker credential can never reach legacy tools."""
-    def __init__(self, legacy_app, worker_app, *, worker_token, other_tokens, recovery=None):
+    def __init__(self, legacy_app, worker_app, *, worker_token, other_tokens, recovery=None,
+                 delivery=None):
         validate_worker_token(worker_token, other_tokens=other_tokens)
         self._legacy = legacy_app
         self._worker = worker_app
         self._recovery = recovery
+        # Only trusted host composition may supply an already-authorized
+        # coordinator. A worker result is a wake signal, never authority.
+        if delivery is not None:
+            from .task_chain_delivery import AsyncChainDeliveryCoordinator
+            if (type(delivery) is not AsyncChainDeliveryCoordinator
+                    or recovery is None or delivery.chain.store is not recovery.store):
+                raise ValueError("CHAIN_DELIVERY_HOST_REQUIRED")
+        self._delivery = delivery
         self._digest = hashlib.sha256(("Bearer "+worker_token).encode("ascii")).digest()
 
     def _worker_auth(self, scope):
@@ -77,8 +86,9 @@ class TaskConnectorRouter:
                         await consumer
 
     async def _consume_internal(self):
-        # Same event-loop thread and SQLite writer. No external transport,
-        # no blocking browser calls. Periodic read also recovers lost hints.
+        # Same event-loop thread and SQLite writer. Periodic durable reads
+        # recover lost hints. External delivery is opt-in from the host;
+        # absent an independently authorized coordinator this is internal only.
         recovery = self._recovery
         signal = recovery.store.result_ready
         ticks = 0
@@ -92,6 +102,15 @@ class TaskConnectorRouter:
                         chain.reconcile_internal()
                 except Exception:
                     logging.getLogger(__name__).warning("EXCHANGE_INTERNAL_RECONCILE_HOLD")
+                if self._delivery is not None:
+                    try:
+                        state = await self._delivery.run_ready_async()
+                        if state["phase"] in ("HOLD", "COMPLETE"):
+                            self._delivery = None
+                    except Exception:
+                        # An uncertain call must never be automatically retried.
+                        self._delivery = None
+                        logging.getLogger(__name__).warning("CHAIN_DELIVERY_HOST_HOLD")
                 ticks = 20
             ticks -= 1
             await asyncio.sleep(0.25)
@@ -103,10 +122,11 @@ def build_task_store(runtime):
     return TaskCapabilityStore(bus)
 
 
-def attach_task_connector(store, legacy_app, *, worker_token, other_tokens):
+def attach_task_connector(store, legacy_app, *, worker_token, other_tokens,
+                          delivery=None):
     validate_worker_token(worker_token,other_tokens=other_tokens)
     worker=create_task_capability_mcp(store).streamable_http_app(
         stateless_http=True,json_response=True)
     return TaskConnectorRouter(legacy_app,worker,worker_token=worker_token,
                                other_tokens=other_tokens,
-                               recovery=getattr(store,"_exchange_recovery",None))
+                               recovery=getattr(store,"_exchange_recovery",None), delivery=delivery)
