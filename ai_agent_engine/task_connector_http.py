@@ -51,6 +51,31 @@ class TaskConnectorRouter:
         self._delivery_binding = delivery_binding
         self._digest = hashlib.sha256(("Bearer "+worker_token).encode("ascii")).digest()
 
+    def offer_delivery(self, delivery):
+        """Accept one independently authorized coordinator from trusted host code.
+
+        This in-process API is not an MCP/HTTP operation. It cannot create or
+        extend any transport permission. The existing file-bound browser path
+        is exclusive and unchanged. Only the same SQLite writer and registered
+        chain runtime can supply a coordinator; its policy is still checked by
+        the coordinator for every dispatch.
+        """
+        from .task_chain_delivery import AsyncChainDeliveryCoordinator
+        if (type(delivery) is not AsyncChainDeliveryCoordinator
+                or self._recovery is None
+                or delivery.chain.store is not self._recovery.store
+                or delivery.chain is not getattr(self._recovery.store, "_task_chain", None)
+                or self._delivery_binding is not None):
+            raise ValueError("CHAIN_DELIVERY_HOST_REQUIRED")
+        if self._delivery is not None:
+            return False
+        state = delivery._inspect()
+        if state["phase"] in ("COMPLETE", "HOLD") or delivery._pending_intent(state):
+            return False
+        self._delivery = delivery
+        self._recovery.store.result_ready.set()
+        return True
+
     def _worker_auth(self, scope):
         auth = [v for k,v in scope.get("headers",[]) if k.lower()==b"authorization"]
         return (len(auth)==1 and type(auth[0]) is bytes and len(auth[0])<=263
