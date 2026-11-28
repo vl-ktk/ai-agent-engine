@@ -105,6 +105,10 @@ class CapabilityDispatcher:
         """
         return self._dispatch(approval, expected_generation=0)
 
+    def dispatch_checkpointed(self, approval):
+        """Owner-selected route only: recover a reviewed, unchanged revoked grant."""
+        return self._dispatch(approval, expected_generation=None)
+
     def _dispatch(self, approval, *, expected_generation):
         """Trusted internal recovery may renew an explicitly revoked manual grant.
 
@@ -112,7 +116,8 @@ class CapabilityDispatcher:
         must verify the approved checkpoint and successor before recovery.
         """
         self._validate(approval)
-        if type(expected_generation) is not int or expected_generation < 0:
+        if (expected_generation is not None and
+                (type(expected_generation) is not int or expected_generation < 0)):
             raise DispatchHold("INVALID_DISPATCH_APPROVAL")
         store = self._store
         task_id = approval.task_id
@@ -131,6 +136,14 @@ class CapabilityDispatcher:
                     or assignment[5] <= store._now()):
                 raise DispatchHold("ASSIGNMENT_DENIED")
             previous = store._row(task_id)
+            if expected_generation is None:
+                if previous is None:
+                    expected_generation = 0
+                else:
+                    expected_generation = store._revoked_checkpoint_generation(
+                        task_id,previous,assignment,approval.route_revision)
+                    if expected_generation is None:
+                        raise DispatchHold("GRANT_ALREADY_ISSUED")
             if expected_generation == 0:
                 if previous is not None:
                     raise DispatchHold("GRANT_ALREADY_ISSUED")
