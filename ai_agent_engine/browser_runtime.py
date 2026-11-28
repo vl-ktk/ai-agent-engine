@@ -598,6 +598,74 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None,
         register_task_owner_tools(server, task_capability_store, principals,
                                   launch_admitted=chain_launch)
 
+        from .chatgpt_web_routes import ChatGPTProjectRouteRegistry, ChatRouteHold
+        from .chatgpt_web_send_host import SendOnlyHost, SendHostHold
+        from .chatgpt_web_send_recovery import SendRecovery
+        from .chatgpt_web_send_checkpoint import SendCheckpointStore, CheckpointHold
+        from .chatgpt_web_send_routing import SendRoutingHold
+        from .chatgpt_web_send_journal import SendJournalHold
+        from .chatgpt_web_return_delivery import ReturnDeliveryHold
+        from mcp.types import ToolAnnotations
+
+        def checkpoint_store(agent_id):
+            principal = principals.get(agent_id)
+            if principal is None:
+                raise CheckpointHold("CHECKPOINT_SCOPE_DENIED")
+            row = bus._db.execute(
+                """SELECT chatgpt_project_id FROM ae_chatgpt_routes
+                   WHERE owner_id=? AND project_id=? AND agent_id=?
+                   ORDER BY revision DESC LIMIT 1""",
+                (bus.owner_id, bus.project_id, agent_id)).fetchone()
+            if row is None:
+                raise CheckpointHold("REGISTERED_ROUTE_UNAVAILABLE")
+            routes = ChatGPTProjectRouteRegistry(
+                bus._db, bus._lock, owner_id=bus.owner_id,
+                project_id=bus.project_id, chatgpt_project_id=row[0],
+                allowed_agents=frozenset(principals))
+            def unavailable_send(_request):
+                raise SendHostHold("CHECKPOINT_SEND_UNAVAILABLE")
+            return SendCheckpointStore(SendRecovery(
+                SendOnlyHost(bus, routes, principals, unavailable_send))), principal
+
+        def checkpoint_call(agent_id, action, **kwargs):
+            try:
+                with bus._lock:
+                    store, principal = checkpoint_store(agent_id)
+                    return getattr(store, action)(principal, **kwargs)
+            except (CheckpointHold, ChatRouteHold, SendHostHold, SendRoutingHold,
+                    SendJournalHold, ReturnDeliveryHold) as exc:
+                raise ToolError(str(exc)) from None
+            except Exception:
+                raise ToolError("CHECKPOINT_SERVICE_UNAVAILABLE") from None
+
+        @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                                 idempotentHint=True, openWorldHint=False))
+        async def task_checkpoint_capture(agent_id: str, instructions: str, source_sha256: str,
+                                          summary: str, task_context: dict[str, str]):
+            """Owner only: save explicitly approved bounded handoff text for all unfinished tasks.
+
+            Provide no credentials or raw transcripts. No browser access, dispatch,
+            grant issuance or route change. A checkpoint is not execution authority.
+            """
+            cp = checkpoint_call(agent_id, "capture", instructions=instructions,
+                                 source_sha256=source_sha256, summary=summary,
+                                 task_context=task_context)
+            return {"checkpoint_id": cp.checkpoint_id, "agent_id": cp.agent_id,
+                    "route_revision": cp.route_revision}
+
+        @server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False,
+                                                 idempotentHint=True, openWorldHint=False))
+        async def task_checkpoint_read(agent_id: str, checkpoint_id: str):
+            """Owner only: retrieve exact approved handoff text for manual transfer.
+
+            May return a historical checkpoint. Verify freshness separately before
+            rotation; retrieval does not authorize sending or executing the task.
+            Storage initialization may occur, but no task or route is changed.
+            """
+            cp = checkpoint_call(agent_id, "load", checkpoint_id=checkpoint_id)
+            return {"checkpoint_id": cp.checkpoint_id, "agent_id": cp.agent_id,
+                    "route_revision": cp.route_revision, "bootstrap": cp.bootstrap}
+
         @server.tool()
         async def browser_open_registered_chat(agent_id: str, operation_id: str):
             """Owner only: select or open a registered chat by agent_id; no send."""
