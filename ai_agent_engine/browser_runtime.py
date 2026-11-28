@@ -263,7 +263,7 @@ class OwnerBrowserRuntime:
                         "CHECKPOINT_NOT_FOUND", "INVALID_CHECKPOINT_ID",
                         "CHECKPOINT_INTEGRITY_MISMATCH", "INVALID_APPROVED_CONTEXT",
                         "INVALID_TASK_CONTEXT", "TASK_CONTEXT_INCOMPLETE_OR_FOREIGN",
-                        "BOOTSTRAP_TOO_LARGE"}:
+                        "BOOTSTRAP_TOO_LARGE", "HANDOFF_RECEIPT_DENIED"}:
                     self._record(task_id, operation_id, "rejected", digest(exc.code))
                 raise
             if write:
@@ -325,8 +325,13 @@ class OwnerBrowserRuntime:
                     raise BrowserHold("INVALID_TOOL_CALL")
                 bound["checkpoint_id"] = checkpoint_id
             else:
-                if (type(handoff) is not dict
-                        or set(handoff) != {"instructions", "summary", "task_context"}
+                if type(handoff) is not dict:
+                    raise BrowserHold("INVALID_TOOL_CALL")
+                if set(handoff) == {"receipt_task_id"}:
+                    if (type(handoff["receipt_task_id"]) is not str
+                            or not re.fullmatch(r"msg_[0-9a-f]{32}",handoff["receipt_task_id"])):
+                        raise BrowserHold("INVALID_TOOL_CALL")
+                elif (set(handoff) != {"instructions", "summary", "task_context"}
                         or any(type(handoff[k]) is not str or not 0 < len(handoff[k]) <= 4096
                                for k in ("instructions", "summary"))
                         or type(handoff["task_context"]) is not dict
@@ -630,7 +635,10 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None,
                                                  source_sha256: str | None = None,
                                                  handoff: dict | None = None):
             """Owner only: bind the already-selected verified successor to an existing agent.
-            Supply a saved checkpoint ID or reviewed handoff with instructions, summary and task_context.
+            Supply a saved checkpoint ID, reviewed handoff (instructions, summary, task_context),
+            or handoff={"receipt_task_id": ...} with the reviewed task_collect result_digest
+            as source_sha256. The receipt must be a completed result from this agent,
+            containing instructions, summary, task_context and the predecessor route_revision.
             Do not include secrets. No chat creation, navigation, sending, grant revocation or transcript transfer.
             """
             try:
