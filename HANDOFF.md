@@ -1,3 +1,9 @@
+# HANDOFF — 28.11.2026 — 3.4 DOCUMENTATION PASS; next 3.5
+
+28.11.2026 — 3.4 DOCUMENTATION PASS, 36/120 (30,00%), этап 3: 4/6. Контракт STAGE2_ARCHITECTURE_SPEC.md, commit fb89a0905e9f15aee6fc95c1c30e246e22852c6a, blob b613ad4a38bb42aeaba9deaf212d260b374b7c73. HANDOFF, owner grants, cancel/retry/hold/escalate, штатная передача/внутренняя коррекция отдельно от owner-only transfer, локальный блокер и независимая ветвь, конфликт scoped workspace описаны. Readback/10 ссылок и 10 прежних CI checks #46146662177 job 140984135226 сверены. Уже существующие main_reassignment, main_escalation, project_diagnostics, task_delivery и другие компоненты переиспользовать, не писать заново; live интеграция 4.9/6.6–6.8 ещё не принята. Нет новых архитектурных решений, тестовых запусков, кода, прав, агентов или изменений production. Следующий 3.5.
+
+---
+
 # HANDOFF — 28.11.2026 — 3.3 DOCUMENTATION PASS; next 3.4
 
 28.11.2026 — 3.3 DOCUMENTATION PASS. Контракт STAGE2_ARCHITECTURE_SPEC.md (blob 35c05805d72834b109b8536a29a6c07979698330, commit 14e469540ed75aad702565430b63dbaf5f0d88b9): три решения владельца А/Б/Б — общий checkout, динамические области записи, фиксация принятых изменений ядром. Карта источников/версий, две независимые задачи, конфликт file-directory и Git-порядок описаны. Readback/10 ссылок/8 ранее пройденных CI проверок #46146662177 job 140984135226 сверены. Существующий whole-directory flock/whole-tree recorder не реализуют выбранную параллельную схему; адаптация и конкурентная проверка — 6.9 (критерий уточнён без новой задачи), 7.6–7.7 инструменты. Не новый тестовый запуск и не live PASS. Код, сервер, права и агенты не изменены. 35/120 (29,17%), этап 3: 3/6. Следующий 3.4.
