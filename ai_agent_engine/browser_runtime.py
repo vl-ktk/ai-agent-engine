@@ -258,7 +258,10 @@ class OwnerBrowserRuntime:
                         "WORKER_GRANT_STATE_UNAVAILABLE", "SUCCESSOR_CHAT_UNVERIFIED",
                         "CHAT_URL_PIN_INVALID", "ROTATION_REQUIRES_NEW_CHAT",
                         "CONVERSATION_ALREADY_ASSIGNED", "ROTATION_KEY_CONFLICT",
-                        "CAPABILITY_DISPATCH_HOLD", "REGISTERED_ROUTE_UNAVAILABLE"}:
+                        "CAPABILITY_DISPATCH_HOLD", "REGISTERED_ROUTE_UNAVAILABLE",
+                        "CHECKPOINT_STALE", "CHECKPOINT_SCOPE_DENIED",
+                        "CHECKPOINT_NOT_FOUND", "INVALID_CHECKPOINT_ID",
+                        "CHECKPOINT_INTEGRITY_MISMATCH"}:
                     self._record(task_id, operation_id, "rejected", digest(exc.code))
                 raise
             if write:
@@ -291,7 +294,9 @@ class OwnerBrowserRuntime:
         return await self.invoke("_open_registered_url",url=url,operation_id=operation_id)
 
     async def rotate_registered_chat(self, agent_id, expected_revision,
-                                     successor_url, operation_id, *, allowed_agents):
+                                     successor_url, operation_id, *, allowed_agents,
+                                     checkpoint_id=None, source_sha256=None,
+                                     checkpoint_peers=None):
         """Bind one owner-selected exact successor using the existing command fence."""
         if type(agent_id) is not str or agent_id not in allowed_agents:
             raise BrowserHold("REGISTERED_AGENT_DENIED")
@@ -306,10 +311,18 @@ class OwnerBrowserRuntime:
         if status["status"] != "RUNNING":
             raise BrowserHold("BROWSER_TASK_HOLD")
         rotation_key = "rot_" + digest([status["task_id"], operation_id])
+        bound = {}
+        if checkpoint_id is not None or source_sha256 is not None:
+            if (type(checkpoint_id) is not str or not re.fullmatch(r"cp_[0-9a-f]{64}",checkpoint_id)
+                    or type(source_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}",source_sha256)
+                    or type(checkpoint_peers) is not dict):
+                raise BrowserHold("INVALID_TOOL_CALL")
+            bound = dict(checkpoint_id=checkpoint_id, source_sha256=source_sha256,
+                         checkpoint_peers=checkpoint_peers)
         return await self.invoke("_rotate_registered_chat", agent_id=agent_id,
                                  expected_revision=expected_revision,
                                  successor_url=successor_url,
-                                 rotation_key=rotation_key, operation_id=operation_id)
+                                 rotation_key=rotation_key, operation_id=operation_id, **bound)
 
     async def dispatch_capability_task(self, task_id, recipient_id, expected_revision,
                                        operation_id, *, allowed_agents):
@@ -597,14 +610,18 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None,
                 raise ToolError("BROWSER_TASK_UNAVAILABLE") from None
         @server.tool()
         async def browser_rotate_registered_chat(agent_id: str, expected_revision: int,
-                                                 successor_url: str, operation_id: str):
+                                                 successor_url: str, operation_id: str,
+                                                 checkpoint_id: str | None = None,
+                                                 source_sha256: str | None = None):
             """Owner only: bind the already-selected verified successor to an existing agent.
             No chat creation, navigation, sending, grant revocation or transcript transfer.
             """
             try:
                 return await runtime.rotate_registered_chat(
                     agent_id, expected_revision, successor_url, operation_id,
-                    allowed_agents=frozenset(principals))
+                    allowed_agents=frozenset(principals),
+                    checkpoint_id=checkpoint_id, source_sha256=source_sha256,
+                    checkpoint_peers={a: sorted(p.allowed_peers) for a,p in principals.items()})
             except BrowserHold as exc:
                 raise ToolError(exc.code) from None
             except Exception:
