@@ -123,6 +123,30 @@ def require_no_live_worker_grants(db, owner_id, project_id, agent_id):
         raise BrowserRouteCaptureHold("WORKER_GRANT_ACTIVE")
 
 
+def require_current_rotation_checkpoint(db, lock, pin, active, *,
+                                        expected_conversation_id, expected_revision,
+                                        checkpoints, principal, checkpoint_id, source_sha256):
+    """Validate the trusted checkpoint on the existing writer before route CAS."""
+    from .chatgpt_web_send_checkpoint import SendCheckpointStore, CheckpointHold
+    from .agent_message_bus import MessagePrincipal
+    if (type(checkpoints) is not SendCheckpointStore
+            or type(principal) is not MessagePrincipal
+            or checkpoints._db is not db or checkpoints._lock is not lock
+            or checkpoints._scope != (pin.owner_id, pin.project_id)
+            or checkpoints._host.resolver._routes.chatgpt_project_id != pin.chatgpt_project_id
+            or (principal.owner_id, principal.project_id, principal.agent_id)
+               != (pin.owner_id, pin.project_id, pin.agent_id)):
+        raise BrowserRouteCaptureHold("CHECKPOINT_SCOPE_DENIED")
+    try:
+        cp = checkpoints.assert_current(principal, checkpoint_id, source_sha256=source_sha256)
+    except CheckpointHold as exc:
+        raise BrowserRouteCaptureHold(str(exc)) from None
+    if (cp.route_revision != expected_revision or active.revision != expected_revision
+            or active.conversation_id != expected_conversation_id):
+        raise BrowserRouteCaptureHold("CHECKPOINT_STALE")
+    return cp
+
+
 def rotate_existing_owner_project_chat(
     runtime: OwnerBrowserRuntime, pin: PinnedProjectChat, *,
     expected_conversation_id: str, expected_revision: int, rotation_key: str,
@@ -160,23 +184,12 @@ def rotate_existing_owner_project_chat(
             require_no_live_worker_grants(db, runtime.scope.owner_id,
                                           runtime.project_id, pin.agent_id)
             if bound:
-                if (checkpoints._db is not db
-                        or checkpoints._lock is not runtime.inbox._lock
-                        or checkpoints._scope != (runtime.scope.owner_id, runtime.project_id)
-                        or checkpoints._host.resolver._routes.chatgpt_project_id != pin.chatgpt_project_id
-                        or (principal.owner_id, principal.project_id, principal.agent_id)
-                           != (pin.owner_id, pin.project_id, pin.agent_id)):
-                    raise BrowserRouteCaptureHold("CHECKPOINT_SCOPE_DENIED")
-                try:
-                    cp = checkpoints.assert_current(principal, checkpoint_id,
-                                                    source_sha256=source_sha256)
-                except CheckpointHold as exc:
-                    # Checkpoint errors are fixed categories, not bootstrap content.
-                    raise BrowserRouteCaptureHold(str(exc)) from None
-                if (cp.route_revision != expected_revision
-                        or active.revision != expected_revision
-                        or active.conversation_id != expected_conversation_id):
-                    raise BrowserRouteCaptureHold("CHECKPOINT_STALE")
+                require_current_rotation_checkpoint(
+                    db, runtime.inbox._lock, pin, active,
+                    expected_conversation_id=expected_conversation_id,
+                    expected_revision=expected_revision, checkpoints=checkpoints,
+                    principal=principal, checkpoint_id=checkpoint_id,
+                    source_sha256=source_sha256)
             return capture.rotate(
                 pin, expected_conversation_id=expected_conversation_id,
                 expected_revision=expected_revision, rotation_key=rotation_key,
