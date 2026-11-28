@@ -390,7 +390,10 @@ class RuntimeProtocolTests(RuntimeTests):
     async def test_protocol_rotation_rejects_changed_revoked_grant(self):
         await self._protocol_rotation_continuation(revoked=True, changed=True)
 
-    async def _protocol_rotation_continuation(self, *, revoked, changed=False):
+    async def test_protocol_rotation_captures_handoff_without_precreated_checkpoint(self):
+        await self._protocol_rotation_continuation(revoked=True, capture=True)
+
+    async def _protocol_rotation_continuation(self, *, revoked, changed=False, capture=False):
         from ai_agent_engine.agent_message_bus import MessagePrincipal
         routes,caps,successor = self.rotation_fixture()
         old = routes.active(agent_id="gpt1")
@@ -403,17 +406,32 @@ class RuntimeProtocolTests(RuntimeTests):
         if revoked:
             prior = caps.issue(mid, agent_id="gpt1", expected_generation=0)
             caps.revoke(mid, expected_generation=prior.generation)
-        cp,server = self.protocol_checkpoint(routes,caps,{mid:"17",other:"Unrelated checkpoint context"})
+        contexts = {mid:"17",other:"Unrelated checkpoint context"}
+        if capture:
+            cp = None
+            server = create_owner_runtime_mcp(self.runtime,
+                agent_peers={"gpt1":frozenset({"gpt2"}),"gpt2":frozenset({"gpt1"})},
+                task_capability_store=caps)
+        else:
+            cp,server = self.protocol_checkpoint(routes,caps,contexts)
         async with Client(server) as client:
             selected = await client.call_tool("browser_select_tab",
                 {"tab_id":"tab-4","operation_id":"select_cp_protocol_01"})
             self.assertFalse(selected.is_error)
             args = {"agent_id":"gpt1","expected_revision":1,
                     "successor_url":successor.url,"operation_id":"rotate_cp_protocol_01",
-                    "checkpoint_id":cp.checkpoint_id,"source_sha256":"a"*64}
+                    "source_sha256":"a"*64}
+            if capture:
+                args["handoff"] = {"instructions":"Continue approved work",
+                    "summary":"Synthetic handoff","task_context":contexts}
+            else:
+                args["checkpoint_id"] = cp.checkpoint_id
             result = await client.call_tool("browser_rotate_registered_chat",args)
             self.assertFalse(result.is_error,str(result))
-            self.assertEqual(json.loads(result.content[0].text)["revision"],2)
+            receipt = json.loads(result.content[0].text)
+            self.assertEqual(receipt["revision"],2)
+            checkpoint_id = receipt["checkpoint_id"] if capture else cp.checkpoint_id
+            self.assertRegex(checkpoint_id,r"^cp_[0-9a-f]{64}$")
             self.assertEqual(routes.history(agent_id="gpt1")[0],old)
             replay = await client.call_tool("browser_rotate_registered_chat",args)
             self.assertFalse(replay.is_error,str(replay))
@@ -484,7 +502,7 @@ class RuntimeProtocolTests(RuntimeTests):
                 self.assertEqual((task["task_id"],task["agent_id"],task["correlation_id"],task["body"]),
                                  (mid,"gpt1",mid,"Add 5 to subtotal"))
                 self.assertEqual(task["continuation"],{
-                    "checkpoint_id":cp.checkpoint_id,
+                    "checkpoint_id":checkpoint_id,
                     "route_revision":2,"approved_context":"17"})
                 self.assertNotIn("Unrelated checkpoint context",read.content[0].text)
                 answer = str(int(task["continuation"]["approved_context"])+5)
