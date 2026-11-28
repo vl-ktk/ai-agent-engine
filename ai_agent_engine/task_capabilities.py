@@ -233,23 +233,15 @@ class TaskCapabilityStore:
             raise CapabilityDenied("CAPABILITY_DENIED")
         return row, assignment, now
 
-    def _continuation(self, task_id, row, assignment):
-        """Read only this grant's approved task context on its verified successor.
-
-        The dispatch generation and exact durable rotation/route binding must
-        match. No other checkpoint tasks, summary or bearer material is returned.
-        """
+    def _rotation_checkpoint_task(self, task_id, row, assignment, revision):
+        """Resolve one task in the exact current successor checkpoint."""
         tables = {item[0] for item in self._db.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
-        if not {"ae_capability_dispatch","ae_chatgpt_routes",
-                "ae_send_only_rotations","ae_send_only_checkpoints"} <= tables:
+        if not {"ae_chatgpt_routes","ae_send_only_rotations","ae_send_only_checkpoints"} <= tables:
             return None
         binding = self._db.execute("""SELECT j.checkpoint_id,c.bootstrap,
                     r.revision,r.predecessor_id
-                FROM ae_capability_dispatch d JOIN ae_chatgpt_routes r
-                  ON r.owner_id=d.owner_id AND r.project_id=d.project_id
-                  AND r.agent_id=d.recipient_id AND r.revision=d.route_revision
-                JOIN ae_send_only_rotations j
+                FROM ae_chatgpt_routes r JOIN ae_send_only_rotations j
                   ON j.owner_id=r.owner_id AND j.project_id=r.project_id
                   AND j.agent_id=r.agent_id AND j.revision=r.revision-1
                   AND j.operation_id=r.rotation_key AND j.conversation_id=r.conversation_id
@@ -258,12 +250,12 @@ class TaskCapabilityStore:
                   ON c.owner_id=j.owner_id AND c.project_id=j.project_id
                   AND c.agent_id=j.agent_id AND c.route_revision=j.revision
                   AND c.checkpoint_id=j.checkpoint_id
-                WHERE d.owner_id=? AND d.project_id=? AND d.task_id=?
-                  AND d.recipient_id=? AND d.generation=? AND j.state='COMPLETE'
+                WHERE r.owner_id=? AND r.project_id=? AND r.agent_id=?
+                  AND r.revision=? AND j.state='COMPLETE'
                   AND NOT EXISTS (SELECT 1 FROM ae_chatgpt_routes newer
                     WHERE newer.owner_id=r.owner_id AND newer.project_id=r.project_id
                     AND newer.agent_id=r.agent_id AND newer.revision>r.revision)""",
-                (*self._scope,task_id,row[0],row[2])).fetchone()
+                (*self._scope,row[0],revision)).fetchone()
         if binding is None:
             return None
         checkpoint_id, bootstrap, revision, predecessor = binding
@@ -289,8 +281,45 @@ class TaskCapabilityStore:
                 raise ValueError("checkpoint context")
         except (ValueError,TypeError,KeyError,AttributeError):
             raise CapabilityDenied("CHECKPOINT_INTEGRITY_MISMATCH") from None
+        return checkpoint_id, revision, task
+
+    def _continuation(self, task_id, row, assignment):
+        """Expose only task context for the exact dispatch generation."""
+        if not self._db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                "AND name='ae_capability_dispatch'").fetchone():
+            return None
+        dispatch = self._db.execute("""SELECT route_revision FROM ae_capability_dispatch
+            WHERE owner_id=? AND project_id=? AND task_id=? AND recipient_id=?
+              AND generation=?""",(*self._scope,task_id,row[0],row[2])).fetchone()
+        if dispatch is None:
+            return None
+        binding = self._rotation_checkpoint_task(task_id,row,assignment,dispatch[0])
+        if binding is None:
+            return None
+        checkpoint_id, revision, task = binding
         return {"checkpoint_id":checkpoint_id,"route_revision":revision,
-                "approved_context":context}
+                "approved_context":task["approved_context"]}
+
+    def _revoked_checkpoint_generation(self, task_id, row, assignment, revision):
+        """Within the dispatch transaction, revalidate reviewed manual recovery."""
+        from .chatgpt_web_send_checkpoint import _hash, _encode
+        if not self._db.in_transaction or not row[5] or row[6] is not None:
+            return None
+        binding = self._rotation_checkpoint_task(task_id,row,assignment,revision)
+        if binding is None:
+            return None
+        _, _, task = binding
+        if (task.get("state") != "CAPABILITY_REVOKED"
+                or task.get("dispatch_status") is not None
+                or row[:2] != (assignment[0],assignment[4])):
+            return None
+        digest = self._db.execute("""SELECT payload_sha256 FROM ae_task_assignments
+            WHERE owner_id=? AND project_id=? AND task_id=?""",
+            (*self._scope,task_id)).fetchone()
+        if (digest is None or task.get("evidence_sha256") != _hash(_encode([
+                assignment[3],digest[0],assignment[5],row[2],row[4],row[5],None]))):
+            return None
+        return row[2]
 
     def read_task(self, task_id, token):
         with self._transaction():
