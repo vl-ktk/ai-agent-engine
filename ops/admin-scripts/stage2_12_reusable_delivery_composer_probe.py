@@ -20,7 +20,7 @@ import subprocess
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
 VERSION = "0.3.73a0"
 # The probe may run before or after the residual draft release.
-ALLOWED_VERSIONS = ("0.3.72a0", "0.3.73a0", "0.3.74a0", "0.3.75a0", "0.3.76a0")
+ALLOWED_VERSIONS = ("0.3.72a0", "0.3.73a0", "0.3.74a0", "0.3.75a0", "0.3.76a0", "0.3.77a0")
 ROOT = Path("/opt/ai-agent-engine")
 APP = ROOT / "web18-mcp"
 STATE = Path("/var/lib/ai-agent-engine/web18-mcp")

@@ -396,8 +396,12 @@ class RuntimeProtocolTests(RuntimeTests):
     async def test_protocol_rotation_uses_agent_handoff_receipt(self):
         await self._protocol_rotation_continuation(revoked=True, capture=True, agent_receipt=True)
 
+    async def test_protocol_rotation_excludes_expired_assignments_but_preserves_history(self):
+        await self._protocol_rotation_continuation(revoked=True, capture=True,
+                                                   agent_receipt=True, expired_history=True)
+
     async def _protocol_rotation_continuation(self, *, revoked, changed=False, capture=False,
-                                              agent_receipt=False):
+                                              agent_receipt=False, expired_history=False):
         from ai_agent_engine.agent_message_bus import MessagePrincipal
         routes,caps,successor = self.rotation_fixture()
         old = routes.active(agent_id="gpt1")
@@ -411,6 +415,19 @@ class RuntimeProtocolTests(RuntimeTests):
             prior = caps.issue(mid, agent_id="gpt1", expected_generation=0)
             caps.revoke(mid, expected_generation=prior.generation)
         contexts = {mid:"17",other:"Unrelated checkpoint context"}
+        expired = None
+        if expired_history:
+            # A real expired assignment, issued but not completed. No sleep,
+            # no mutation of durable timestamps after issuance.
+            clock = caps._clock
+            try:
+                caps._clock = lambda: clock()-120
+                expired = caps.assign(sender,recipient_id="gpt1",body="Old work",
+                    request_id="mcp_checkpoint_expired_01",ttl_seconds=60)["task_id"]
+                caps.issue(expired,agent_id="gpt1",expected_generation=0,ttl_seconds=1)
+            finally:
+                caps._clock = clock
+            expired_history_rows = (caps._assignment(expired),caps._row(expired))
         if capture:
             cp = None
             server = create_owner_runtime_mcp(self.runtime,
@@ -550,6 +567,9 @@ class RuntimeProtocolTests(RuntimeTests):
             self.assertEqual(json.loads(again.content[0].text)["status"],"RESULT_RECORDED")
             self.assertEqual(len(editor["sent"]),1)
             self.assertEqual(len(routes.history(agent_id="gpt1")),2)
+            if expired is not None:
+                self.assertEqual((caps._assignment(expired),caps._row(expired)),
+                                 expired_history_rows)
 
     async def test_protocol_rotation_rejects_stale_checkpoint_without_route_change(self):
         from ai_agent_engine.agent_message_bus import MessagePrincipal

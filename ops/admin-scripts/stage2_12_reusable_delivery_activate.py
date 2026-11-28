@@ -17,8 +17,8 @@ import subprocess
 import tempfile
 
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
-VERSION = "0.3.76a0"
-OLD = "06d3976debc1dbf91cbc9b2391c38036c262e06d"
+VERSION = "0.3.77a0"
+OLD = "8ea0c666fc40115834307874a660b8d1a93cb82a"
 ROOT = Path("/opt/ai-agent-engine")
 APP = ROOT / "web18-mcp"
 STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
