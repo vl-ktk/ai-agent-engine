@@ -4,19 +4,20 @@
 
 ## Текущий пункт
 
-**2.22 — Измеримые ограничения обычной подписки. NOT_STARTED.**
-Прогресс: 31/121 (25,62%); этап 2: 21/23.
+**2.22 — Итоговая техническая приёмка базового транспорта двух существующих агентов. NOT_STARTED.** Бывший 2.23.
+Прогресс: 31/120 (25,83%); этап 2: 21/22.
 Источник требований: [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md), 2.22. История: [HANDOFF.md](./HANDOFF.md). Реестр: [STATUS_REGISTER.md](./docs/STATUS_REGISTER.md). Утверждённый GPT DEVELOPMENT CORE v3.1.
 
 ## Цель и критерии
 
-Сверить актуальные официальные квоты/правила и существующие журналы, не устраивать нагрузочный спам; записать модель, уровень рассуждений, наблюдаемые ограничения, реакцию очереди и неизвестные значения. Закрытие: матрица с источниками/датой и измеренными или документированными лимитами, неизвестные явно UNKNOWN; правила использования учитывать при проверке конкретной операции, бюджет/нагрузка 4.4/9.7. Документировать внешние ограничения, не вводить новые произвольные ограничения модели или системы.
+Свести уже полученные receipts 2.12–2.19, версии, backup, rollback и известные риски в одну таблицу; не повторять успешные тесты. Закрытие: каждый обязательный технический результат 2.12–2.19 доказан, владелец получает отчёт и решение по базовой технологии. Если 2.18/2.19 BLOCKED, общий технический PASS не ставить. 2.20 и 2.21 приняты отдельно, не дублировать; более широкая приёмка динамического общего MCP, полномочий, допустимости конкретных операций и многоагентной эксплуатации сохраняется в соответствующих последующих пунктах. Точный критерий — строка 2.22 ROADMAP.
 
 ## Фактическая точка остановки
 
-- 2.21 принят: [Netcup #46149694719](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46149694719), one actual restart before first send, RESTART_PENDING_PASS; 84 assignments and durable journal unchanged, PID changed, owner+Workers MCP healthy. Same task/correlation msg_80c527f14b404365bf7321aa56c3cb41 actual result 711, replay RESULT_RECORDED, IDLE. UNKNOWN_SEND/after-callback covered by current CI fixtures; no live unknown-send forced. No repeat restart.
-- Active .77 addon d56118d6de2d3743cd98a1da1c480a12b5bd40c2, rollback .76 8ea0c666fc40115834307874a660b8d1a93cb82a, core 0e04af007375d82daf8f7d3b36c71abb0c784e0b. Named Chromium unit inactive, actual browser CDP/tabs verified before and after MCP restart; full VPS reboot/autostart not tested here. No browser/profile change.
-- Next: first audit existing documentation and receipts for quotas and official current sources, avoid repeating completed work. No source/production change or load testing for 2.22 unless specific justified approved task. 2.23 not started.
+- По прямому поручению владельца отдельная проверка квот подписки (бывший 2.22, исходный 2.21) исключена, не PASS, не перенесена. 31 принятая задача сохранена; 120 всего, 89 открыты. Не вводить эту проверку или дополнительные ограничения без нового решения владельца.
+- 2.21 принят: [Netcup #46149694719](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46149694719), RESTART_PENDING_PASS, 84 assignments and durable journal unchanged, PID changed, owner+Workers MCP healthy. Same task/correlation msg_80c527f14b404365bf7321aa56c3cb41 actual result 711, replay RESULT_RECORDED, IDLE.
+- Active .77 addon d56118d6de2d3743cd98a1da1c480a12b5bd40c2, rollback .76 8ea0c666fc40115834307874a660b8d1a93cb82a, core 0e04af007375d82daf8f7d3b36c71abb0c784e0b. Named Chromium unit inactive, actual browser CDP/tabs verified; full VPS reboot/autostart not tested here. No browser/profile change.
+- Next: reconcile actual receipts and existing documentation against current 2.22 criteria; read-only audit first. No new live operations, load testing or release solely to repeat completed evidence. 3.1 not started.
 
 ## Порядок работы с карточкой
 
@@ -24,7 +25,7 @@
 - Самостоятельно подобрать релевантные инженерные Skills и инструменты, использовать существующие решения и выполнить следующий конкретный технический шаг. Обычные внутренние решения в утверждённом scope не требуют дополнительных согласований.
 - Не менять цель, критерии, архитектуру, очередность или набор постоянных компонентов без решения владельца. Не вводить новые произвольные ограничения. Существующие требования к разрешениям, безопасности, секретам и production остаются без изменений.
 - После содержательного рабочего прохода обновить эту карточку: фактический результат, доказательство, остаток и следующее действие. История и детальные доказательства остаются в HANDOFF/STATUS_REGISTER, не дублировать их целиком.
-- До подтверждённого выполнения критериев 2.22 не переходить к 2.23 или другим пунктам, даже независимым. Изменить очередность может только владелец. Если дальнейшее выполнение невозможно, сообщить конкретный блокер, не имитировать продвижение.
+- До подтверждённого выполнения критериев 2.22 не переходить к 3.1 или другим пунктам, даже независимым. Изменить очередность может только владелец. Если дальнейшее выполнение невозможно, сообщить конкретный блокер, не имитировать продвижение.
 - После завершения пункта отметить его в ROADMAP и STATUS_REGISTER, записать доказательство в HANDOFF и заменить содержимое CURRENT_TASK на следующий пункт утверждённой очереди.
 - Краткий отчёт владельцу: **Сделано / Проверено / Осталось / Прогресс**. Не считать число коммитов, тестов или обновлений документов процентом завершения.
 
