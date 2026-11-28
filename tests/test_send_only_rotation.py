@@ -423,6 +423,80 @@ SendChatRotation(SendCheckpointStore(SendRecovery(SendOnlyHost(bus,routes,roles,
         self.assertEqual(caps.submit_result(mid,fresh.token,kind='result',body='continued')['status'],'RECORDED')
         self.assertEqual(caps.collect_result(mid)['body'],'continued')
 
+    def test_revoked_checkpoint_task_continues_with_fresh_generation(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore, CapabilityDenied
+        from ai_agent_engine.task_capability_dispatch import CapabilityDispatcher, ActivationReceipt
+        from ai_agent_engine.chatgpt_web_send_only import SendStatus
+        caps = TaskCapabilityStore(self.bus)
+        mid = caps.assign(self.roles['beta'], recipient_id='alpha',
+                          body='Add 5 to subtotal', request_id='rotation_resume_revoked')['task_id']
+        prior = caps.issue(mid,agent_id='alpha',expected_generation=0)
+        self.assertEqual(caps.read_task(mid,prior.token)['body'],'Add 5 to subtotal')
+        # Explicitly quiesced, reviewed handoff; no uncertain external effect.
+        caps.revoke(mid,expected_generation=prior.generation)
+        self.store = SendCheckpointStore(self.recovery())
+        self.rotation = SendChatRotation(self.store)
+        context = {}
+        calls = []
+        def successor(req):
+            context.update(json.loads(req.bootstrap))
+            self.assertNotIn(prior.token,req.bootstrap)
+            return created(req)
+        port = Port(successor)
+        test = self
+        class Worker:
+            def activate(_, req):
+                calls.append(req.grant.generation)
+                with test.assertRaises(CapabilityDenied):
+                    caps.read_task(mid,prior.token)
+                task = caps.read_task(mid,req.grant.token)
+                test.assertEqual(task['correlation_id'],mid)
+                saved = next(t for t in context['tasks'] if t['task_id']==mid)
+                caps.submit_result(mid,req.grant.token,kind='result',
+                    body=str(int(saved['approved_context'])+5))
+                return ActivationReceipt(req.attempt_id,SendStatus.SUBMITTED)
+        args = dict(expected_revision=1,instructions='Keep role',
+            source_sha256='a'*64,summary='Resume reviewed calculation',
+            task_context={mid:'17'},port=port,task_id=mid)
+        worker = Worker()
+        result = self.rotation.capture_rotate_and_continue(self.roles['alpha'],
+            dispatcher=CapabilityDispatcher(caps,self.routes,worker),**args)
+        out, dispatched = result
+        self.assertEqual((out.state,out.route_revision),('COMPLETE',2))
+        self.assertEqual((dispatched.status,dispatched.generation,dispatched.task_id),
+                         ('RESULT_RECORDED',2,mid))
+        self.assertEqual(caps.collect_result(mid)['body'],'22')
+        self.assertEqual(caps.collect_result(mid)['correlation_id'],mid)
+        self.reopen()
+        caps = TaskCapabilityStore(self.bus)
+        self.assertEqual(self.rotation.capture_rotate_and_continue(self.roles['alpha'],
+            dispatcher=CapabilityDispatcher(caps,self.routes,worker),**args),result)
+        self.assertEqual(calls,[2])
+        self.assertEqual(len(port.calls),1)
+
+    def test_revoked_uncertain_dispatch_is_not_renewed_by_rotation(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore
+        from ai_agent_engine.task_capability_dispatch import CapabilityDispatcher, DispatchApproval
+        from test_task_capability_dispatch import SyntheticPort
+        caps = TaskCapabilityStore(self.bus)
+        mid = caps.assign(self.roles['beta'],recipient_id='alpha',
+            body='synthetic',request_id='rotation_resume_uncertain')['task_id']
+        worker = SyntheticPort(caps,mode='unknown')
+        dispatcher = CapabilityDispatcher(caps,self.routes,worker)
+        self.assertEqual(dispatcher.dispatch(DispatchApproval(mid,'alpha',1)).status,'UNKNOWN_SEND')
+        caps.revoke(mid,expected_generation=1)
+        self.store = SendCheckpointStore(self.recovery())
+        self.rotation = SendChatRotation(self.store)
+        port = Port(created)
+        with self.assertRaises(RotationHold):
+            self.rotation.capture_rotate_and_continue(self.roles['alpha'],
+                expected_revision=1,instructions='Keep role',source_sha256='a'*64,
+                summary='Uncertain external send',task_context={mid:'Do not repeat'},
+                port=port,task_id=mid,dispatcher=dispatcher)
+        self.assertEqual(worker.calls,1)
+        self.assertEqual(len(port.calls),0)
+        self.assertEqual(dispatcher.state(mid).generation,1)
+
     def test_unknown_capability_send_is_not_replayed_on_successor(self):
         from ai_agent_engine.task_capabilities import TaskCapabilityStore
         from ai_agent_engine.task_capability_dispatch import (
