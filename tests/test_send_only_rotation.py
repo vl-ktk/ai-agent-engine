@@ -125,6 +125,86 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(len(self.routes.history(agent_id='alpha')), 2)
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM ae_send_only_checkpoints').fetchone()[0], 1)
 
+    def test_rotation_and_continuation_share_one_task_and_context(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore
+        from ai_agent_engine.task_capability_dispatch import CapabilityDispatcher, ActivationReceipt
+        from ai_agent_engine.chatgpt_web_send_only import SendStatus
+        caps = TaskCapabilityStore(self.bus)
+        mid = caps.assign(self.roles['beta'], recipient_id='alpha',
+                          body='Add 5 to the saved subtotal',
+                          request_id='rotation_resume_context')['task_id']
+        self.store = SendCheckpointStore(self.recovery())
+        self.rotation = SendChatRotation(self.store)
+        contexts = {}
+        calls = []
+        def successor(req):
+            chat = created(req)
+            contexts[chat.observation.conversation_id] = json.loads(req.bootstrap)
+            return chat
+        port = Port(successor)
+
+        class Worker:
+            def activate(_, req):
+                calls.append(req.approval.task_id)
+                data = contexts[req.route.conversation_id]
+                saved = next(t for t in data['tasks'] if t['task_id'] == req.approval.task_id)
+                task = caps.read_task(req.approval.task_id, req.grant.token)
+                if task['body'] != 'Add 5 to the saved subtotal':
+                    raise AssertionError('wrong task')
+                result = int(saved['approved_context']) + 5
+                caps.submit_result(task['task_id'], req.grant.token,
+                                   kind='result', body=str(result))
+                return ActivationReceipt(req.attempt_id, SendStatus.SUBMITTED)
+
+        args = dict(expected_revision=1, instructions='Keep agent role',
+                    source_sha256='a'*64, summary='Calculation paused',
+                    task_context={mid:'17'}, port=port, task_id=mid)
+        worker = Worker()
+        dispatcher = CapabilityDispatcher(caps, self.routes, worker)
+        out, result = self.rotation.capture_rotate_and_continue(
+            self.roles['alpha'], dispatcher=dispatcher, **args)
+        self.assertEqual((out.state, out.route_revision), ('COMPLETE', 2))
+        self.assertEqual((result.status, result.task_id, result.route_revision),
+                         ('RESULT_RECORDED', mid, 2))
+        receipt = caps.collect_result(mid)
+        self.assertEqual((receipt['agent_id'], receipt['correlation_id'], receipt['body']),
+                         ('alpha', mid, '22'))
+        self.reopen()
+        caps = TaskCapabilityStore(self.bus)
+        dispatcher = CapabilityDispatcher(caps, self.routes, worker)
+        self.assertEqual(self.rotation.capture_rotate_and_continue(
+            self.roles['alpha'], dispatcher=dispatcher, **args), (out, result))
+        self.assertEqual(calls, [mid])
+        self.assertEqual(len(port.calls), 1)
+
+    def test_rotation_and_continuation_does_not_dispatch_after_uncertain_create(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore
+        from ai_agent_engine.task_capability_dispatch import CapabilityDispatcher
+        from test_task_capability_dispatch import SyntheticPort
+        caps = TaskCapabilityStore(self.bus)
+        mid = caps.assign(self.roles['beta'], recipient_id='alpha',
+                          body='synthetic', request_id='rotation_resume_unknown')['task_id']
+        self.store = SendCheckpointStore(self.recovery())
+        self.rotation = SendChatRotation(self.store)
+        def uncertain(_):
+            raise TimeoutError('unknown')
+        port = Port(uncertain)
+        worker = SyntheticPort(caps)
+        dispatcher = CapabilityDispatcher(caps, self.routes, worker)
+        args = dict(expected_revision=1, instructions='Keep role',
+                    source_sha256='a'*64, summary='Continue',
+                    task_context={mid:'Pending'}, port=port, task_id=mid,
+                    dispatcher=dispatcher)
+        out, result = self.rotation.capture_rotate_and_continue(self.roles['alpha'], **args)
+        self.assertEqual(out.state, 'UNKNOWN_CREATE')
+        self.assertIsNone(result)
+        self.assertEqual(worker.calls, 0)
+        self.assertIsNone(dispatcher.state(mid))
+        self.assertIsNone(caps._row(mid))
+        self.assertEqual(self.rotation.capture_rotate_and_continue(self.roles['alpha'], **args),
+                         (out, result))
+        self.assertEqual(len(port.calls), 1)
+
     def test_capture_and_rotate_unknown_create_replays_without_second_chat(self):
         self.store = SendCheckpointStore(self.recovery())
         self.rotation = SendChatRotation(self.store)
