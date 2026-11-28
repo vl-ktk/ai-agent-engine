@@ -1,5 +1,7 @@
 # AI Agent Engine — актуальный реестр статусов
 
+**28.11.2026 — 29/121, 2.20 PARTIAL.** Host integration RED подтверждён (#46133170938), реализация 4217f02a5d2eb216293289337044823cb7e088b7 в draft PR #257; CI #46133424573 in_progress. GREEN и полная live-приёмка не подтверждены; owner MCP runtime ещё не использует checkpoint-bound host path. Production .75 / rollback .74 неизменны. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
+
 **28.11.2026 — 29/121, 2.20 PARTIAL.** Offline components GREEN на #46131959823; 3 новых trusted host checkpoint binding tests, commit 2fa9fac83d9ca769a22138ae2d8f33f73558c46f, CI #46133170938 in_progress. Реализация этой связки и её проверка ещё впереди, live BLOCKED. PR #257 draft; production .75 / rollback .74 неизменны. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
 
 **28.11.2026 — 29/121, 2.20 PARTIAL / offline components PASS / live BLOCKED.** [CI #46131959823](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46131959823): 4/4 jobs, 2402 tests (80 skipped), wheel 72 MCP + 2+2 Chromium tests OK. PR #257 draft; self-review выполнен, независимый отсутствует. Остаток: связка checkpoint с verified selected route; production/live не приняты. .75 / rollback .74 без изменений. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
