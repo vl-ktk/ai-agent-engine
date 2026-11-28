@@ -4,20 +4,19 @@
 
 ## Текущий пункт
 
-**2.22 — Итоговая техническая приёмка базового транспорта двух существующих агентов. NOT_STARTED.** Бывший 2.23.
-Прогресс: 31/120 (25,83%); этап 2: 21/22.
-Источник требований: [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md), 2.22. История: [HANDOFF.md](./HANDOFF.md). Реестр: [STATUS_REGISTER.md](./docs/STATUS_REGISTER.md). Утверждённый GPT DEVELOPMENT CORE v3.1.
+**3.1 — Границы ядра и AI-оркестратора. NOT_STARTED.**
+Прогресс: 32/120 (26,67%); этапы 1: 10/10, 2: 22/22; этап 3 начнётся с 3.1.
+Источник требований: [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md), 3.1. История: [HANDOFF.md](./HANDOFF.md). Реестр: [STATUS_REGISTER.md](./docs/STATUS_REGISTER.md). Утверждённый GPT DEVELOPMENT CORE v3.1.
 
 ## Цель и критерии
 
-Свести уже полученные receipts 2.12–2.19, версии, backup, rollback и известные риски в одну таблицу; не повторять успешные тесты. Закрытие: каждый обязательный технический результат 2.12–2.19 доказан, владелец получает отчёт и решение по базовой технологии. Если 2.18/2.19 BLOCKED, общий технический PASS не ставить. 2.20 и 2.21 приняты отдельно, не дублировать; более широкая приёмка динамического общего MCP, полномочий, допустимости конкретных операций и многоагентной эксплуатации сохраняется в соответствующих последующих пунктах. Точный критерий — строка 2.22 ROADMAP.
+Схема компонентов, состояния, API и событий. Единый MCP-вход GPT и центральный реестр/маршрутизация логических агентов; отделить provider/account identity от agent identity. Контракт версионированного утверждённого плана: plan_id/revision, цель, пункты, DAG зависимостей, критерии приёмки, scope, назначенный руководитель, статусы и события; хранить связь plan → task → result → acceptance. Описать в техническом контракте границы ядро/главный/руководитель и версии схем plan/task/result/acceptance; сопоставить существующие API/события и один пример DAG, без запуска новых агентов.
 
 ## Фактическая точка остановки
 
-- По прямому поручению владельца отдельная проверка квот подписки (бывший 2.22, исходный 2.21) исключена, не PASS, не перенесена. 31 принятая задача сохранена; 120 всего, 89 открыты. Не вводить эту проверку или дополнительные ограничения без нового решения владельца.
-- 2.21 принят: [Netcup #46149694719](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46149694719), RESTART_PENDING_PASS, 84 assignments and durable journal unchanged, PID changed, owner+Workers MCP healthy. Same task/correlation msg_80c527f14b404365bf7321aa56c3cb41 actual result 711, replay RESULT_RECORDED, IDLE.
-- Active .77 addon d56118d6de2d3743cd98a1da1c480a12b5bd40c2, rollback .76 8ea0c666fc40115834307874a660b8d1a93cb82a, core 0e04af007375d82daf8f7d3b36c71abb0c784e0b. Named Chromium unit inactive, actual browser CDP/tabs verified; full VPS reboot/autostart not tested here. No browser/profile change.
-- Next: reconcile actual receipts and existing documentation against current 2.22 criteria; read-only audit first. No new live operations, load testing or release solely to repeat completed evidence. 3.1 not started.
+- 2.22 TECHNICAL PASS, этап 2 22/22. Сверены actual receipts 2.12–2.19, пять COMPLETE цепочек, 19 automatic dispatch, результаты 17/29 и 240/711. Существующий two-agent transport принят только в проверенном scope. Не повторять тесты этапа 2. Независимое ревью .77 отсутствует; unattended wake, dynamic registration, multi-project and broader production acceptance не доказаны.
+- Active .77 addon d56118d6de2d3743cd98a1da1c480a12b5bd40c2, rollback .76 8ea0c666fc40115834307874a660b8d1a93cb82a, core 0e04af007375d82daf8f7d3b36c71abb0c784e0b. CI #46146662177 4/4; activation #46147668243; restart #46149694719. Local backup .75 #46064828572 integrity/restore ok. Named Chromium unit inactive, CDP/tabs verified; full VPS reboot/autostart and continuous/off-host dispatcher backup not established. Owner MCP status IDLE.
+- Next: audit existing technical contracts, source schemas/APIs, plan and DAG implementation before creating anything. Reuse existing architecture and components, identify missing contract only. No new agents, live operations, implementation or deployment solely for 3.1. 3.2 not started.
 
 ## Порядок работы с карточкой
 
@@ -25,7 +24,7 @@
 - Самостоятельно подобрать релевантные инженерные Skills и инструменты, использовать существующие решения и выполнить следующий конкретный технический шаг. Обычные внутренние решения в утверждённом scope не требуют дополнительных согласований.
 - Не менять цель, критерии, архитектуру, очередность или набор постоянных компонентов без решения владельца. Не вводить новые произвольные ограничения. Существующие требования к разрешениям, безопасности, секретам и production остаются без изменений.
 - После содержательного рабочего прохода обновить эту карточку: фактический результат, доказательство, остаток и следующее действие. История и детальные доказательства остаются в HANDOFF/STATUS_REGISTER, не дублировать их целиком.
-- До подтверждённого выполнения критериев 2.22 не переходить к 3.1 или другим пунктам, даже независимым. Изменить очередность может только владелец. Если дальнейшее выполнение невозможно, сообщить конкретный блокер, не имитировать продвижение.
+- До подтверждённого выполнения критериев 3.1 не переходить к 3.2 или другим пунктам, даже независимым. Изменить очередность может только владелец. Если дальнейшее выполнение невозможно, сообщить конкретный блокер, не имитировать продвижение.
 - После завершения пункта отметить его в ROADMAP и STATUS_REGISTER, записать доказательство в HANDOFF и заменить содержимое CURRENT_TASK на следующий пункт утверждённой очереди.
 - Краткий отчёт владельцу: **Сделано / Проверено / Осталось / Прогресс**. Не считать число коммитов, тестов или обновлений документов процентом завершения.
 
