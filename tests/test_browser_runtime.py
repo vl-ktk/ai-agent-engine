@@ -393,7 +393,11 @@ class RuntimeProtocolTests(RuntimeTests):
     async def test_protocol_rotation_captures_handoff_without_precreated_checkpoint(self):
         await self._protocol_rotation_continuation(revoked=True, capture=True)
 
-    async def _protocol_rotation_continuation(self, *, revoked, changed=False, capture=False):
+    async def test_protocol_rotation_uses_agent_handoff_receipt(self):
+        await self._protocol_rotation_continuation(revoked=True, capture=True, agent_receipt=True)
+
+    async def _protocol_rotation_continuation(self, *, revoked, changed=False, capture=False,
+                                              agent_receipt=False):
         from ai_agent_engine.agent_message_bus import MessagePrincipal
         routes,caps,successor = self.rotation_fixture()
         old = routes.active(agent_id="gpt1")
@@ -415,13 +419,38 @@ class RuntimeProtocolTests(RuntimeTests):
         else:
             cp,server = self.protocol_checkpoint(routes,caps,contexts)
         async with Client(server) as client:
+            if agent_receipt:
+                from ai_agent_engine.task_capability_mcp import create_task_capability_mcp
+                handoff_task = caps.assign(sender,recipient_id="gpt1",
+                    body="Report working context for handoff, not final result of original task",
+                    request_id="mcp_checkpoint_handoff_01")["task_id"]
+                grant = caps.issue(handoff_task,agent_id="gpt1",expected_generation=0)
+                async with Client(create_task_capability_mcp(caps)) as predecessor:
+                    read = await predecessor.call_tool("task_read",
+                        {"task_id":handoff_task,"capability":grant.token})
+                    self.assertFalse(read.is_error)
+                    saved = await predecessor.call_tool("task_submit",
+                        {"task_id":handoff_task,"capability":grant.token,"kind":"result",
+                         "body":json.dumps({"instructions":"Continue approved work",
+                            "summary":"Synthetic handoff","task_context":contexts})})
+                    self.assertFalse(saved.is_error)
+                collected = await client.call_tool("task_collect",{"task_id":handoff_task})
+                self.assertFalse(collected.is_error)
+                handoff_digest = json.loads(collected.content[0].text)["result_digest"]
             selected = await client.call_tool("browser_select_tab",
                 {"tab_id":"tab-4","operation_id":"select_cp_protocol_01"})
             self.assertFalse(selected.is_error)
             args = {"agent_id":"gpt1","expected_revision":1,
                     "successor_url":successor.url,"operation_id":"rotate_cp_protocol_01",
                     "source_sha256":"a"*64}
-            if capture:
+            if agent_receipt:
+                args["handoff"] = {"receipt_task_id":handoff_task}
+                args["source_sha256"] = handoff_digest
+                denied = await client.call_tool("browser_rotate_registered_chat",
+                    dict(args,source_sha256="0"*64,operation_id="rotate_cp_wrong_digest_01"))
+                self.assertTrue(denied.is_error)
+                self.assertEqual(routes.active(agent_id="gpt1"),old)
+            elif capture:
                 args["handoff"] = {"instructions":"Continue approved work",
                     "summary":"Synthetic handoff","task_context":contexts}
             else:
