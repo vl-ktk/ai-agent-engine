@@ -1,5 +1,7 @@
 # AI Agent Engine — актуальный реестр статусов
 
+**28.11.2026 — 29/121, единственный активный пункт 2.20 PARTIAL.** [CURRENT_TASK](../CURRENT_TASK.md), [ROADMAP](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). [PR #257](https://github.com/vl-ktk/ai-agent-engine/pull/257), head 38461be6e78d45a936c1e5113203f41ae2b6772d, [CI #46140924919](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46140924919) 4/4 GREEN: 2413 tests (82 skipped), 74 SDK, 2+2 Chromium. Scoped checkpoint delivery через task_read проверена на fixture. Реальная автоматическая смена чата, сквозная live-приёмка и независимое ревью не завершены; production .75 / rollback .74 без изменений. 2.21 не принят и не активен. Нижние записи исторические.
+
 **28.11.2026 — 29/121, 2.20 PARTIAL.** MCP protocol RED #46133653337; integration candidate head 2fc30b5af721279ccbc6e65e3bd4614008a7105d in draft PR #257; CI #46133992786 queued. Live capture/bootstrap transfer and independent review not completed; production .75 / rollback .74 unchanged. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
 
 **28.11.2026 — 29/121, 2.20 PARTIAL.** Host integration GREEN #46133424573 (4/4, 2405 tests, 80 skipped). Два новых MCP protocol tests head 55a9c679e5f65872479b030ba64748424349d626, CI #46133653337 in_progress. Реализация протокольной связки/приёмка ещё не завершены; production .75 / rollback .74 неизменны. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
