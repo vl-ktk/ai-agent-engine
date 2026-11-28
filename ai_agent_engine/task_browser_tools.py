@@ -260,7 +260,7 @@ class TaskBrowserTools:
             dispatcher = CapabilityDispatcher(store,routes,
                 LeasedCapabilityPort(self,store,routes))
             try:
-                return asdict(dispatcher.dispatch(
+                return asdict(dispatcher.dispatch_checkpointed(
                     DispatchApproval(task_id,recipient_id,expected_revision)))
             except (DispatchHold,CapabilityDenied,ChatRouteHold):
                 raise BrowserHold("CAPABILITY_DISPATCH_HOLD") from None
