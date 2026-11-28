@@ -131,6 +131,7 @@ class SendCheckpointStore:
               ON c.owner_id=a.owner_id AND c.project_id=a.project_id AND c.task_id=a.task_id
             WHERE a.owner_id=? AND a.project_id=? AND (a.sender_id=? OR a.recipient_id=?)
             ORDER BY a.task_id""", (*self._scope,agent,agent)).fetchall()
+        now = self._host._bus._clock()
         tasks = []
         for (mid,sender,recipient,body,digest,expires,assigned,corr,generation,
              grant_expires,revoked,result_kind,completed_at) in rows:
@@ -141,9 +142,13 @@ class SendCheckpointStore:
                 raise CheckpointHold('CAPABILITY_RESULT_MISMATCH')
             if completed_at is not None:
                 continue
-            # Preserve all unfinished assignments, even if their grant was
-            # revoked or has expired. The core, not the checkpoint, decides
-            # whether a new grant is allowed. No token or token hash is read.
+            # An expired assignment cannot be issued or read by the capability
+            # store. Its durable history stays intact, but it is no longer a
+            # working-context obligation. An expired or revoked GRANT alone
+            # does not end a still-live assignment.
+            if expires <= now:
+                continue
+            # No token or token hash is read.
             state = ('CAPABILITY_ASSIGNED' if generation is None else
                      'CAPABILITY_REVOKED' if revoked else 'CAPABILITY_PENDING')
             dispatch = None
@@ -172,7 +177,8 @@ class SendCheckpointStore:
         """Persist a bounded, owner-approved bootstrap; do not silently drop tasks.
 
         task_context must cover every non-complete enrolled mailbox task and
-        capability assignment involving this principal, including already-ACKed tasks. The host must review supplied
+        unexpired incomplete capability assignment involving this principal,
+        including already-ACKed mailbox tasks. The host must review supplied
         summaries for privacy and accuracy; digests are integrity, not approval.
         """
         agent = self._principal(principal)
