@@ -1,3 +1,9 @@
+# HANDOFF — 28.11.2026 — 2.20 PARTIAL (rotation + continuation candidate)
+
+Test-only commit 72b51a258c24ed047fe53fa4e7669d348e6b4510 in draft PR #257: successor consumes saved subtotal 17, resumes same task (+5), records 22 with same correlation; restart replay and uncertain-create no dispatch. RED confirmed CI #46138842111, job 140960064987: 2411 tests, 82 skipped, exactly 2 errors missing capture_rotate_and_continue, wheel success. Implemented candidate f2a79f8799d94aa5668fd3545bd2b67c7eec200f, blob 9421509e6944975eb064897d8c344f4fbced7fc9, +55 lines in existing SendChatRotation. Composes existing checkpoint/rotation and CapabilityDispatcher with same writer/registry; validates incoming unissued assignment against checkpoint, no continuation after uncertain creation, dispatcher preserves its existing generation and unknown-send semantics. Dispatch outside outer writer lock. No new endpoint, schema or dependency. This is internal synthetic-port integration, not yet live creation or already-issued task recovery. Next verify CI for exact candidate; inspect failures if any, review scope and replay behavior before any release. Existing historical live creation and CAS evidence below remains valid; do not repeat it. No production change, independent review pending, 29/121.
+
+---
+
 # HANDOFF — 28.11.2026 — 2.20 PARTIAL (historical live creation and rotation recovered)
 
 Correction to previous entry: real new-chat creation and bootstrap were already demonstrated, not missing as isolated functionality. Do not rebuild or repeat them. Exact source history:
