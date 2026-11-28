@@ -1,0 +1,17 @@
+[Unit]
+Description=AI Agent Engine host health check
+
+# Oracle Linux 9 adaptation of infra/systemd/ae-host-check.service.
+# Oracle Linux names the SSH daemon "sshd.service" and uses "chronyd.service"
+# instead of "systemd-timesyncd.service". The mechanism and checks are unchanged.
+
+[Service]
+Type=oneshot
+User=ae-runtime
+Group=ae-runtime
+ExecStart=/usr/bin/systemctl is-active --quiet sshd.service
+ExecStart=/usr/bin/systemctl is-active --quiet systemd-journald.service
+ExecStart=/usr/bin/systemctl is-active --quiet chronyd.service
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
