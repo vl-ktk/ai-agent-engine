@@ -57,6 +57,12 @@
 - Release candidate 0.3.76a0 [05f0a76](https://github.com/vl-ktk/ai-agent-engine/commit/05f0a7692afc5fb339cf765ed606ab32d27963c5), [CI #46143898562](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46143898562). Только pyproject.toml и два существующих stage/activate скрипта обновлены до новой версии и предыдущего активного SHA 06d3976debc1dbf91cbc9b2391c38036c262e06d; при откате активации восстанавливаются точные исходные байты unit только если они изменились. Не менялись функциональные файлы, workflow, права, секреты или транспорт.
 - После GREEN release CI выполнить merge pinned head и один owner-admin stage request (immutable parent SHA, SHA256 точного ранее committed скрипта), прочитать STAGED_PASS; затем отдельная штатная активация с сохранением rollback, затем live-приёмка 2.20. Не менять main во время owner-admin job: workflow проверяет точный SHA main. Не повторять запрос, если результат неизвестен. Не обходить owner actor gate. Доступный GitHub MCP не перечисляет push-triggered runs без ID; публичный API проверен и недоступен через web. Production до подтверждённого ACTIVATED_PASS считать 0.3.75a0.
 
+## 28.11.2026 — релиз 0.3.76a0 слит в main
+
+- Release CI #46143898562 первоначально выявил одну ошибку test_version_matches_the_package_version: старый VERSION скрипта acceptance. Исправлены только version guards существующих acceptance/diagnose/composer/session скриптов. Итоговый head a599adbbfa6e73f0a60931c05de0ed98ed6a5794, [CI #46144060894](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46144060894): 4/4 success, Python 3.11 job 140976141152 — 2417 tests OK (86 skipped). Функциональный код не изменён относительно 600a969.
+- PR #257 merged=true, merge SHA 1f436c5abe0871b51702549309a9762649d52597. Owner runtime IDLE. Авторское ревью было выполнено; независимого ревью нет.
+- Следующее: единственный stage request существующего owner-admin канала для 0.3.76a0 с ожидаемым core 0e04af007375d82daf8f7d3b36c71abb0c784e0b и OLD addon 06d3976debc1dbf91cbc9b2391c38036c262e06d. После запроса не менять main до окончательного результата. Не считать запрос установкой. Затем separate activate и live acceptance.
+
 ## Что осталось
 
 1. Связать существующий механизм выбора/создания successor с capture актуального рабочего checkpoint и дальнейшим dispatch/continuation. Проверенный вариант ротации принимает уже созданный successor; автоматическое создание и получение актуального checkpoint из реальной незавершённой задачи ещё не доказаны. Не создавать второй механизм ротации или передачи контекста.
