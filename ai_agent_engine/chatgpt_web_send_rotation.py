@@ -105,6 +105,45 @@ class SendChatRotation:
                     AND operation_id=? AND state='OBSERVED' ''',(*self._scope,agent,rev,op))
         return self._state(self._row(agent,rev),rev)
 
+    def capture_and_rotate(self, principal, *, expected_revision, instructions,
+                           source_sha256, summary, task_context,
+                           port: SyntheticCreatePort):
+        """One internal checkpoint/rotation operation over a trusted synthetic port.
+
+        The caller supplies the approved handoff and predecessor revision.
+        Replays recover the original checkpoint, even after task completion;
+        a changed request cannot create another chat for that revision.
+        """
+        with self._lock:
+            agent = self._cp._principal(principal)
+            if type(expected_revision) is not int or expected_revision < 1:
+                raise RotationHold('INVALID_ROUTE_REVISION')
+            row = self._row(agent, expected_revision)
+            if row is not None:
+                cp = self._cp.load(principal, row[1])
+                saved = json.loads(cp.bootstrap)
+                contexts = {task['task_id']: task['approved_context']
+                            for task in saved['tasks']}
+                if (cp.route_revision != expected_revision
+                        or saved['source_sha256'] != source_sha256
+                        or saved['instructions'] != instructions
+                        or saved['summary'] != summary
+                        or type(task_context) is not dict
+                        or contexts != task_context):
+                    raise RotationHold('ROTATION_REQUEST_CHANGED')
+            else:
+                if self._host.resolver._route(agent).revision != expected_revision:
+                    raise RotationHold('ROUTE_REVISION_CHANGED')
+                if self._db.execute('''SELECT 1 FROM ae_send_only_rotations
+                    WHERE owner_id=? AND project_id=? AND agent_id=?
+                      AND state!='COMPLETE' ''', (*self._scope, agent)).fetchone():
+                    raise RotationHold('ROTATION_ALREADY_FENCED')
+                cp = self._cp.capture(principal, instructions=instructions,
+                    source_sha256=source_sha256, summary=summary,
+                    task_context=task_context)
+            return self.rotate(principal, cp.checkpoint_id,
+                               source_sha256=source_sha256, port=port)
+
     def rotate(self, principal, checkpoint_id, *, source_sha256, port: SyntheticCreatePort):
         """At most one synthetic create per agent/predecessor revision.
 
