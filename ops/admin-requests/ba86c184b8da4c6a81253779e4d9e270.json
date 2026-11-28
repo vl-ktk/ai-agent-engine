@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "ba86c184b8da4c6a81253779e4d9e270",
+  "source_sha": "b7f673e99581d0b33551ca002787993db03d4228",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_21_guarded_pending_restart.py",
+  "script_sha256": "e30d3fc3b13daf29f6c291f31006d23a54dc9ea33191b4dba29cb585dd731534"
+}
