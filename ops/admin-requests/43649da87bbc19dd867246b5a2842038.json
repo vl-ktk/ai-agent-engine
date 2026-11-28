@@ -1,0 +1,1 @@
+{"expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b", "request_id": "43649da87bbc19dd867246b5a2842038", "schema": 1, "script": "ops/admin-scripts/migration_netcup_inventory.py", "script_sha256": "db1aa8d1bdc1813c9890a2352e58c2acc9174baaa971080bfca1f7f789229e32", "source_sha": "d7a0fd755f202c05a88d877f8e347c5a9d98fd18"}
