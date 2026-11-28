@@ -207,5 +207,121 @@ SendChatRotation(SendCheckpointStore(SendRecovery(SendOnlyHost(bus,routes,roles,
         self.assertEqual(len(self.routes.history(agent_id='alpha')),1)
 
 
+    def test_pending_capability_task_dispatches_once_on_successor(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore
+        from ai_agent_engine.task_capability_dispatch import (
+            CapabilityDispatcher, DispatchApproval, DispatchHold)
+        from test_task_capability_dispatch import SyntheticPort
+        caps = TaskCapabilityStore(self.bus)
+        mid = caps.assign(self.roles['beta'], recipient_id='alpha',
+                          body='synthetic', request_id='rotation_pending_cap')['task_id']
+        self.setup_rotation({mid:'Continue approved task'})
+        old = self.routes.active(agent_id='alpha')
+        port = Port(created)
+        out = self.run_rotation(port)
+        self.assertEqual((out.state,out.route_revision), ('COMPLETE',2))
+        bootstrap = json.loads(port.calls[0].bootstrap)
+        self.assertEqual(bootstrap['agent_id'],'alpha')
+        self.assertEqual(bootstrap['tasks'][0]['task_id'],mid)
+        self.assertEqual(bootstrap['tasks'][0]['correlation_id'],mid)
+        self.assertEqual(self.routes.history(agent_id='alpha')[0],old)
+        self.assertEqual(self.routes.active(agent_id='alpha').predecessor_id,old.conversation_id)
+        self.reopen()
+        caps = TaskCapabilityStore(self.bus)
+        worker = SyntheticPort(caps)
+        dispatcher = CapabilityDispatcher(caps,self.routes,worker)
+        with self.assertRaisesRegex(DispatchHold,'ROUTE_REVISION_CHANGED'):
+            dispatcher.dispatch(DispatchApproval(mid,'alpha',1))
+        self.assertEqual(worker.calls,0)
+        approved = DispatchApproval(mid,'alpha',2)
+        result = dispatcher.dispatch(approved)
+        self.assertEqual((result.status,result.task_id,result.route_revision,result.generation),
+                         ('RESULT_RECORDED',mid,2,1))
+        self.assertTrue(worker.fenced)
+        receipt = caps.collect_result(mid)
+        self.assertEqual((receipt['task_id'],receipt['agent_id'],receipt['correlation_id'],receipt['body']),
+                         (mid,'alpha',mid,'synthetic completed'))
+        self.assertEqual(dispatcher.dispatch(approved),result)
+        self.assertEqual(worker.calls,1)
+        self.assertEqual(self.run_rotation(port),out)
+        self.assertEqual(len(port.calls),1)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM ae_task_assignments').fetchone()[0],1)
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM ae_agent_messages').fetchone()[0],0)
+        self.assertEqual(json.loads(self.save(self.store).bootstrap)['tasks'],[])
+
+    def test_existing_grant_requires_explicit_rotation_before_continuation(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore, CapabilityDenied
+        from ai_agent_engine.task_capability_dispatch import (
+            CapabilityDispatcher, DispatchApproval, DispatchHold)
+        from test_task_capability_dispatch import SyntheticPort
+        caps = TaskCapabilityStore(self.bus)
+        mid = caps.assign(self.roles['beta'],recipient_id='alpha',
+                          body='synthetic',request_id='rotation_existing_cap')['task_id']
+        prior = caps.issue(mid,agent_id='alpha',expected_generation=0)
+        caps.revoke(mid,expected_generation=1)
+        self.setup_rotation({mid:'Resume reviewed work without repeating effects'})
+        self.assertNotIn(prior.token,self.cp.bootstrap)
+        self.assertEqual(self.run_rotation(Port(created)).route_revision,2)
+        worker = SyntheticPort(caps)
+        with self.assertRaisesRegex(DispatchHold,'GRANT_ALREADY_ISSUED'):
+            CapabilityDispatcher(caps,self.routes,worker).dispatch(DispatchApproval(mid,'alpha',2))
+        self.assertEqual(worker.calls,0)
+        fresh = caps.issue(mid,agent_id='alpha',expected_generation=1)
+        self.assertEqual(fresh.generation,2)
+        self.assertLessEqual(fresh.expires_at,caps._assignment(mid)[5])
+        with self.assertRaisesRegex(CapabilityDenied,'CAPABILITY_DENIED'):
+            caps.read_task(mid,prior.token)
+        read = caps.read_task(mid,fresh.token)
+        self.assertEqual((read['task_id'],read['agent_id'],read['correlation_id']),(mid,'alpha',mid))
+        self.assertEqual(caps.submit_result(mid,fresh.token,kind='result',body='continued')['status'],'RECORDED')
+        self.assertEqual(caps.collect_result(mid)['body'],'continued')
+
+    def test_unknown_capability_send_is_not_replayed_on_successor(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore
+        from ai_agent_engine.task_capability_dispatch import (
+            CapabilityDispatcher, DispatchApproval, DispatchHold)
+        from test_task_capability_dispatch import SyntheticPort
+        caps = TaskCapabilityStore(self.bus)
+        mid = caps.assign(self.roles['beta'],recipient_id='alpha',
+                          body='synthetic',request_id='rotation_unknown_cap')['task_id']
+        worker = SyntheticPort(caps,mode='unknown')
+        dispatcher = CapabilityDispatcher(caps,self.routes,worker)
+        previous = DispatchApproval(mid,'alpha',1)
+        self.assertEqual(dispatcher.dispatch(previous).status,'UNKNOWN_SEND')
+        self.setup_rotation({mid:'Uncertain send; do not repeat'})
+        self.assertEqual(self.run_rotation(Port(created)).route_revision,2)
+        self.reopen()
+        caps = TaskCapabilityStore(self.bus)
+        fresh_port = SyntheticPort(caps)
+        dispatcher = CapabilityDispatcher(caps,self.routes,fresh_port)
+        with self.assertRaisesRegex(DispatchHold,'DISPATCH_APPROVAL_CHANGED'):
+            dispatcher.dispatch(DispatchApproval(mid,'alpha',2))
+        self.assertEqual(dispatcher.dispatch(previous).status,'UNKNOWN_SEND')
+        self.assertEqual(fresh_port.calls,0)
+        self.assertEqual(worker.calls,1)
+        self.assertIsNone(caps.collect_result(mid))
+
+    def test_expired_assignment_is_preserved_but_not_activated(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore, CapabilityDenied
+        from ai_agent_engine.task_capability_dispatch import (
+            CapabilityDispatcher, DispatchApproval, DispatchHold)
+        from test_task_capability_dispatch import SyntheticPort
+        now = [1000.0]
+        caps = TaskCapabilityStore(self.bus,clock=lambda:now[0])
+        mid = caps.assign(self.roles['beta'],recipient_id='alpha',
+                          body='synthetic',request_id='rotation_expired_cap',ttl_seconds=60)['task_id']
+        now[0] = 1061.0
+        self.setup_rotation({mid:'Expired assignment; await core decision'})
+        self.assertEqual(json.loads(self.cp.bootstrap)['tasks'][0]['expires_at'],1060.0)
+        self.assertEqual(self.run_rotation(Port(created)).route_revision,2)
+        worker = SyntheticPort(caps)
+        with self.assertRaisesRegex(DispatchHold,'ASSIGNMENT_DENIED'):
+            CapabilityDispatcher(caps,self.routes,worker).dispatch(DispatchApproval(mid,'alpha',2))
+        with self.assertRaisesRegex(CapabilityDenied,'ASSIGNMENT_DENIED'):
+            caps.issue(mid,agent_id='alpha',expected_generation=0)
+        self.assertEqual(worker.calls,0)
+        self.assertIsNone(caps.collect_result(mid))
+
+
 if __name__ == '__main__':
     unittest.main()
