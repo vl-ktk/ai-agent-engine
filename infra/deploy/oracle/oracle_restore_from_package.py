@@ -148,66 +148,44 @@ def publish_snapshot(path):
 
 
 def install_extras():
+    """Place every out-of-backup path from the package with Netcup-equivalent ownership.
+
+    /etc keeps root ownership and private modes; /var/lib/ai-agent-engine and
+    the browser profile stay private to ae-runtime.
+    """
     owner = pwd.getpwnam(RUNTIME)
     installed = []
     extra = STAGE / "extra"
+    if not extra.is_dir():
+        return installed
 
-    # /etc/ai-agent-engine (configuration and secrets) stays root-owned and private.
-    source_etc = extra / "etc" / "ai-agent-engine"
-    if source_etc.is_dir():
-        destination = Path("/etc/ai-agent-engine")
-        destination.mkdir(parents=True, exist_ok=True)
-        os.chmod(destination, 0o700)
-        for item in source_etc.rglob("*"):
-            target = destination / item.relative_to(source_etc)
-            if item.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-                os.chmod(target, 0o700)
-            elif item.is_file():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(item, target)
-                os.chown(target, 0, 0)
-                os.chmod(target, 0o600 if "secrets" in target.parts else 0o640)
-                installed.append(str(target))
-
-    # Runtime state of the WEB-18 addon stays private to ae-runtime.
-    source_state = extra / "var" / "lib" / "ai-agent-engine" / "web18-mcp"
-    if source_state.is_dir():
-        destination = STATE / "web18-mcp"
-        destination.mkdir(parents=True, exist_ok=True)
-        for item in source_state.rglob("*"):
-            target = destination / item.relative_to(source_state)
-            if item.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-                os.chown(target, owner.pw_uid, owner.pw_gid)
-                os.chmod(target, 0o700)
-            elif item.is_file():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(item, target)
-                os.chown(target, owner.pw_uid, owner.pw_gid)
-                os.chmod(target, 0o600)
-                installed.append(str(target))
-        os.chown(destination, owner.pw_uid, owner.pw_gid)
-        os.chmod(destination, 0o700)
-
-    # Browser profile: owner-private, same path as on Netcup.
-    source_profile = extra / "opt" / "ai-agent-engine" / "owner-web18-chromium-2"
-    if source_profile.is_dir():
-        PROFILE.mkdir(parents=True, exist_ok=True)
-        for item in source_profile.rglob("*"):
-            target = PROFILE / item.relative_to(source_profile)
-            if item.is_dir():
-                target.mkdir(parents=True, exist_ok=True)
-                os.chown(target, owner.pw_uid, owner.pw_gid)
-                os.chmod(target, 0o700)
-            elif item.is_file():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(item, target)
-                os.chown(target, owner.pw_uid, owner.pw_gid)
-                os.chmod(target, 0o600)
-                installed.append(str(target))
-        os.chown(PROFILE, owner.pw_uid, owner.pw_gid)
-        os.chmod(PROFILE, 0o700)
+    for source in sorted(extra.rglob("*")):
+        relative = source.relative_to(extra)
+        parts = relative.parts
+        if parts[0] == "etc":
+            target = Path("/etc") / Path(*parts[1:])
+            base, group, file_mode = 0, 0, 0o600
+            if "secrets" not in parts:
+                file_mode = 0o640
+        elif parts[0] == "var" and len(parts) > 2 and parts[1] == "lib" \
+                and parts[2] == "ai-agent-engine":
+            target = Path("/var/lib/ai-agent-engine") / Path(*parts[3:])
+            base, group, file_mode = owner.pw_uid, owner.pw_gid, 0o600
+        elif parts[0] == "opt" and len(parts) > 2 and parts[1] == "ai-agent-engine":
+            target = Path("/opt/ai-agent-engine") / Path(*parts[2:])
+            base, group, file_mode = owner.pw_uid, owner.pw_gid, 0o600
+        else:
+            continue
+        if source.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            os.chown(target, base, group)
+            os.chmod(target, 0o700)
+        elif source.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+            os.chown(target, base, group)
+            os.chmod(target, file_mode)
+            installed.append(str(target))
 
     # systemd units and the standalone backup code.
     units = STAGE / "units"

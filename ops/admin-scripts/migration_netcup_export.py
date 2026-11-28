@@ -31,11 +31,29 @@ TRANSFER_KEY = WORK / "transfer_ed25519"
 TRANSFER_KEY_PUB = WORK / "transfer_ed25519.pub"
 
 # Everything that the standard backup does not cover but the runtime needs.
-EXTRA_PATHS = (
+# The state list is derived from the live host: every directory under
+# /var/lib/ai-agent-engine except the three the standard snapshot already
+# contains, plus the private configuration tree and the browser profile.
+SNAPSHOT_COVERED = ("projects", "workspaces", "artifacts")
+FIXED_EXTRA_PATHS = (
     "/etc/ai-agent-engine",
-    "/var/lib/ai-agent-engine/web18-mcp",
     "/opt/ai-agent-engine/owner-web18-chromium-2",
 )
+
+
+def extra_paths():
+    paths = list(FIXED_EXTRA_PATHS)
+    try:
+        names = sorted(os.listdir(STATE))
+    except OSError:
+        names = []
+    for name in names:
+        if name in SNAPSHOT_COVERED or name.startswith("."):
+            continue
+        candidate = STATE / name
+        if candidate.is_dir() and not candidate.is_symlink():
+            paths.append(str(candidate))
+    return paths
 
 
 def run(argv, timeout=600, env=None):
@@ -90,8 +108,10 @@ def verify_snapshot(path):
 
 
 def collect_units():
+    # Engine units are "ae-*.service|timer"; the WEB-18 GUI family uses the
+    # "aeweb18-*.service" prefix. Both belong to the runtime configuration.
     names = sorted(name for name in os.listdir(UNIT_DIR)
-                   if name.startswith("ae-") and name.endswith((".service", ".timer")))
+                   if name.startswith("ae") and name.endswith((".service", ".timer")))
     return [str(UNIT_DIR / name) for name in names]
 
 
@@ -113,7 +133,7 @@ def build_package():
         entries.append("snapshot/" + snapshot.name + "/" + name)
 
     # 2. everything outside the standard backup
-    for path in EXTRA_PATHS:
+    for path in extra_paths():
         source = Path(path)
         if not source.exists():
             continue
