@@ -63,13 +63,19 @@
 - PR #257 merged=true, merge SHA 1f436c5abe0871b51702549309a9762649d52597. Owner runtime IDLE. Авторское ревью было выполнено; независимого ревью нет.
 - Следующее: единственный stage request существующего owner-admin канала для 0.3.76a0 с ожидаемым core 0e04af007375d82daf8f7d3b36c71abb0c784e0b и OLD addon 06d3976debc1dbf91cbc9b2391c38036c262e06d. После запроса не менять main до окончательного результата. Не считать запрос установкой. Затем separate activate и live acceptance.
 
+## 28.11.2026 — 0.3.76a0 ACTIVE на Netcup
+
+- Stage request c51de39b76f54ba8ad208af893bb76d0, commit fe4f434ce1dca5862c2d213689226844fc8799a0, [run #46144577218](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46144577218), job 140977680164 SUCCESS: STAGED_PASS, source 8ea0c666fc40115834307874a660b8d1a93cb82a, прежняя active .75 не изменена до активации.
+- Activation request b7eb69f4452d48a78d78f67a0ea610d3, commit b66461baa7a6a78405d06a7158e69b22715b954d, [run #46144837878](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46144837878), job 140978478502 SUCCESS. Actual ACTIVATED_PASS 2026-11-28T12:30:39Z: version 0.3.76a0, addon 8ea0c666fc40115834307874a660b8d1a93cb82a, rollback 06d3976debc1dbf91cbc9b2391c38036c262e06d, core 0e04af007375d82daf8f7d3b36c71abb0c784e0b. Routes preserved, config/credentials/browser grants unchanged, worker connector/reusable delivery enabled. Post-activation owner runtime responds IDLE.
+- Live acceptance not yet performed. Connected owner MCP still advertises the old four-argument browser_rotate_registered_chat schema, without checkpoint_id/source_sha256/handoff. Do not invoke old route-only rotation in place of checkpoint-aware acceptance. Refresh the connector tool schema via its supported interface before live scenario. No new deployment needed merely for cached schema. Do not create test assignments or rotate an existing route until the checkpoint-aware interface is usable. No new functionality.
+
 ## Что осталось
 
 1. Связать существующий механизм выбора/создания successor с capture актуального рабочего checkpoint и дальнейшим dispatch/continuation. Проверенный вариант ротации принимает уже созданный successor; автоматическое создание и получение актуального checkpoint из реальной незавершённой задачи ещё не доказаны. Не создавать второй механизм ротации или передачи контекста.
 2. Провести ревью именно этой интеграции, устранить конкретные дефекты, проверить совместимость и необходимые тесты. Не добавлять повторные fixture-тесты ради отчёта.
 3. Выполнить один согласованный сквозной live-сценарий 2.20 на Netcup после приёмки и разрешённой выкладки, проверить реальные идентификаторы, прежний маршрут, отсутствие дублей и MCP receipt. Не закрывать пункт на основании offline PASS. Не повторять неопределённые внешние действия вслепую.
 
-**Следующее действие:** в существующей ветке #257 сверить фактический доступный механизм создания successor и получения checkpoint с текущей интеграцией, определить отсутствующую связку и реализовать её в пределах утверждённой архитектуры и доступных полномочий. Если конкретный live-механизм отсутствует, установить причину, найти применимый способ в рамках текущего пункта и выполнить доступные работы; при необходимости отдельного решения владельца указать конкретное действие и причину. Не подменять это исследованием альтернативных архитектур, повторением тестов или переходом к 2.21.
+**Следующее действие:** проверить доступность обновлённой схемы owner MCP, затем выполнить один owner-approved live scenario 2.20 с сохранением незавершённого task_id и actual Workers receipt. Релиз активирован, не повторять выкладку без выявленного дефекта.
 
 ## Порядок работы с карточкой
 
