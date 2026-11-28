@@ -1,5 +1,7 @@
 # AI Agent Engine — актуальный реестр статусов
 
+**28.11.2026 — 29/121, 2.20 PARTIAL.** RED подтверждён в CI #46130734552 (2 failures/1 error по трём регрессиям). Исправление checkpoint в draft PR #257, commit fe82adbfa6da11e6687fe6600d4495085b26cae3, [CI #46131029231](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46131029231) in progress. GREEN, интеграция и live-приёмка не подтверждены. Production .75 / rollback .74 неизменны. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
+
 **28.11.2026 — 29/121, 2.20 PARTIAL.** Этап 2: 19/23. Checkpoint старого транспорта не охватывает capability assignments; добавлены три regression tests в [draft PR #257](https://github.com/vl-ktk/ai-agent-engine/pull/257), [CI #46130734552](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46130734552) in progress, итог не подтверждён. Реализация и live-приёмка не завершены, production неизменен. Последняя подтверждённая .75 / rollback .74. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
 
 **28.11.2026 — 29/121, 2.19 PASS (штатный reconnect).** Этап 2: 19/23. Живой owner MCP HOLD→ENDED→IDLE→RUNNING; CDP вернул 13 разрешённых вкладок, unknown=0; диагностическая сессия завершена, IDLE. Неверная authority проверена fixture/CI, не подменой production host. Без нового login, прав, рестарта служб и выкладки. Текущий 2.20, не начат. Последняя подтверждённая .75 / rollback .74. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
