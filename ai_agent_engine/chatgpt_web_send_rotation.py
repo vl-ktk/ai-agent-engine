@@ -217,6 +217,53 @@ class SendChatRotation:
         # Its activation runs outside the writer lock, allowing result callbacks.
         return out, dispatcher._dispatch(approval, expected_generation=generation)
 
+    def bind_verified_successor(self, principal, checkpoint_id, *, source_sha256,
+                                observation, rotation_key):
+        """Record a separately verified successor in the existing rotation journal.
+
+        The trusted caller owns the browser lease and quiescence. No browser
+        creation or submission occurs here. The journal binds checkpoint and
+        route before CAS, so task-scoped reads can recover the approved context.
+        """
+        from .chatgpt_web_routes import _OP_ID
+        with self._lock:
+            cp = self._cp.load(principal,checkpoint_id)
+            data = json.loads(cp.bootstrap)
+            agent, rev = cp.agent_id, cp.route_revision
+            if source_sha256 != data['source_sha256']:
+                raise RotationHold('SOURCE_CHANGED')
+            if type(rotation_key) is not str or not _OP_ID.fullmatch(rotation_key):
+                raise RotationHold('INVALID_ROTATION')
+            conversation,url = self._routes._observation(agent,observation)
+            row = self._row(agent,rev)
+            if row is None:
+                self._cp.assert_current(principal,checkpoint_id,source_sha256=source_sha256)
+                if self._db.execute('''SELECT 1 FROM ae_send_only_rotations
+                    WHERE owner_id=? AND project_id=? AND
+                    ((agent_id=? AND state!='COMPLETE') OR operation_id=?)''',
+                    (*self._scope,agent,rotation_key)).fetchone():
+                    raise RotationHold('ROTATION_ALREADY_FENCED')
+                if conversation == data['predecessor_id'] or self._db.execute(
+                    'SELECT 1 FROM ae_chatgpt_routes WHERE owner_id=? AND conversation_id=?',
+                    (self._scope[0],conversation)).fetchone():
+                    raise RotationHold('CONVERSATION_ALREADY_ASSIGNED')
+                if self._db.execute('''SELECT 1 FROM ae_chatgpt_routes
+                    WHERE owner_id=? AND project_id=? AND agent_id=? AND rotation_key=?''',
+                    (*self._scope,agent,rotation_key)).fetchone():
+                    raise RotationHold('ROTATION_ALREADY_FENCED')
+                with self._db:
+                    self._db.execute('''INSERT INTO ae_send_only_rotations VALUES
+                        (?,?,?,?,?,?,'OBSERVED',?,?)''',
+                        (*self._scope,agent,rev,rotation_key,checkpoint_id,conversation,url))
+                row = self._row(agent,rev)
+            if (row[:2] != (rotation_key,checkpoint_id)
+                    or row[2] not in ('OBSERVED','COMPLETE')
+                    or row[3:] != (conversation,url)):
+                raise RotationHold('ROTATION_ALREADY_FENCED')
+            self._finish(principal,cp,data,row,source_sha256)
+            return next(r for r in self._routes.history(agent_id=agent)
+                        if r.revision == rev+1 and r.rotation_key == rotation_key)
+
     def rotate(self, principal, checkpoint_id, *, source_sha256, port: SyntheticCreatePort):
         """At most one synthetic create per agent/predecessor revision.
 
