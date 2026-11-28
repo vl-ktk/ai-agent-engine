@@ -201,13 +201,42 @@ class TaskBrowserTools:
                         checkpoints = SendCheckpointStore(SendRecovery(
                             SendOnlyHost(bus, checkpoint_routes, principals, unavailable_send)))
                         if handoff is not None:
-                            if (type(handoff) is not dict
-                                    or set(handoff) != {"instructions","summary","task_context"}):
+                            if type(handoff) is not dict:
+                                raise BrowserHold("INVALID_TOOL_CALL")
+                            if set(handoff) == {"receipt_task_id"}:
+                                from .task_capabilities import TaskCapabilityStore, CapabilityDenied
+                                from .task_correlated_return import result_digest
+                                import hmac
+                                try:
+                                    store = TaskCapabilityStore(bus)
+                                    receipt_id = handoff["receipt_task_id"]
+                                    receipt = store.collect_result(receipt_id)
+                                    assignment = store._assignment(receipt_id)
+                                    if (receipt is None or assignment is None
+                                            or receipt["agent_id"] != agent_id
+                                            or receipt["kind"] != "result"
+                                            or assignment[0] != agent_id
+                                            or assignment[1] not in principals[agent_id].allowed_peers
+                                            or not hmac.compare_digest(result_digest(receipt),source_sha256)):
+                                        raise ValueError("handoff receipt")
+                                    handoff_data = json.loads(receipt["body"])
+                                    if (type(handoff_data) is not dict
+                                            or set(handoff_data) != {"instructions","summary","task_context","route_revision"}
+                                            or type(handoff_data["route_revision"]) is not int
+                                            or handoff_data["route_revision"] != expected_revision):
+                                        raise ValueError("handoff revision")
+                                    approved_handoff = {k:handoff_data[k] for k in
+                                        ("instructions","summary","task_context")}
+                                except (CapabilityDenied, ValueError, TypeError, KeyError):
+                                    raise BrowserHold("HANDOFF_RECEIPT_DENIED") from None
+                            elif set(handoff) == {"instructions","summary","task_context"}:
+                                approved_handoff = handoff
+                            else:
                                 raise BrowserHold("INVALID_TOOL_CALL")
                             try:
                                 selected_checkpoint_id = checkpoints.capture(
                                     principals[agent_id], source_sha256=source_sha256,
-                                    **handoff).checkpoint_id
+                                    **approved_handoff).checkpoint_id
                             except CheckpointHold as exc:
                                 raise BrowserHold(str(exc)) from None
                         require_current_rotation_checkpoint(
