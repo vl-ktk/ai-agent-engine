@@ -134,7 +134,7 @@ class TaskBrowserTools:
     def rotate_registered_chat(self, agent_id: str, expected_revision: int,
                                successor_url: str, rotation_key: str, *,
                                checkpoint_id=None, source_sha256=None,
-                               checkpoint_peers=None) -> str:
+                               checkpoint_peers=None, handoff=None) -> str:
         """Owner-runtime-only binding of an explicitly selected existing chat."""
         from .chatgpt_web_route_capture import (
             PinnedProjectChat, observe_selected_successor,
@@ -174,15 +174,16 @@ class TaskBrowserTools:
                         raise BrowserHold("SUCCESSOR_CHAT_UNVERIFIED")
                     observation = observe_selected_successor(
                         pin, page, self._browser._context.pages)
+                    selected_checkpoint_id = checkpoint_id
                     if any(v is not None for v in
-                           (checkpoint_id, source_sha256, checkpoint_peers)):
+                           (checkpoint_id, source_sha256, checkpoint_peers, handoff)):
                         from .agent_message_binding import parse_host_agent_peers
                         from .agent_message_bus import AgentMessageBus, MessagePrincipal
                         from .chatgpt_web_send_host import SendOnlyHost
                         from .chatgpt_web_send_recovery import SendRecovery
-                        from .chatgpt_web_send_checkpoint import SendCheckpointStore
-                        if any(v is None for v in
-                               (checkpoint_id, source_sha256, checkpoint_peers)):
+                        from .chatgpt_web_send_checkpoint import SendCheckpointStore, CheckpointHold
+                        if (source_sha256 is None or checkpoint_peers is None
+                                or (checkpoint_id is None) == (handoff is None)):
                             raise BrowserHold("CHECKPOINT_SCOPE_DENIED")
                         peers = parse_host_agent_peers(checkpoint_peers)
                         if agent_id not in peers:
@@ -199,15 +200,25 @@ class TaskBrowserTools:
                             raise BrowserHold("CHECKPOINT_SEND_UNAVAILABLE")
                         checkpoints = SendCheckpointStore(SendRecovery(
                             SendOnlyHost(bus, checkpoint_routes, principals, unavailable_send)))
+                        if handoff is not None:
+                            if (type(handoff) is not dict
+                                    or set(handoff) != {"instructions","summary","task_context"}):
+                                raise BrowserHold("INVALID_TOOL_CALL")
+                            try:
+                                selected_checkpoint_id = checkpoints.capture(
+                                    principals[agent_id], source_sha256=source_sha256,
+                                    **handoff).checkpoint_id
+                            except CheckpointHold as exc:
+                                raise BrowserHold(str(exc)) from None
                         require_current_rotation_checkpoint(
                             db, self._inbox._lock, pin, routes.active(agent_id=agent_id),
                             expected_conversation_id=row[1], expected_revision=expected_revision,
                             checkpoints=checkpoints, principal=principals[agent_id],
-                            checkpoint_id=checkpoint_id, source_sha256=source_sha256)
+                            checkpoint_id=selected_checkpoint_id, source_sha256=source_sha256)
                         from .chatgpt_web_send_rotation import SendChatRotation, RotationHold
                         try:
                             route = SendChatRotation(checkpoints).bind_verified_successor(
-                                principals[agent_id], checkpoint_id,
+                                principals[agent_id], selected_checkpoint_id,
                                 source_sha256=source_sha256, observation=observation,
                                 rotation_key=rotation_key)
                         except RotationHold as exc:
@@ -221,8 +232,11 @@ class TaskBrowserTools:
                         )
                 except ChatRouteHold as exc:
                     raise BrowserHold(str(exc)) from None
-                return {"status": "ROTATED", "agent_id": route.agent_id,
-                        "revision": route.revision}
+                result = {"status": "ROTATED", "agent_id": route.agent_id,
+                          "revision": route.revision}
+                if handoff is not None:
+                    result["checkpoint_id"] = selected_checkpoint_id
+                return result
         result = self._gate.run(self._task_id, self._scope,
                                 actor_id=self._worker_id,
                                 action=ProtectedAction.EXECUTE_TOOL,
