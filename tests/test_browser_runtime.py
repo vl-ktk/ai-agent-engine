@@ -387,7 +387,10 @@ class RuntimeProtocolTests(RuntimeTests):
     async def test_protocol_rotation_continues_revoked_manual_grant(self):
         await self._protocol_rotation_continuation(revoked=True)
 
-    async def _protocol_rotation_continuation(self, *, revoked):
+    async def test_protocol_rotation_rejects_changed_revoked_grant(self):
+        await self._protocol_rotation_continuation(revoked=True, changed=True)
+
+    async def _protocol_rotation_continuation(self, *, revoked, changed=False):
         from ai_agent_engine.agent_message_bus import MessagePrincipal
         routes,caps,successor = self.rotation_fixture()
         old = routes.active(agent_id="gpt1")
@@ -451,7 +454,16 @@ class RuntimeProtocolTests(RuntimeTests):
             successor.get_by_role = lambda role,name,exact: Editor() if role == "textbox" else Send()
             dispatch_args = {"task_id":mid,"recipient_id":"gpt1",
                              "expected_revision":2,"operation_id":"dispatch_cp_protocol_01"}
+            if changed:
+                newer = caps.issue(mid, agent_id="gpt1", expected_generation=prior.generation)
+                caps.revoke(mid, expected_generation=newer.generation)
             dispatched = await client.call_tool("browser_dispatch_capability_task",dispatch_args)
+            if changed:
+                self.assertTrue(dispatched.is_error)
+                self.assertEqual(editor["sent"],[])
+                self.assertEqual(caps._row(mid)[2],2)
+                self.assertTrue(caps._row(mid)[5])
+                return
             self.assertFalse(dispatched.is_error)
             self.assertEqual(json.loads(dispatched.content[0].text)["status"],"SUBMITTED")
             self.assertEqual(json.loads(dispatched.content[0].text)["generation"],
