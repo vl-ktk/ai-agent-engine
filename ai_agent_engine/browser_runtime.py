@@ -261,7 +261,9 @@ class OwnerBrowserRuntime:
                         "CAPABILITY_DISPATCH_HOLD", "REGISTERED_ROUTE_UNAVAILABLE",
                         "CHECKPOINT_STALE", "CHECKPOINT_SCOPE_DENIED",
                         "CHECKPOINT_NOT_FOUND", "INVALID_CHECKPOINT_ID",
-                        "CHECKPOINT_INTEGRITY_MISMATCH"}:
+                        "CHECKPOINT_INTEGRITY_MISMATCH", "INVALID_APPROVED_CONTEXT",
+                        "INVALID_TASK_CONTEXT", "TASK_CONTEXT_INCOMPLETE_OR_FOREIGN",
+                        "BOOTSTRAP_TOO_LARGE"}:
                     self._record(task_id, operation_id, "rejected", digest(exc.code))
                 raise
             if write:
@@ -296,7 +298,7 @@ class OwnerBrowserRuntime:
     async def rotate_registered_chat(self, agent_id, expected_revision,
                                      successor_url, operation_id, *, allowed_agents,
                                      checkpoint_id=None, source_sha256=None,
-                                     checkpoint_peers=None):
+                                     checkpoint_peers=None, handoff=None):
         """Bind one owner-selected exact successor using the existing command fence."""
         if type(agent_id) is not str or agent_id not in allowed_agents:
             raise BrowserHold("REGISTERED_AGENT_DENIED")
@@ -312,13 +314,26 @@ class OwnerBrowserRuntime:
             raise BrowserHold("BROWSER_TASK_HOLD")
         rotation_key = "rot_" + digest([status["task_id"], operation_id])
         bound = {}
-        if checkpoint_id is not None or source_sha256 is not None:
-            if (type(checkpoint_id) is not str or not re.fullmatch(r"cp_[0-9a-f]{64}",checkpoint_id)
-                    or type(source_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}",source_sha256)
-                    or type(checkpoint_peers) is not dict):
+        if checkpoint_id is not None or source_sha256 is not None or handoff is not None:
+            if (type(source_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}",source_sha256)
+                    or type(checkpoint_peers) is not dict
+                    or (checkpoint_id is None) == (handoff is None)):
                 raise BrowserHold("INVALID_TOOL_CALL")
-            bound = dict(checkpoint_id=checkpoint_id, source_sha256=source_sha256,
-                         checkpoint_peers=checkpoint_peers)
+            bound = dict(source_sha256=source_sha256, checkpoint_peers=checkpoint_peers)
+            if checkpoint_id is not None:
+                if type(checkpoint_id) is not str or not re.fullmatch(r"cp_[0-9a-f]{64}",checkpoint_id):
+                    raise BrowserHold("INVALID_TOOL_CALL")
+                bound["checkpoint_id"] = checkpoint_id
+            else:
+                if (type(handoff) is not dict
+                        or set(handoff) != {"instructions", "summary", "task_context"}
+                        or any(type(handoff[k]) is not str or not 0 < len(handoff[k]) <= 4096
+                               for k in ("instructions", "summary"))
+                        or type(handoff["task_context"]) is not dict
+                        or any(type(k) is not str or type(v) is not str
+                               or not 0 < len(v) <= 4096 for k,v in handoff["task_context"].items())):
+                    raise BrowserHold("INVALID_TOOL_CALL")
+                bound["handoff"] = handoff
         return await self.invoke("_rotate_registered_chat", agent_id=agent_id,
                                  expected_revision=expected_revision,
                                  successor_url=successor_url,
@@ -612,15 +627,17 @@ def create_owner_runtime_mcp(runtime, *, bound_agent_id=None, agent_peers=None,
         async def browser_rotate_registered_chat(agent_id: str, expected_revision: int,
                                                  successor_url: str, operation_id: str,
                                                  checkpoint_id: str | None = None,
-                                                 source_sha256: str | None = None):
+                                                 source_sha256: str | None = None,
+                                                 handoff: dict | None = None):
             """Owner only: bind the already-selected verified successor to an existing agent.
-            No chat creation, navigation, sending, grant revocation or transcript transfer.
+            Supply a saved checkpoint ID or reviewed handoff with instructions, summary and task_context.
+            Do not include secrets. No chat creation, navigation, sending, grant revocation or transcript transfer.
             """
             try:
                 return await runtime.rotate_registered_chat(
                     agent_id, expected_revision, successor_url, operation_id,
                     allowed_agents=frozenset(principals),
-                    checkpoint_id=checkpoint_id, source_sha256=source_sha256,
+                    checkpoint_id=checkpoint_id, source_sha256=source_sha256, handoff=handoff,
                     checkpoint_peers={a: sorted(p.allowed_peers) for a,p in principals.items()})
             except BrowserHold as exc:
                 raise ToolError(exc.code) from None
