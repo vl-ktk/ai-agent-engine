@@ -4,7 +4,7 @@
 
 ## Текущий пункт
 
-**3.3 — Источники и владение рабочими областями. NOT_STARTED.**
+**3.3 — Источники и владение рабочими областями. Аудит выполнен, архитектурный выбор ожидает владельца.**
 Прогресс: 34/120 (28,33%); этап 3: 2/6, этапы 1–2 закрыты.
 Источник требований: [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md), 3.3. История: [HANDOFF.md](./HANDOFF.md). Реестр: [STATUS_REGISTER.md](./docs/STATUS_REGISTER.md). Утверждённый GPT DEVELOPMENT CORE v3.1.
 
@@ -18,6 +18,14 @@
 - **Решение владельца:** конкретный выбор моделей, окончательный состав, специализации и распределение моделей/агентов отложены до завершения 10.5. Не поднимать этот вопрос ранее. Промежуточные тестовые назначения не закрепляют финальную матрицу.
 - 3.1 DOCUMENTATION PASS; main plan v1, SQLite task schema 17 в исходнике, pinned core 0e04af007375d82daf8f7d3b36c71abb0c784e0b schema 10. Интеграция 4.2/4.6–4.9, acceptance 3.5. Active .77 addon d56118d6de2d3743cd98a1da1c480a12b5bd40c2; rollback .76 8ea0c666fc40115834307874a660b8d1a93cb82a. 2.22 TECHNICAL PASS в scope двух агентов; backup .75 local only, Chromium autostart after full reboot not proven. No changes to runtime.
 - Next: audit existing project/source/workspace locks, TaskInbox/WorkspaceRoot/TaskDAG and evidence. Review already approved rules before presenting only genuine outstanding architectural decisions. 3.4 not started.
+
+## Аудит 3.3 и открытый вопрос №1
+
+Уже утверждены: владелец задаёт официальный источник каждого проекта; один писатель на конкретную часть; независимые ветви параллельны; проверка исходной и публикуемой версии перед правкой/выкладкой, повторные проверки при изменении; раздельные project management workspaces без постоянного дубликата исходников; краткие блокировки/версии/ограниченный merge для управленческих записей. См. STAGE2_ARCHITECTURE_SPEC.md §2.2 и PROJECT_LEADER_7_5.md №1–6. Не пересогласовывать.
+
+Проверенный код: task_assignment.py (blob 977367924e7a78b8c4deb6df4fe499969e85d4f0) WorkspaceRoot/WorkspaceLease с exclusive directory flock, task_api.py и TaskDAG; TASK_SOURCE_VERSIONS.md (blob b74f22d4bdcca677ae4d9a2bcba128d642a4c96d) описывает TaskSourceVersionRecorder с baseline/result commit, patch digest, повторную сверку; текущий recorder требует обычный корневой .git directory, linked Git worktree с .git-файлом не поддерживается. TASK_WORKSPACE_FILES.md описывает scoped файловые операции; нет доказательства полного concurrent merge/lease на канонический компонент между разными копиями. Реальная конкурентная проверка предусмотрена 6.9.
+
+Открытый вопрос №1: способ организации **исполнительских** копий исходников. А — один общий checkout проекта с блокировками частей; Б — изолированная рабочая копия/ветка каждой независимой задачи от проверенной исходной ревизии, интеграция проверенных изменений через руководителя/ядро без затирания чужой версии. Рекомендация Б; конкретная реализация копий должна учитывать ограничение действующего recorder и ресурсы сервера. Для Б сохраняется уже утверждённое правило один активный писатель на одну каноническую часть, отдельная копия сама по себе не даёт права на конфликтующую запись. Варианты не утверждены; до ответа владельца не фиксировать новый контракт и не менять код. Прогресс 34/120.
 
 ## Правило владельца 28.11.2026
 
