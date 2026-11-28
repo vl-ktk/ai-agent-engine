@@ -382,6 +382,12 @@ class RuntimeProtocolTests(RuntimeTests):
         return cp, server
 
     async def test_protocol_rotation_uses_trusted_checkpoint_and_keeps_task(self):
+        await self._protocol_rotation_continuation(revoked=False)
+
+    async def test_protocol_rotation_continues_revoked_manual_grant(self):
+        await self._protocol_rotation_continuation(revoked=True)
+
+    async def _protocol_rotation_continuation(self, *, revoked):
         from ai_agent_engine.agent_message_bus import MessagePrincipal
         routes,caps,successor = self.rotation_fixture()
         old = routes.active(agent_id="gpt1")
@@ -390,6 +396,10 @@ class RuntimeProtocolTests(RuntimeTests):
                           request_id="mcp_checkpoint_task_01")["task_id"]
         other = caps.assign(sender,recipient_id="gpt1",body="Other work",
                             request_id="mcp_checkpoint_other_01")["task_id"]
+        prior = None
+        if revoked:
+            prior = caps.issue(mid, agent_id="gpt1", expected_generation=0)
+            caps.revoke(mid, expected_generation=prior.generation)
         cp,server = self.protocol_checkpoint(routes,caps,{mid:"17",other:"Unrelated checkpoint context"})
         async with Client(server) as client:
             selected = await client.call_tool("browser_select_tab",
@@ -444,12 +454,18 @@ class RuntimeProtocolTests(RuntimeTests):
             dispatched = await client.call_tool("browser_dispatch_capability_task",dispatch_args)
             self.assertFalse(dispatched.is_error)
             self.assertEqual(json.loads(dispatched.content[0].text)["status"],"SUBMITTED")
+            self.assertEqual(json.loads(dispatched.content[0].text)["generation"],
+                             2 if revoked else 1)
             self.assertEqual(len(editor["sent"]),1)
             self.assertIn(mid,editor["sent"][0])
             token = re.search(r"capability ([A-Za-z0-9_-]{43})",editor["sent"][0]).group(1)
             self.assertNotIn(token,dispatched.content[0].text)
             worker_args = {"task_id":mid,"capability":token}
             async with Client(create_task_capability_mcp(caps)) as worker:
+                if prior is not None:
+                    stale = await worker.call_tool("task_read",
+                        {"task_id":mid,"capability":prior.token})
+                    self.assertTrue(stale.is_error)
                 read = await worker.call_tool("task_read",worker_args)
                 self.assertFalse(read.is_error)
                 task = json.loads(read.content[0].text)
