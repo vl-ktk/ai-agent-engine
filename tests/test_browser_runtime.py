@@ -432,7 +432,8 @@ class RuntimeProtocolTests(RuntimeTests):
                     saved = await predecessor.call_tool("task_submit",
                         {"task_id":handoff_task,"capability":grant.token,"kind":"result",
                          "body":json.dumps({"instructions":"Continue approved work",
-                            "summary":"Synthetic handoff","task_context":contexts})})
+                            "summary":"Synthetic handoff","task_context":contexts,
+                            "route_revision":1})})
                     self.assertFalse(saved.is_error)
                 collected = await client.call_tool("task_collect",{"task_id":handoff_task})
                 self.assertFalse(collected.is_error)
@@ -449,6 +450,7 @@ class RuntimeProtocolTests(RuntimeTests):
                 denied = await client.call_tool("browser_rotate_registered_chat",
                     dict(args,source_sha256="0"*64,operation_id="rotate_cp_wrong_digest_01"))
                 self.assertTrue(denied.is_error)
+                self.assertIn("HANDOFF_RECEIPT_DENIED",denied.content[0].text)
                 self.assertEqual(routes.active(agent_id="gpt1"),old)
             elif capture:
                 args["handoff"] = {"instructions":"Continue approved work",
