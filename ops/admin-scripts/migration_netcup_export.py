@@ -64,6 +64,15 @@ def run(argv, timeout=600, env=None):
     return result.stdout
 
 
+def digest(path):
+    """SHA-256 of one regular file."""
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
 def load_inventory():
     path = Path("ops/admin-scripts/migration_netcup_inventory.py")
     spec = importlib.util.spec_from_file_location("ae_inventory", path)
@@ -81,30 +90,39 @@ def newest_snapshot():
 
 
 def verify_snapshot(path):
-    """Independent structural verification before the package is built."""
+    """Independent structural verification before the package is built.
+
+    Uses the real manifest layout of ai_agent_engine/local_backup.py:
+    version, snapshot, db_sha256, archive_sha256, db_bytes, archive_bytes.
+    """
     manifest = path / "manifest.json"
     if manifest.is_symlink() or not manifest.is_file():
         raise RuntimeError("SNAPSHOT_MANIFEST_MISSING")
     data = json.loads(manifest.read_text(encoding="utf-8"))
-    for name in ("engine.sqlite3", "files.tar.gz"):
+    if data.get("version") != 1 or data.get("snapshot") != path.name:
+        raise RuntimeError("SNAPSHOT_MANIFEST_MISMATCH")
+    pairs = (("engine.sqlite3", "db_sha256", "db_bytes"),
+             ("files.tar.gz", "archive_sha256", "archive_bytes"))
+    for name, digest_key, size_key in pairs:
         target = path / name
         if target.is_symlink() or not target.is_file():
             raise RuntimeError("SNAPSHOT_FILE_MISSING")
-        digest = hashlib.sha256()
-        with target.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        expected = data.get(name, {}).get("sha256") if isinstance(data.get(name), dict) else None
-        if expected and digest.hexdigest() != expected:
+        if data.get(digest_key) != digest(target):
             raise RuntimeError("SNAPSHOT_DIGEST_MISMATCH")
+        if data.get(size_key) != target.stat().st_size:
+            raise RuntimeError("SNAPSHOT_SIZE_MISMATCH")
     with tarfile.open(path / "files.tar.gz", "r:gz") as archive:
-        for member in archive.getmembers():
+        members = archive.getmembers()
+        for member in members:
             name = member.name
             if name.startswith("/") or ".." in Path(name).parts:
                 raise RuntimeError("SNAPSHOT_ARCHIVE_UNSAFE_PATH")
             if member.issym() or member.islnk() or member.isdev():
                 raise RuntimeError("SNAPSHOT_ARCHIVE_UNSAFE_MEMBER")
-    return {"snapshot": path.name, "manifest_keys": sorted(data.keys())}
+    return {"snapshot": path.name, "file_count": data.get("file_count"),
+            "created_at": data.get("created_at"),
+            "db_sha256": data.get("db_sha256"),
+            "archive_sha256": data.get("archive_sha256")}
 
 
 def collect_units():
