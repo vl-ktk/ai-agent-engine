@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "a74c558a21b54f97a86956780f5631e8",
+  "source_sha": "40153494d62199145dcc9543672168e2ec699c2c",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_20_checkpoint_diagnose.py",
+  "script_sha256": "ec637f2f691ac47ce9dde939ada252f8f03a18e0f1c7ee5c92bb04dd0936f936"
+}
