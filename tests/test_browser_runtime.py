@@ -364,7 +364,7 @@ os.kill(os.getpid(),signal.SIGKILL)
 class RuntimeProtocolTests(RuntimeTests):
     # The parent lifecycle tests are intentionally inherited under real MCP too.
     def protocol_checkpoint(self, routes, caps, contexts):
-        from ai_agent_engine.agent_message_bus import MessagePrincipal
+        from ai_agent_engine.agent_message_bus import AgentMessageBus, MessagePrincipal
         from ai_agent_engine.chatgpt_web_send_host import SendOnlyHost
         from ai_agent_engine.chatgpt_web_send_recovery import SendRecovery
         from ai_agent_engine.chatgpt_web_send_checkpoint import SendCheckpointStore
@@ -372,7 +372,8 @@ class RuntimeProtocolTests(RuntimeTests):
         principals = {a:MessagePrincipal("owner","project",a,p)
                       for a,p in peers.items()}
         checkpoints = SendCheckpointStore(SendRecovery(
-            SendOnlyHost(caps._bus,routes,principals,lambda _: None)))
+            SendOnlyHost(AgentMessageBus(caps._db,caps._lock,owner_id="owner",
+                                        project_id="project"),routes,principals,lambda _: None)))
         cp = checkpoints.capture(principals["gpt1"],
             instructions="Continue approved work",source_sha256="a"*64,
             summary="Synthetic handoff",task_context=contexts)
