@@ -4,7 +4,7 @@
 
 ## Текущий пункт
 
-**3.2 — Роли и назначение исполнителей. NOT_STARTED.**
+**3.2 — Роли и назначение исполнителей. Аудит существующих решений; конкретное распределение моделей отложено владельцем до конца проекта.**
 Прогресс: 33/120 (27,50%); этап 3: 1/6, этапы 1–2 закрыты.
 Источник требований: [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md), 3.2. История: [HANDOFF.md](./HANDOFF.md). Реестр: [STATUS_REGISTER.md](./docs/STATUS_REGISTER.md). Утверждённый GPT DEVELOPMENT CORE v3.1.
 
@@ -18,6 +18,12 @@
 - Main source уже имеет plan schema v1 и task SQLite v17; pinned core 0e04af007375d82daf8f7d3b36c71abb0c784e0b schema v10, main_plan.py отсутствует. Миграция и интеграция относятся к 4.2/4.6–4.9. Общая acceptance schema/API ещё не принята, её детализация 3.5. Source-only не равно live.
 - Active .77 addon d56118d6de2d3743cd98a1da1c480a12b5bd40c2, rollback .76 8ea0c666fc40115834307874a660b8d1a93cb82a. 2.22 TECHNICAL PASS, owner-operated two-agent scope; #46147668243, #46149694719, CI #46146662177. Named Chromium unit inactive, фактические CDP/вкладки сохранены. Backup .75 local only. Unattended activation, full VPS reboot/autostart, dynamic registration and real multi-project isolation not established.
 - Next: audit prior owner-approved role rules in STAGE2_ARCHITECTURE_SPEC, ARCHITECTURE_DECISIONS, MAIN_ORCHESTRATOR_7_3 and actual registry/permissions/specialist source. Distinguish already approved decisions from real missing choices; discuss one new decision at a time. 3.3 not started.
+
+## Решение владельца по 3.2 от 28.11.2026
+
+Конкретный выбор моделей, окончательный состав и распределение моделей по ролям/агентам отложены до завершения разработки (после 10.5), поскольку владелец ещё не определил модели. Не предлагать и не закреплять их сейчас. Ни вариант глобального назначения модели специализации, ни вариант индивидуальной модели агента не утверждены новым решением. Прежние механизмы выбора и проверки полномочий сохраняются до финального обсуждения. Общая модельно-нейтральная иерархия, scope и правила назначения остаются в 3.2. Промежуточные технические проверки не означают окончательный выбор моделей. Отражено в ROADMAP и MAIN_ORCHESTRATOR_7_3; число задач неизменно. Код и сервер не изменялись.
+
+Следующий шаг: свести уже утверждённую матрицу общих ролей/полномочий, учесть более позднее решение о назначении задач руководителем вместо главного GPT, проверить пример делегирования и отказа вне scope на существующем фундаменте main_specialists.py / task_permissions.py / tests/test_main_specialists.py. Не возобновлять обсуждение конкретных моделей или финального состава. 3.2 пока открыт.
 
 ## Правило владельца 28.11.2026
 
