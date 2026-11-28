@@ -386,9 +386,11 @@ class RuntimeProtocolTests(RuntimeTests):
         routes,caps,successor = self.rotation_fixture()
         old = routes.active(agent_id="gpt1")
         sender = MessagePrincipal("owner","project","gpt2",frozenset({"gpt1"}))
-        mid = caps.assign(sender,recipient_id="gpt1",body="synthetic",
+        mid = caps.assign(sender,recipient_id="gpt1",body="Add 5 to subtotal",
                           request_id="mcp_checkpoint_task_01")["task_id"]
-        cp,server = self.protocol_checkpoint(routes,caps,{mid:"Resume this task"})
+        other = caps.assign(sender,recipient_id="gpt1",body="Other work",
+                            request_id="mcp_checkpoint_other_01")["task_id"]
+        cp,server = self.protocol_checkpoint(routes,caps,{mid:"17",other:"Unrelated checkpoint context"})
         async with Client(server) as client:
             selected = await client.call_tool("browser_select_tab",
                 {"tab_id":"tab-4","operation_id":"select_cp_protocol_01"})
@@ -452,14 +454,19 @@ class RuntimeProtocolTests(RuntimeTests):
                 self.assertFalse(read.is_error)
                 task = json.loads(read.content[0].text)
                 self.assertEqual((task["task_id"],task["agent_id"],task["correlation_id"],task["body"]),
-                                 (mid,"gpt1",mid,"synthetic"))
+                                 (mid,"gpt1",mid,"Add 5 to subtotal"))
+                self.assertEqual(task["continuation"],{
+                    "checkpoint_id":cp.checkpoint_id,
+                    "route_revision":2,"approved_context":"17"})
+                self.assertNotIn("Unrelated checkpoint context",read.content[0].text)
+                answer = str(int(task["continuation"]["approved_context"])+5)
                 self.assertFalse((await worker.call_tool("task_submit",
-                    dict(worker_args,kind="result",body="continued"))).is_error)
+                    dict(worker_args,kind="result",body=answer))).is_error)
             collected = await client.call_tool("task_collect",{"task_id":mid})
             self.assertFalse(collected.is_error)
             receipt = json.loads(collected.content[0].text)["result"]
             self.assertEqual((receipt["agent_id"],receipt["correlation_id"],receipt["body"]),
-                             ("gpt1",mid,"continued"))
+                             ("gpt1",mid,"22"))
             again = await client.call_tool("browser_dispatch_capability_task",
                 dict(dispatch_args,operation_id="dispatch_cp_protocol_02"))
             self.assertFalse(again.is_error)
