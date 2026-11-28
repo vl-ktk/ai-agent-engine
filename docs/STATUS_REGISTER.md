@@ -1,5 +1,7 @@
 # AI Agent Engine — актуальный реестр статусов
 
+**28.11.2026 — 29/121, 2.20 PARTIAL.** Host integration GREEN #46133424573 (4/4, 2405 tests, 80 skipped). Два новых MCP protocol tests head 55a9c679e5f65872479b030ba64748424349d626, CI #46133653337 in_progress. Реализация протокольной связки/приёмка ещё не завершены; production .75 / rollback .74 неизменны. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
+
 **28.11.2026 — 29/121, 2.20 PARTIAL.** Host integration RED подтверждён (#46133170938), реализация 4217f02a5d2eb216293289337044823cb7e088b7 в draft PR #257; CI #46133424573 in_progress. GREEN и полная live-приёмка не подтверждены; owner MCP runtime ещё не использует checkpoint-bound host path. Production .75 / rollback .74 неизменны. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
 
 **28.11.2026 — 29/121, 2.20 PARTIAL.** Offline components GREEN на #46131959823; 3 новых trusted host checkpoint binding tests, commit 2fa9fac83d9ca769a22138ae2d8f33f73558c46f, CI #46133170938 in_progress. Реализация этой связки и её проверка ещё впереди, live BLOCKED. PR #257 draft; production .75 / rollback .74 неизменны. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
