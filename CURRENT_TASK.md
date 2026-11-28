@@ -4,7 +4,7 @@
 
 ## Текущий пункт
 
-**2.21 — Восстановление незавершённой задачи диспетчера после рестарта. NOT_STARTED.**
+**2.21 — Восстановление незавершённой задачи диспетчера после рестарта. OFFLINE PASS; live pending.**
 Прогресс: 30/121 (24,79%); этап 2: 20/23.
 Источник требований: [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md), 2.21. История: [HANDOFF.md](./HANDOFF.md). Реестр: [STATUS_REGISTER.md](./docs/STATUS_REGISTER.md). Утверждённый GPT DEVELOPMENT CORE v3.1.
 
@@ -18,6 +18,12 @@
 - Production Netcup .77 addon d56118d6de2d3743cd98a1da1c480a12b5bd40c2, rollback .76 8ea0c666fc40115834307874a660b8d1a93cb82a, core 0e04af007375d82daf8f7d3b36c71abb0c784e0b. Activation #46147668243 ACTIVATED_PASS, CI #46146662177 4/4, 2418 tests OK (87 skipped).
 - Owner browser task for 2.20 ended. Verify fresh status before live action. No restart or new assignment for 2.21 yet. Earlier evidence reconciliation on 2.21 was read-only, not an acceptance.
 - Next: reconcile existing journal/recovery fixtures and prior restart receipts against 2.21; determine exact remaining live gap and permitted restart interface. Use existing owner-admin/recovery channel, don't add new components, don't repeat tests or restart completed work. No restart without a suitable unfinished scoped test and required owner authorization. No blind retry of unknown operations.
+
+## 28.11.2026 — аудит перед началом 2.21
+
+- 2.9 уже реализован и принят OFFLINE 24.11.2026 (commit f1508d4df2e06a14912e3085097925368993ead1, durable SendRecovery); не разрабатывать повторно. Свежая сверка фактического журнала Python 3.11 CI #46146662177 job 140984135226 на активном релизе .77: test_restart_before_first_send_and_submitted, test_unknown_fence_before_send_is_not_replayed, test_callback_durable_then_reverse_and_complete, test_correlated_round_trip_survives_restart_without_duplicate_delivery, test_crash_restart_keeps_unknown_fence_and_grant, test_recovery_admits_once_and_resumes_after_reopen, test_chain_recovery_between_cycles_uses_existing_review_receipt и test_event_replay_after_progress_before_ack_has_no_duplicate — все ok. Offline требования 2.21 покрыты, повторные тесты/код не нужны.
+- Исторические реальные restart-операции: commits de55e994f8cf1ff4eadf0f322f5446eedc286956 / b8f6d5c517966818d3ef88ba17a5cd75be0d0f00 (web18_guarded_restart_acceptance.py: конкретный owner browser task, состояние HOLD, PID/health/tabs, не результат Workers); e459279db163e2976417d7ef680ae486b046a899 (web18_upgrade_mail_mcp.py: legacy message_send/receive/ack/reply через service restart, не новый capability-only dispatcher). Это проверенные источники исторических сценариев, не доказательство actual Workers terminal result после рестарта текущей версии; новых исторических live receipts не найдено. Последняя .77 activation #46147668243 восстановила health без тестового pending assignment; 2.20 новый тест был создан после активации. Нельзя засчитывать эти разрозненные доказательства за полный 2.21.
+- Fresh owner MCP status IDLE. Только оставшийся live acceptance: одно тестовое незавершённое capability assignment, зафиксировать IDs/состояние до и после одного отдельно разрешённого рестарта ae-web18-browser.service, подтвердить health, тот же task/correlation/один actual Workers result и отсутствие duplicate dispatch. Не перезагружать VPS, не менять код или конфигурацию ради приёмки; сохранить остальные задачи. Никакого нового рестарта/назначения в этом аудите. Не закрывать 2.21 до доказательства либо решения владельца об изменении критерия.
 
 ## Порядок работы с карточкой
 
