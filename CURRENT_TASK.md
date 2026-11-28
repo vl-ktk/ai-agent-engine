@@ -4,20 +4,21 @@
 
 ## Текущий пункт
 
-**3.5 — Контракты приёмки и отката. NOT_STARTED.**
-Прогресс: 36/120 (30,00%); этап 3: 4/6, этапы 1–2 закрыты.
-Источник требований: [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md), 3.5. История: [HANDOFF.md](./HANDOFF.md). Реестр: [STATUS_REGISTER.md](./docs/STATUS_REGISTER.md). Утверждённый GPT DEVELOPMENT CORE v3.1.
+**4.1 — Сверить production core и task SQLite. NOT_STARTED.**
+Прогресс: 37/120 (30,83%); этап 3: 5/6, 3.6 DEFERRED по решению владельца от 26.11. Этапы 1–2 закрыты.
+Источник требований: [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md), 4.1. История: [HANDOFF.md](./HANDOFF.md). Реестр: [STATUS_REGISTER.md](./docs/STATUS_REGISTER.md). Утверждённый GPT DEVELOPMENT CORE v3.1.
 
 ## Цель и критерии
 
-События, отчёт, CI/source SHA/rollback, примеры. Приёмка каждого пункта руководителем на основе критериев и проверок; возврат на исправление, повторная проверка, итоговая сверка всех пунктов и честный отчёт по незакрытым/заблокированным пунктам. Определить формат evidence/verdict/version/rollback для каждого plan item; проверить пример принятого и отклонённого результата. Не запускать новый QA до этапа 6. Сначала проверить существующие реализации/исторические CI evidence/согласованные решения; переиспользовать, не дублировать. Новые архитектурные решения — только по утверждению владельца.
+Read-only baseline, актуальная схема, migration/backup/rollback. Считать фактические live SHA/версию, read-only schema/integrity/counts обеих используемых БД, сопоставить исходники и миграции. Сослаться на принятый backup 2.14, не делать повторный снимок без конкретной необходимости. Сначала сверить уже имеющиеся диагностические средства и receipts; использовать только разрешённые read-only инструменты, не выводить содержимое рабочих данных/секреты. Не запускать migration, restart, deployment, downgrade или новую запись на production в 4.1. Если нет разрешённого read-only канала, сообщить фактический блокер, не выдавать pinned source за fresh live baseline.
 
 ## Фактическая точка остановки
 
-- 3.4 DOCUMENTATION PASS: [контракт](./STAGE2_ARCHITECTURE_SPEC.md#технический-контракт-текущего-34--редакция-1-28112026), blob b613ad4a38bb42aeaba9deaf212d260b374b7c73. Handoff/owner grants/cancel/retry/hold/escalate, два примера, 10 ссылок и 10 прежних CI checks сверены. Переиспользовать main_reassignment/main_escalation/project_diagnostics/task_delivery; не писать заново. Live интеграция 4.9/6.6–6.8 отдельно. Новые тесты не запускались.
-- 3.3 DOCUMENTATION PASS: общий checkout, динамические области записи, Git-фиксация ядром после приёмки; адаптация whole-directory flock/whole-tree recorder и проверка 6.9. 3.2 DOCUMENTATION PASS; конкретные модели, roster и распределение ролей отложены до завершения 10.5, не обсуждать раньше. 3.1 DOCUMENTATION PASS; main plan v1, SQLite task schema 17 в исходнике, pinned core 0e04af007375d82daf8f7d3b36c71abb0c784e0b schema 10. Интеграция 4.2/4.6–4.9.
-- Active .77 addon d56118d6de2d3743cd98a1da1c480a12b5bd40c2; rollback .76 8ea0c666fc40115834307874a660b8d1a93cb82a. 2.22 TECHNICAL PASS в проверенном scope двух агентов. Backup .75 local only, Chromium autostart after full VPS reboot not proven. No runtime changes.
-- Next: audit existing evidence/QA/artifact/source/release/rollback contracts and code, earlier approvals, map missing acceptance link; no new QA or deployment. 3.6 остаётся DEFERRED решением владельца; сверить порядок после 3.5.
+- 3.5 DOCUMENTATION PASS: [контракт](./STAGE2_ARCHITECTURE_SPEC.md#технический-контракт-текущего-35--редакция-1-28112026), blob 71303ddcc52d1882e620eb7c1d9225d85b6b41ee. Evidence/verdict/version/rollback, positive/negative example; 14 ссылок и 9 прежних CI checks сверены. Переиспользовать task_artifacts/task_versions/project_diagnostics/main_escalation, не писать заново. Исполняемая связь plan-item acceptance остаётся 4.6–4.9/6.5–6.9, rollout/rollback 9.8.
+- 3.6 динамическая регистрация остаётся DEFERRED решением владельца 26.11. Не создавать третьего агента, не закрывать фикстурой, не считать этап 3 6/6. Перейти к 4.1 как к следующему неотложенному пункту, не менять число задач.
+- 3.4 DOCUMENTATION PASS: handoff/owner grants/cancel/retry/hold/escalate, reuse main_reassignment/main_escalation/project_diagnostics/task_delivery. 3.3 DOCUMENTATION PASS: общий checkout, динамические области записи, Git-фиксация ядром после приёмки; 6.9 открыта. 3.2 DOCUMENTATION PASS; конкретный выбор моделей, roster и распределение ролей отложены владельцем до завершения 10.5. 3.1 DOCUMENTATION PASS; main plan v1, task_storage schema 17 в исходнике, pinned core 0e04af007375d82daf8f7d3b36c71abb0c784e0b schema 10. Это данные исходника и прежних receipts, не текущий live readback.
+- Прежний active addon .77 d56118d6de2d3743cd98a1da1c480a12b5bd40c2; rollback .76 8ea0c666fc40115834307874a660b8d1a93cb82a; stage #46147344725, activation #46147668243, CI #46146662177 4/4, 2418 OK (87 skipped). Actual downgrade not performed. Backup #46064828572, 27.11.2026 20:38:42 UTC, local .75 snapshot 888832 bytes, SHA-256 211ae9735592437dc814b892e67413f6ade35cc2394ddf76c2a6d8893eefb450, integrity/restore_integrity ok. Не continuous/off-host. 2.22 TECHNICAL PASS только в проверенном scope двух агентов; named Chromium unit inactive, actual CDP alive, full VPS reboot/autostart unproven.
+- Next: inventory existing read-only live diagnostics / approved workflows and evidence for both actual SQLite stores, exact deployed core/addon and migration state; do not repeat successful unrelated checks. 4.2 not started.
 
 ## Требование владельца: не дублировать готовую работу
 
@@ -33,7 +34,7 @@
 - Самостоятельно подобрать релевантные инженерные Skills и инструменты, использовать существующие решения и выполнить следующий конкретный технический шаг. Обычные технические действия в ранее утверждённом scope не требуют дополнительных согласований; новые проектные и архитектурные решения утверждает владелец.
 - Не менять цель, критерии, архитектуру, очередность или набор постоянных компонентов без решения владельца. Не вводить новые произвольные ограничения. Существующие требования к разрешениям, безопасности, секретам и production остаются без изменений.
 - После содержательного рабочего прохода обновить эту карточку: фактический результат, доказательство, остаток и следующее действие. История и детальные доказательства остаются в HANDOFF/STATUS_REGISTER, не дублировать их целиком.
-- До подтверждённого выполнения критериев 3.5 не переходить к 3.6 или другим пунктам, даже независимым. Изменить очередность может только владелец. Если дальнейшее выполнение невозможно, сообщить конкретный блокер, не имитировать продвижение.
+- До подтверждённого выполнения критериев 4.1 не переходить к 4.2 или другим пунктам, даже независимым. Изменить очередность может только владелец. Если дальнейшее выполнение невозможно, сообщить конкретный блокер, не имитировать продвижение.
 - После завершения пункта отметить его в ROADMAP и STATUS_REGISTER, записать доказательство в HANDOFF и заменить содержимое CURRENT_TASK на следующий пункт утверждённой очереди.
 - Краткий отчёт владельцу: **Сделано / Проверено / Осталось / Прогресс**. Не считать число коммитов, тестов или обновлений документов процентом завершения.
 
