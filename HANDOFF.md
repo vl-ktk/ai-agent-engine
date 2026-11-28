@@ -1,5 +1,7 @@
 # HANDOFF — 28.11.2026 — 2.20 PARTIAL (scoped successor context GREEN)
 
+**Текущая задача и следующее действие:** [CURRENT_TASK.md](./CURRENT_TASK.md). 2.20 остаётся единственным активным пунктом; переход к 2.21 отменён решением владельца. Проверка 2.21 была только сверкой прежних тестов, без изменений исходников/сервера; приёмка не выполнена.
+
 Exact head 38461be6e78d45a936c1e5113203f41ae2b6772d, CI #46140924919 4/4 success. Python 3.11 job 140966475464: 2413 tests OK (82 skipped); revoked manual grant and uncertain dispatch tests ok. Wheel job 140966475161: actual MCP SDK fixture test_protocol_rotation_uses_trusted_checkpoint_and_keeps_task passed, 74 SDK tests and 2+2 disposable Chromium checks OK. The verified selected successor receives its own saved subtotal via task_read, result 22 under original task/correlation, other task context absent. This closes the previously identified task context delivery gap for the tested path. No more synthetic creation fixtures or separate context mechanisms needed for this scope. Current PR #257 draft/mergeable, no independent review, no live deployment. Remaining: approved actual successor creation and checkpoint capture from ongoing task, integrating the tested components in live end-to-end path; do not misrepresent historical separate live tests as continuous automatic execution. Existing live browser task status IDLE. No source or server changes this pass. 29/121, stage 2.20 open.
 
 ---
