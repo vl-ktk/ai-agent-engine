@@ -404,10 +404,10 @@ class RuntimeProtocolTests(RuntimeTests):
             self.assertFalse(replay.is_error,str(replay))
             self.assertIn("ALREADY_RECORDED",replay.content[0].text)
             self.assertEqual(len(routes.history(agent_id="gpt1")),2)
-        grant = caps.issue(mid,agent_id="gpt1",expected_generation=0)
-        self.assertEqual(caps.read_task(mid,grant.token)["task_id"],mid)
-        caps.submit_result(mid,grant.token,kind="result",body="continued")
-        self.assertEqual(caps.collect_result(mid)["correlation_id"],mid)
+            grant = caps.issue(mid,agent_id="gpt1",expected_generation=0)
+            self.assertEqual(caps.read_task(mid,grant.token)["task_id"],mid)
+            caps.submit_result(mid,grant.token,kind="result",body="continued")
+            self.assertEqual(caps.collect_result(mid)["correlation_id"],mid)
 
     async def test_protocol_rotation_rejects_stale_checkpoint_without_route_change(self):
         from ai_agent_engine.agent_message_bus import MessagePrincipal
@@ -428,7 +428,7 @@ class RuntimeProtocolTests(RuntimeTests):
             self.assertTrue(result.is_error)
             self.assertIn("CHECKPOINT_STALE",result.content[0].text)
             self.assertEqual(self.runtime.status()["status"],"RUNNING")
-        self.assertEqual(routes.active(agent_id="gpt1"),old)
+            self.assertEqual(routes.active(agent_id="gpt1"),old)
 
     async def test_protocol_tasks_real_grants_image_dedupe_and_original_safety(self):
         server = create_owner_runtime_mcp(self.runtime)
