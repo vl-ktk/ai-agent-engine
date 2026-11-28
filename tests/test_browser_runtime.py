@@ -423,7 +423,7 @@ class RuntimeProtocolTests(RuntimeTests):
             try:
                 caps._clock = lambda: clock()-120
                 expired = caps.assign(sender,recipient_id="gpt1",body="Old work",
-                    request_id="mcp_checkpoint_expired_01",ttl_seconds=1)["task_id"]
+                    request_id="mcp_checkpoint_expired_01",ttl_seconds=60)["task_id"]
                 caps.issue(expired,agent_id="gpt1",expected_generation=0,ttl_seconds=1)
             finally:
                 caps._clock = clock
