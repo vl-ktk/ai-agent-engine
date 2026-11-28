@@ -48,13 +48,24 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def safe_members(archive):
+def safe_members(archive, allow_symlinks=False):
+    """Structural check of a tar archive.
+
+    The standard snapshot archive contains regular files and directories only.
+    The migration package additionally carries the browser profile, where
+    Chromium leaves transient symlinks; those are allowed there and dropped
+    after extraction, but never device nodes or fifos.
+    """
     for member in archive.getmembers():
         name = member.name
         if name.startswith("/") or ".." in Path(name).parts:
             raise RuntimeError("UNSAFE_ARCHIVE_PATH")
-        if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+        if member.isdev() or member.isfifo():
             raise RuntimeError("UNSAFE_ARCHIVE_MEMBER")
+        if member.issym() or member.islnk():
+            if not allow_symlinks:
+                raise RuntimeError("UNSAFE_ARCHIVE_MEMBER")
+            continue
         if not (member.isfile() or member.isdir()):
             raise RuntimeError("UNEXPECTED_ARCHIVE_MEMBER")
 
@@ -67,7 +78,7 @@ def unpack_package():
     WORK.mkdir(mode=0o700)
     STAGE.mkdir(mode=0o700)
     with tarfile.open(PACKAGE, "r:gz") as archive:
-        safe_members(archive)
+        safe_members(archive, allow_symlinks=True)
         archive.extractall(STAGE, filter="data")
     for item in STAGE.rglob("*"):
         if item.is_symlink():
@@ -91,11 +102,16 @@ def verify_snapshot(path):
         if target.is_symlink() or not target.is_file():
             raise RuntimeError("SNAPSHOT_FILE_MISSING")
     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
-    for name in ("engine.sqlite3", "files.tar.gz"):
-        entry = manifest.get(name)
-        if isinstance(entry, dict) and entry.get("sha256"):
-            if sha256(path / name) != entry["sha256"]:
-                raise RuntimeError("SNAPSHOT_DIGEST_MISMATCH")
+    if manifest.get("version") != 1 or manifest.get("snapshot") != path.name:
+        raise RuntimeError("SNAPSHOT_MANIFEST_MISMATCH")
+    pairs = (("engine.sqlite3", "db_sha256", "db_bytes"),
+             ("files.tar.gz", "archive_sha256", "archive_bytes"))
+    for name, digest_key, size_key in pairs:
+        target = path / name
+        if manifest.get(digest_key) != sha256(target):
+            raise RuntimeError("SNAPSHOT_DIGEST_MISMATCH")
+        if manifest.get(size_key) != target.stat().st_size:
+            raise RuntimeError("SNAPSHOT_SIZE_MISMATCH")
     with tarfile.open(path / "files.tar.gz", "r:gz") as archive:
         safe_members(archive)
         names = archive.getnames()
@@ -163,12 +179,15 @@ def install_extras():
     for source in sorted(extra.rglob("*")):
         relative = source.relative_to(extra)
         parts = relative.parts
+        if len(parts) < 2:
+            # Top-level markers ("etc", "var", "opt") are containers, not content.
+            continue
         if parts[0] == "etc":
             target = Path("/etc") / Path(*parts[1:])
             base, group, file_mode = 0, 0, 0o600
             if "secrets" not in parts:
                 file_mode = 0o640
-        elif parts[0] == "var" and len(parts) > 2 and parts[1] == "lib" \
+        elif parts[0] == "var" and len(parts) > 3 and parts[1] == "lib" \
                 and parts[2] == "ai-agent-engine":
             target = Path("/var/lib/ai-agent-engine") / Path(*parts[3:])
             base, group, file_mode = owner.pw_uid, owner.pw_gid, 0o600
@@ -177,6 +196,9 @@ def install_extras():
             base, group, file_mode = owner.pw_uid, owner.pw_gid, 0o600
         else:
             continue
+        # Never touch a system root: only the named subtrees may be written.
+        if target in (Path("/etc"), Path("/var"), Path("/opt"), Path("/usr"), Path("/home")):
+            raise RuntimeError("REFUSED_SYSTEM_ROOT")
         if source.is_dir():
             target.mkdir(parents=True, exist_ok=True)
             os.chown(target, base, group)

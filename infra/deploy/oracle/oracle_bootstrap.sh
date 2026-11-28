@@ -58,6 +58,11 @@ install -d -m 0700 -o "${runtime_user}" -g "${runtime_user}" /var/backups/ai-age
 install -d -m 0700 -o root -g root /etc/ai-agent-engine /etc/ai-agent-engine/secrets
 install -d -m 0755 -o root -g root /usr/local/libexec/ae-release
 
+# Only the two directories above may be private. The system configuration
+# directory itself must stay traversable for every service account.
+chmod 0755 /etc
+[[ "$(stat -c '%a' /etc)" == "755" ]] || { echo "Refusing unexpected /etc mode." >&2; exit 3; }
+
 # --- SELinux labels for the service-writable roots -------------------------
 if command -v semanage >/dev/null 2>&1; then
   semanage fcontext -a -t var_lib_t "${runtime_home}(/.*)?" 2>/dev/null || true
