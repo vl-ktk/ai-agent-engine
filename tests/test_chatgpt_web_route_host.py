@@ -333,5 +333,73 @@ class HostRouteBindingTests(unittest.IsolatedAsyncioTestCase):
             self.runtime, path, connect=self.connect).revision, 2)
 
 
+    def checkpoint_fixture(self, contexts):
+        from ai_agent_engine.chatgpt_web_send_host import SendOnlyHost
+        from ai_agent_engine.chatgpt_web_send_recovery import SendRecovery
+        from ai_agent_engine.chatgpt_web_send_checkpoint import SendCheckpointStore
+        db, lock = self.runtime.inbox._store._db(), self.runtime.inbox._lock
+        bus = AgentMessageBus(db, lock, owner_id="ownerA", project_id="engine")
+        routes = ChatGPTProjectRouteRegistry(db, lock, owner_id="ownerA",
+            project_id="engine", chatgpt_project_id=PROJECT,
+            allowed_agents=frozenset({"gpt1","gpt2"}))
+        principals = {a:MessagePrincipal("ownerA","engine",a,frozenset({"gpt1","gpt2"}-{a}))
+                      for a in ("gpt1","gpt2")}
+        checkpoints = SendCheckpointStore(SendRecovery(
+            SendOnlyHost(bus,routes,principals,lambda _: None)))
+        principal = principals["gpt1"]
+        cp = checkpoints.capture(principal,instructions="Continue the approved task",
+            source_sha256="a"*64,summary="Synthetic handoff",task_context=contexts)
+        return checkpoints, principal, cp
+
+    async def test_checkpoint_bound_rotation_preserves_unfinished_task(self):
+        original, pin = self.successor()
+        caps = self.capabilities()
+        sender = MessagePrincipal("ownerA","engine","gpt2",frozenset({"gpt1"}))
+        mid = caps.assign(sender,recipient_id="gpt1",body="synthetic",
+                          request_id="owner_checkpoint_task_01")["task_id"]
+        checkpoints, principal, cp = self.checkpoint_fixture({mid:"Continue pending task"})
+        result = rotate_existing_owner_project_chat(self.runtime,pin,
+            expected_conversation_id=original.conversation_id,
+            expected_revision=original.revision,rotation_key="checkpoint_bound_01",
+            connect=self.connect,checkpoints=checkpoints,principal=principal,
+            checkpoint_id=cp.checkpoint_id,source_sha256="a"*64)
+        self.assertEqual((result.agent_id,result.revision,result.predecessor_id),
+                         ("gpt1",2,original.conversation_id))
+        grant = caps.issue(mid,agent_id="gpt1",expected_generation=0)
+        self.assertEqual(caps.read_task(mid,grant.token)["task_id"],mid)
+        caps.submit_result(mid,grant.token,kind="result",body="continued")
+        self.assertEqual(caps.collect_result(mid)["correlation_id"],mid)
+        self.assertEqual(caps.collect_result(mid)["body"],"continued")
+        self.assertEqual(json.loads(checkpoints.load(principal,cp.checkpoint_id).bootstrap)
+                         ["tasks"][0]["task_id"],mid)
+
+    async def test_checkpoint_bound_rotation_rejects_changed_task_set(self):
+        original, pin = self.successor()
+        caps = self.capabilities()
+        checkpoints, principal, cp = self.checkpoint_fixture({})
+        sender = MessagePrincipal("ownerA","engine","gpt2",frozenset({"gpt1"}))
+        caps.assign(sender,recipient_id="gpt1",body="new synthetic task",
+                    request_id="owner_checkpoint_task_02")
+        with self.assertRaisesRegex(BrowserRouteCaptureHold,"CHECKPOINT_STALE"):
+            rotate_existing_owner_project_chat(self.runtime,pin,
+                expected_conversation_id=original.conversation_id,
+                expected_revision=original.revision,rotation_key="checkpoint_bound_02",
+                connect=self.connect,checkpoints=checkpoints,principal=principal,
+                checkpoint_id=cp.checkpoint_id,source_sha256="a"*64)
+        self.assertEqual(self.active(),original)
+
+    async def test_checkpoint_bound_rotation_rejects_wrong_source(self):
+        original, pin = self.successor()
+        self.capabilities()
+        checkpoints, principal, cp = self.checkpoint_fixture({})
+        with self.assertRaisesRegex(BrowserRouteCaptureHold,"CHECKPOINT_STALE"):
+            rotate_existing_owner_project_chat(self.runtime,pin,
+                expected_conversation_id=original.conversation_id,
+                expected_revision=original.revision,rotation_key="checkpoint_bound_03",
+                connect=self.connect,checkpoints=checkpoints,principal=principal,
+                checkpoint_id=cp.checkpoint_id,source_sha256="b"*64)
+        self.assertEqual(self.active(),original)
+
+
 if __name__ == "__main__":
     unittest.main()

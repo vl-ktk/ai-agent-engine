@@ -17,8 +17,8 @@ import subprocess
 import tempfile
 
 CORE = "0e04af007375d82daf8f7d3b36c71abb0c784e0b"
-VERSION = "0.3.75a0"
-OLD = "bc10289d0a6207ca45a4178d97798757178ebf7c"
+VERSION = "0.3.76a0"
+OLD = "06d3976debc1dbf91cbc9b2391c38036c262e06d"
 ROOT = Path("/opt/ai-agent-engine")
 APP = ROOT / "web18-mcp"
 STATE = Path("/var/lib/ai-agent-engine/web18-mcp")
@@ -246,8 +246,8 @@ def main():
         else:
             need(current() == new, "ADDON_DRIFT")
             rollout.swap(target)
-            replace_unit(auth, auth.UNIT_PATH, desired,
-                restored_unit(desired, exec_line, delivery.APPROVAL_FLAG))
+            if desired != raw:
+                replace_unit(auth, auth.UNIT_PATH, desired, raw)
             ctl("daemon-reload")
 
     base.compare_main()

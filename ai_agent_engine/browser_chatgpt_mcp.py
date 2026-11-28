@@ -110,11 +110,19 @@ class BrowserMCPBridge:
                     raise BrowserHold("INVALID_TOOL_CALL")
                 return tools.dispatch_capability_task(**values)
             if name == "_rotate_registered_chat":
-                if (set(values) != {"agent_id", "expected_revision",
-                                    "successor_url", "rotation_key"}
+                base = {"agent_id", "expected_revision", "successor_url", "rotation_key"}
+                shared = {"source_sha256", "checkpoint_peers"}
+                saved = shared | {"checkpoint_id"}
+                capture = shared | {"handoff"}
+                if (set(values) not in (base, base | saved, base | capture)
                         or any(type(values[k]) is not str for k in
                                ("agent_id", "successor_url", "rotation_key"))
-                        or type(values["expected_revision"]) is not int):
+                        or type(values["expected_revision"]) is not int
+                        or (shared <= values.keys() and (
+                            type(values["source_sha256"]) is not str
+                            or type(values["checkpoint_peers"]) is not dict))
+                        or ("checkpoint_id" in values and type(values["checkpoint_id"]) is not str)
+                        or ("handoff" in values and type(values["handoff"]) is not dict)):
                     raise BrowserHold("INVALID_TOOL_CALL")
                 return tools.rotate_registered_chat(**values)
             text_values = {key: (str(value).lower() if type(value) is bool

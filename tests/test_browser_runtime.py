@@ -151,6 +151,26 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(routes.history(agent_id="gpt1")), 2)
         self.assertIsNone(successor.last_navigation)
 
+    async def test_owner_runtime_rotation_preserves_predecessor_draft(self):
+        routes, _, successor = self.rotation_fixture()
+        old = routes.active(agent_id="gpt1")
+        predecessor = next(p for p in self.context.pages if p.url == old.direct_url)
+        # The synthetic locator records writes. Seed an unsent draft and prove
+        # the actual rotation path does not edit, navigate or close its page.
+        draft = "Unsaved synthetic draft"
+        predecessor._locator.fill(draft)
+        await self.runtime.invoke("browser_select_tab", tab_id="tab-4",
+                                  operation_id="select_draft_successor_01")
+        self.assertEqual((await self.rotate_fixture(successor.url))["revision"], 2)
+        self.assertEqual(predecessor._locator.actions, [("fill", draft)])
+        self.assertEqual(predecessor.keyboard.actions, [])
+        self.assertEqual(predecessor.mouse.actions, [])
+        self.assertEqual(predecessor.url, old.direct_url)
+        self.assertIsNone(predecessor.last_navigation)
+        self.assertFalse(predecessor.is_closed())
+        self.assertIn(predecessor, self.context.pages)
+        self.assertEqual(routes.history(agent_id="gpt1")[0], old)
+
     async def test_owner_runtime_accepts_same_project_url_alias_and_opens_actual_url(self):
         routes, _, successor = self.rotation_fixture()
         sidebar_url = successor.url
@@ -343,6 +363,215 @@ os.kill(os.getpid(),signal.SIGKILL)
 @unittest.skipUnless(LINUX and Client is not None, "optional MCP v2 on Linux")
 class RuntimeProtocolTests(RuntimeTests):
     # The parent lifecycle tests are intentionally inherited under real MCP too.
+    def protocol_checkpoint(self, routes, caps, contexts):
+        from ai_agent_engine.agent_message_bus import AgentMessageBus, MessagePrincipal
+        from ai_agent_engine.chatgpt_web_send_host import SendOnlyHost
+        from ai_agent_engine.chatgpt_web_send_recovery import SendRecovery
+        from ai_agent_engine.chatgpt_web_send_checkpoint import SendCheckpointStore
+        peers = {"gpt1":frozenset({"gpt2"}),"gpt2":frozenset({"gpt1"})}
+        principals = {a:MessagePrincipal("owner","project",a,p)
+                      for a,p in peers.items()}
+        checkpoints = SendCheckpointStore(SendRecovery(
+            SendOnlyHost(AgentMessageBus(caps._db,caps._lock,owner_id="owner",
+                                        project_id="project"),routes,principals,lambda _: None)))
+        cp = checkpoints.capture(principals["gpt1"],
+            instructions="Continue approved work",source_sha256="a"*64,
+            summary="Synthetic handoff",task_context=contexts)
+        server = create_owner_runtime_mcp(self.runtime,agent_peers=peers,
+                                          task_capability_store=caps)
+        return cp, server
+
+    async def test_protocol_rotation_uses_trusted_checkpoint_and_keeps_task(self):
+        await self._protocol_rotation_continuation(revoked=False)
+
+    async def test_protocol_rotation_continues_revoked_manual_grant(self):
+        await self._protocol_rotation_continuation(revoked=True)
+
+    async def test_protocol_rotation_rejects_changed_revoked_grant(self):
+        await self._protocol_rotation_continuation(revoked=True, changed=True)
+
+    async def test_protocol_rotation_captures_handoff_without_precreated_checkpoint(self):
+        await self._protocol_rotation_continuation(revoked=True, capture=True)
+
+    async def test_protocol_rotation_uses_agent_handoff_receipt(self):
+        await self._protocol_rotation_continuation(revoked=True, capture=True, agent_receipt=True)
+
+    async def _protocol_rotation_continuation(self, *, revoked, changed=False, capture=False,
+                                              agent_receipt=False):
+        from ai_agent_engine.agent_message_bus import MessagePrincipal
+        routes,caps,successor = self.rotation_fixture()
+        old = routes.active(agent_id="gpt1")
+        sender = MessagePrincipal("owner","project","gpt2",frozenset({"gpt1"}))
+        mid = caps.assign(sender,recipient_id="gpt1",body="Add 5 to subtotal",
+                          request_id="mcp_checkpoint_task_01")["task_id"]
+        other = caps.assign(sender,recipient_id="gpt1",body="Other work",
+                            request_id="mcp_checkpoint_other_01")["task_id"]
+        prior = None
+        if revoked:
+            prior = caps.issue(mid, agent_id="gpt1", expected_generation=0)
+            caps.revoke(mid, expected_generation=prior.generation)
+        contexts = {mid:"17",other:"Unrelated checkpoint context"}
+        if capture:
+            cp = None
+            server = create_owner_runtime_mcp(self.runtime,
+                agent_peers={"gpt1":frozenset({"gpt2"}),"gpt2":frozenset({"gpt1"})},
+                task_capability_store=caps)
+        else:
+            cp,server = self.protocol_checkpoint(routes,caps,contexts)
+        async with Client(server) as client:
+            if agent_receipt:
+                from ai_agent_engine.task_capability_mcp import create_task_capability_mcp
+                handoff_task = caps.assign(sender,recipient_id="gpt1",
+                    body="Report working context for handoff, not final result of original task",
+                    request_id="mcp_checkpoint_handoff_01")["task_id"]
+                grant = caps.issue(handoff_task,agent_id="gpt1",expected_generation=0)
+                async with Client(create_task_capability_mcp(caps)) as predecessor:
+                    read = await predecessor.call_tool("task_read",
+                        {"task_id":handoff_task,"capability":grant.token})
+                    self.assertFalse(read.is_error)
+                    saved = await predecessor.call_tool("task_submit",
+                        {"task_id":handoff_task,"capability":grant.token,"kind":"result",
+                         "body":json.dumps({"instructions":"Continue approved work",
+                            "summary":"Synthetic handoff","task_context":contexts,
+                            "route_revision":1})})
+                    self.assertFalse(saved.is_error)
+                collected = await client.call_tool("task_collect",{"task_id":handoff_task})
+                self.assertFalse(collected.is_error)
+                handoff_digest = json.loads(collected.content[0].text)["result_digest"]
+            selected = await client.call_tool("browser_select_tab",
+                {"tab_id":"tab-4","operation_id":"select_cp_protocol_01"})
+            self.assertFalse(selected.is_error)
+            args = {"agent_id":"gpt1","expected_revision":1,
+                    "successor_url":successor.url,"operation_id":"rotate_cp_protocol_01",
+                    "source_sha256":"a"*64}
+            if agent_receipt:
+                args["handoff"] = {"receipt_task_id":handoff_task}
+                args["source_sha256"] = handoff_digest
+                denied = await client.call_tool("browser_rotate_registered_chat",
+                    dict(args,source_sha256="0"*64,operation_id="rotate_cp_wrong_digest_01"))
+                self.assertTrue(denied.is_error)
+                self.assertIn("HANDOFF_RECEIPT_DENIED",denied.content[0].text)
+                self.assertEqual(routes.active(agent_id="gpt1"),old)
+            elif capture:
+                args["handoff"] = {"instructions":"Continue approved work",
+                    "summary":"Synthetic handoff","task_context":contexts}
+            else:
+                args["checkpoint_id"] = cp.checkpoint_id
+            result = await client.call_tool("browser_rotate_registered_chat",args)
+            self.assertFalse(result.is_error,str(result))
+            receipt = json.loads(result.content[0].text)
+            self.assertEqual(receipt["revision"],2)
+            checkpoint_id = receipt["checkpoint_id"] if capture else cp.checkpoint_id
+            self.assertRegex(checkpoint_id,r"^cp_[0-9a-f]{64}$")
+            self.assertEqual(routes.history(agent_id="gpt1")[0],old)
+            replay = await client.call_tool("browser_rotate_registered_chat",args)
+            self.assertFalse(replay.is_error,str(replay))
+            self.assertIn("ALREADY_RECORDED",replay.content[0].text)
+            self.assertEqual(len(routes.history(agent_id="gpt1")),2)
+            # Exercise the existing owner dispatch and real worker SDK rather
+            # than issuing a grant and submitting directly against SQLite.
+            # All browser content and capabilities here are disposable fixtures.
+            from tests.test_browser_operator import FakeLocator
+            from ai_agent_engine.task_capability_mcp import create_task_capability_mcp
+            import re
+            editor = {"draft": "", "sent": []}
+
+            class Editor(FakeLocator):
+                def fill(self, value, timeout=None):
+                    editor["draft"] = value
+
+            class Send(FakeLocator):
+                def click(self, timeout=None):
+                    editor["sent"].append(editor["draft"])
+                    editor["draft"] = ""
+
+            class Body(FakeLocator):
+                def aria_snapshot(self, timeout=None):
+                    return '- textbox "Ask ChatGPT":\n  - paragraph'+(
+                        ": "+editor["draft"]+'\n- button "Send"' if editor["draft"] else "")
+
+            successor.evaluate = lambda _: {
+                "editor_count": 1, "draft_starts_with_prefix": False,
+                "draft_has_middle": False, "draft_ends_with_tail": False,
+                "draft_task_id": None, "draft_length": 0,
+                "generating": False, "transcript_has_task_id": False,
+                "transcript_scanned": 0, "transcript_editor_only": False,
+                "origin_valid": True}
+            original_locator = successor.locator
+            successor.locator = lambda selector: (Body() if selector == "body"
+                                                  else original_locator(selector))
+            successor.get_by_role = lambda role,name,exact: Editor() if role == "textbox" else Send()
+            dispatch_args = {"task_id":mid,"recipient_id":"gpt1",
+                             "expected_revision":2,"operation_id":"dispatch_cp_protocol_01"}
+            if changed:
+                newer = caps.issue(mid, agent_id="gpt1", expected_generation=prior.generation)
+                caps.revoke(mid, expected_generation=newer.generation)
+            dispatched = await client.call_tool("browser_dispatch_capability_task",dispatch_args)
+            if changed:
+                self.assertTrue(dispatched.is_error)
+                self.assertEqual(editor["sent"],[])
+                self.assertEqual(caps._row(mid)[2],2)
+                self.assertTrue(caps._row(mid)[5])
+                return
+            self.assertFalse(dispatched.is_error)
+            self.assertEqual(json.loads(dispatched.content[0].text)["status"],"SUBMITTED")
+            self.assertEqual(json.loads(dispatched.content[0].text)["generation"],
+                             2 if revoked else 1)
+            self.assertEqual(len(editor["sent"]),1)
+            self.assertIn(mid,editor["sent"][0])
+            token = re.search(r"capability ([A-Za-z0-9_-]{43})",editor["sent"][0]).group(1)
+            self.assertNotIn(token,dispatched.content[0].text)
+            worker_args = {"task_id":mid,"capability":token}
+            async with Client(create_task_capability_mcp(caps)) as worker:
+                if prior is not None:
+                    stale = await worker.call_tool("task_read",
+                        {"task_id":mid,"capability":prior.token})
+                    self.assertTrue(stale.is_error)
+                read = await worker.call_tool("task_read",worker_args)
+                self.assertFalse(read.is_error)
+                task = json.loads(read.content[0].text)
+                self.assertEqual((task["task_id"],task["agent_id"],task["correlation_id"],task["body"]),
+                                 (mid,"gpt1",mid,"Add 5 to subtotal"))
+                self.assertEqual(task["continuation"],{
+                    "checkpoint_id":checkpoint_id,
+                    "route_revision":2,"approved_context":"17"})
+                self.assertNotIn("Unrelated checkpoint context",read.content[0].text)
+                answer = str(int(task["continuation"]["approved_context"])+5)
+                self.assertFalse((await worker.call_tool("task_submit",
+                    dict(worker_args,kind="result",body=answer))).is_error)
+            collected = await client.call_tool("task_collect",{"task_id":mid})
+            self.assertFalse(collected.is_error)
+            receipt = json.loads(collected.content[0].text)["result"]
+            self.assertEqual((receipt["agent_id"],receipt["correlation_id"],receipt["body"]),
+                             ("gpt1",mid,"22"))
+            again = await client.call_tool("browser_dispatch_capability_task",
+                dict(dispatch_args,operation_id="dispatch_cp_protocol_02"))
+            self.assertFalse(again.is_error)
+            self.assertEqual(json.loads(again.content[0].text)["status"],"RESULT_RECORDED")
+            self.assertEqual(len(editor["sent"]),1)
+            self.assertEqual(len(routes.history(agent_id="gpt1")),2)
+
+    async def test_protocol_rotation_rejects_stale_checkpoint_without_route_change(self):
+        from ai_agent_engine.agent_message_bus import MessagePrincipal
+        routes,caps,successor = self.rotation_fixture()
+        old = routes.active(agent_id="gpt1")
+        cp,server = self.protocol_checkpoint(routes,caps,{})
+        sender = MessagePrincipal("owner","project","gpt2",frozenset({"gpt1"}))
+        caps.assign(sender,recipient_id="gpt1",body="new synthetic task",
+                    request_id="mcp_checkpoint_task_02")
+        async with Client(server) as client:
+            selected = await client.call_tool("browser_select_tab",
+                {"tab_id":"tab-4","operation_id":"select_cp_protocol_02"})
+            self.assertFalse(selected.is_error)
+            result = await client.call_tool("browser_rotate_registered_chat",
+                {"agent_id":"gpt1","expected_revision":1,
+                 "successor_url":successor.url,"operation_id":"rotate_cp_protocol_02",
+                 "checkpoint_id":cp.checkpoint_id,"source_sha256":"a"*64})
+            self.assertTrue(result.is_error)
+            self.assertIn("CHECKPOINT_STALE",result.content[0].text)
+            self.assertEqual(self.runtime.status()["status"],"RUNNING")
+            self.assertEqual(routes.active(agent_id="gpt1"),old)
+
     async def test_protocol_tasks_real_grants_image_dedupe_and_original_safety(self):
         server = create_owner_runtime_mcp(self.runtime)
         async with Client(server) as client:

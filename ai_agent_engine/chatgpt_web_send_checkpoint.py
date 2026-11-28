@@ -107,13 +107,72 @@ class SendCheckpointStore:
                 correlation_id=corr,state=state,result_id=result_id,expires_at=expires,
                 evidence_sha256=_hash(_encode([body,digest,acked,expires,
                     None if entry is None else [entry.attempt_sha256,entry.status],result_digest]))))
+        tasks.extend(self._capability_tasks(agent))
+        return tasks
+
+    def _capability_tasks(self, agent):
+        """Read current task assignments, without granting access or copying credentials.
+
+        The legacy-only fixture may predate both capability tables. A partially
+        installed schema must not be mistaken for an empty task queue.
+        """
+        tables = {row[0] for row in self._db.execute("""
+            SELECT name FROM sqlite_master WHERE type='table' AND name IN
+                ('ae_task_assignments','ae_task_capabilities','ae_capability_dispatch')""")}
+        if not tables:
+            return []
+        if not {'ae_task_assignments','ae_task_capabilities'} <= tables:
+            raise CheckpointHold('CAPABILITY_SCHEMA_INCOMPLETE')
+        rows = self._db.execute("""
+            SELECT a.task_id,a.sender_id,a.recipient_id,a.body,a.payload_sha256,
+                a.expires_at,c.agent_id,c.correlation_id,c.generation,
+                c.expires_at,c.revoked,c.result_kind,c.completed_at
+            FROM ae_task_assignments a LEFT JOIN ae_task_capabilities c
+              ON c.owner_id=a.owner_id AND c.project_id=a.project_id AND c.task_id=a.task_id
+            WHERE a.owner_id=? AND a.project_id=? AND (a.sender_id=? OR a.recipient_id=?)
+            ORDER BY a.task_id""", (*self._scope,agent,agent)).fetchall()
+        tasks = []
+        for (mid,sender,recipient,body,digest,expires,assigned,corr,generation,
+             grant_expires,revoked,result_kind,completed_at) in rows:
+            self._host._check_peers(sender,recipient)
+            if generation is not None and (assigned,corr) != (recipient,mid):
+                raise CheckpointHold('CAPABILITY_ASSIGNMENT_MISMATCH')
+            if (result_kind is None) != (completed_at is None):
+                raise CheckpointHold('CAPABILITY_RESULT_MISMATCH')
+            if completed_at is not None:
+                continue
+            # Preserve all unfinished assignments, even if their grant was
+            # revoked or has expired. The core, not the checkpoint, decides
+            # whether a new grant is allowed. No token or token hash is read.
+            state = ('CAPABILITY_ASSIGNED' if generation is None else
+                     'CAPABILITY_REVOKED' if revoked else 'CAPABILITY_PENDING')
+            dispatch = None
+            if 'ae_capability_dispatch' in tables:
+                dispatch = self._db.execute("""
+                    SELECT recipient_id,route_revision,generation,attempt_id,status
+                    FROM ae_capability_dispatch
+                    WHERE owner_id=? AND project_id=? AND task_id=?""",
+                    (*self._scope,mid)).fetchone()
+            if dispatch is not None:
+                dest,revision,issued,attempt,status = dispatch
+                if (dest != recipient or generation is None
+                        or type(revision) is not int or revision < 1
+                        or type(issued) is not int or not 1 <= issued <= generation
+                        or type(attempt) is not str or not _SHA.fullmatch(attempt)
+                        or status not in ('UNKNOWN_SEND','SUBMITTED','NOT_SENT')):
+                    raise CheckpointHold('CAPABILITY_DISPATCH_MISMATCH')
+            tasks.append(dict(task_id=mid,sender_id=sender,recipient_id=recipient,
+                kind='task',correlation_id=mid,state=state,result_id=None,
+                expires_at=expires,dispatch_status=None if dispatch is None else dispatch[4],
+                evidence_sha256=_hash(_encode(
+                    [body,digest,expires,generation,grant_expires,revoked,dispatch]))))
         return tasks
 
     def capture(self, principal, *, instructions, source_sha256, summary, task_context):
         """Persist a bounded, owner-approved bootstrap; do not silently drop tasks.
 
-        task_context must cover every non-complete enrolled task involving this
-        principal, including already-ACKed tasks. The host must review supplied
+        task_context must cover every non-complete enrolled mailbox task and
+        capability assignment involving this principal, including already-ACKed tasks. The host must review supplied
         summaries for privacy and accuracy; digests are integrity, not approval.
         """
         agent = self._principal(principal)
