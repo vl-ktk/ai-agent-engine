@@ -1,3 +1,9 @@
+# HANDOFF — 28.11.2026 — 3.5 DOCUMENTATION PASS; 3.6 DEFERRED; next 4.1
+
+28.11.2026 — 3.5 DOCUMENTATION PASS, 37/120 (30,83%), этап 3: 5/6, 3.6 DEFERRED по решению владельца 26.11 (не PASS). Контракт STAGE2_ARCHITECTURE_SPEC.md, commit 9890f1d4d1be44f6fb430e594b1411c8d0573129, blob 71303ddcc52d1882e620eb7c1d9225d85b6b41ee. Evidence/verdict/version/rollback, итоговая сверка исходных пунктов, положительный и отрицательный примеры, 14 ссылок и 9 прежних CI checks #46146662177 job 140984135226 сверены. Переиспользовать task_artifacts/task_versions/project_diagnostics/main_escalation и существующие release/backup receipts; универсальная plan-item acceptance связь и shared-checkout доказательства ещё не реализованы/не приняты live. 2.14 backup .75 local, verified separate restore, actual downgrade .77→.76 not performed. Новый QA, snapshot, код, права, агенты и production не изменялись. Следующий неотложенный пункт 4.1: read-only baseline обеих используемых SQLite и фактических pinned release, без повторного backup.
+
+---
+
 # HANDOFF — 28.11.2026 — 3.4 DOCUMENTATION PASS; next 3.5
 
 28.11.2026 — 3.4 DOCUMENTATION PASS, 36/120 (30,00%), этап 3: 4/6. Контракт STAGE2_ARCHITECTURE_SPEC.md, commit fb89a0905e9f15aee6fc95c1c30e246e22852c6a, blob b613ad4a38bb42aeaba9deaf212d260b374b7c73. HANDOFF, owner grants, cancel/retry/hold/escalate, штатная передача/внутренняя коррекция отдельно от owner-only transfer, локальный блокер и независимая ветвь, конфликт scoped workspace описаны. Readback/10 ссылок и 10 прежних CI checks #46146662177 job 140984135226 сверены. Уже существующие main_reassignment, main_escalation, project_diagnostics, task_delivery и другие компоненты переиспользовать, не писать заново; live интеграция 4.9/6.6–6.8 ещё не принята. Нет новых архитектурных решений, тестовых запусков, кода, прав, агентов или изменений production. Следующий 3.5.
