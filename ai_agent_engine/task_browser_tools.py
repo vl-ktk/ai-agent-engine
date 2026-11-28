@@ -204,12 +204,21 @@ class TaskBrowserTools:
                             expected_conversation_id=row[1], expected_revision=expected_revision,
                             checkpoints=checkpoints, principal=principals[agent_id],
                             checkpoint_id=checkpoint_id, source_sha256=source_sha256)
-                    route = routes.rotate(
-                        agent_id=agent_id, observation=observation,
-                        expected_conversation_id=row[1],
-                        expected_revision=expected_revision,
-                        rotation_key=rotation_key,
-                    )
+                        from .chatgpt_web_send_rotation import SendChatRotation, RotationHold
+                        try:
+                            route = SendChatRotation(checkpoints).bind_verified_successor(
+                                principals[agent_id], checkpoint_id,
+                                source_sha256=source_sha256, observation=observation,
+                                rotation_key=rotation_key)
+                        except RotationHold as exc:
+                            raise BrowserHold(str(exc)) from None
+                    else:
+                        route = routes.rotate(
+                            agent_id=agent_id, observation=observation,
+                            expected_conversation_id=row[1],
+                            expected_revision=expected_revision,
+                            rotation_key=rotation_key,
+                        )
                 except ChatRouteHold as exc:
                     raise BrowserHold(str(exc)) from None
                 return {"status": "ROTATED", "agent_id": route.agent_id,
