@@ -363,6 +363,72 @@ os.kill(os.getpid(),signal.SIGKILL)
 @unittest.skipUnless(LINUX and Client is not None, "optional MCP v2 on Linux")
 class RuntimeProtocolTests(RuntimeTests):
     # The parent lifecycle tests are intentionally inherited under real MCP too.
+    def protocol_checkpoint(self, routes, caps, contexts):
+        from ai_agent_engine.agent_message_bus import MessagePrincipal
+        from ai_agent_engine.chatgpt_web_send_host import SendOnlyHost
+        from ai_agent_engine.chatgpt_web_send_recovery import SendRecovery
+        from ai_agent_engine.chatgpt_web_send_checkpoint import SendCheckpointStore
+        peers = {"gpt1":frozenset({"gpt2"}),"gpt2":frozenset({"gpt1"})}
+        principals = {a:MessagePrincipal("owner","project",a,p)
+                      for a,p in peers.items()}
+        checkpoints = SendCheckpointStore(SendRecovery(
+            SendOnlyHost(caps._bus,routes,principals,lambda _: None)))
+        cp = checkpoints.capture(principals["gpt1"],
+            instructions="Continue approved work",source_sha256="a"*64,
+            summary="Synthetic handoff",task_context=contexts)
+        server = create_owner_runtime_mcp(self.runtime,agent_peers=peers,
+                                          task_capability_store=caps)
+        return cp, server
+
+    async def test_protocol_rotation_uses_trusted_checkpoint_and_keeps_task(self):
+        from ai_agent_engine.agent_message_bus import MessagePrincipal
+        routes,caps,successor = self.rotation_fixture()
+        old = routes.active(agent_id="gpt1")
+        sender = MessagePrincipal("owner","project","gpt2",frozenset({"gpt1"}))
+        mid = caps.assign(sender,recipient_id="gpt1",body="synthetic",
+                          request_id="mcp_checkpoint_task_01")["task_id"]
+        cp,server = self.protocol_checkpoint(routes,caps,{mid:"Resume this task"})
+        async with Client(server) as client:
+            selected = await client.call_tool("browser_select_tab",
+                {"tab_id":"tab-4","operation_id":"select_cp_protocol_01"})
+            self.assertFalse(selected.is_error)
+            args = {"agent_id":"gpt1","expected_revision":1,
+                    "successor_url":successor.url,"operation_id":"rotate_cp_protocol_01",
+                    "checkpoint_id":cp.checkpoint_id,"source_sha256":"a"*64}
+            result = await client.call_tool("browser_rotate_registered_chat",args)
+            self.assertFalse(result.is_error,str(result))
+            self.assertEqual(json.loads(result.content[0].text)["revision"],2)
+            self.assertEqual(routes.history(agent_id="gpt1")[0],old)
+            replay = await client.call_tool("browser_rotate_registered_chat",args)
+            self.assertFalse(replay.is_error,str(replay))
+            self.assertIn("ALREADY_RECORDED",replay.content[0].text)
+            self.assertEqual(len(routes.history(agent_id="gpt1")),2)
+        grant = caps.issue(mid,agent_id="gpt1",expected_generation=0)
+        self.assertEqual(caps.read_task(mid,grant.token)["task_id"],mid)
+        caps.submit_result(mid,grant.token,kind="result",body="continued")
+        self.assertEqual(caps.collect_result(mid)["correlation_id"],mid)
+
+    async def test_protocol_rotation_rejects_stale_checkpoint_without_route_change(self):
+        from ai_agent_engine.agent_message_bus import MessagePrincipal
+        routes,caps,successor = self.rotation_fixture()
+        old = routes.active(agent_id="gpt1")
+        cp,server = self.protocol_checkpoint(routes,caps,{})
+        sender = MessagePrincipal("owner","project","gpt2",frozenset({"gpt1"}))
+        caps.assign(sender,recipient_id="gpt1",body="new synthetic task",
+                    request_id="mcp_checkpoint_task_02")
+        async with Client(server) as client:
+            selected = await client.call_tool("browser_select_tab",
+                {"tab_id":"tab-4","operation_id":"select_cp_protocol_02"})
+            self.assertFalse(selected.is_error)
+            result = await client.call_tool("browser_rotate_registered_chat",
+                {"agent_id":"gpt1","expected_revision":1,
+                 "successor_url":successor.url,"operation_id":"rotate_cp_protocol_02",
+                 "checkpoint_id":cp.checkpoint_id,"source_sha256":"a"*64})
+            self.assertTrue(result.is_error)
+            self.assertIn("CHECKPOINT_STALE",result.content[0].text)
+            self.assertEqual(self.runtime.status()["status"],"RUNNING")
+        self.assertEqual(routes.active(agent_id="gpt1"),old)
+
     async def test_protocol_tasks_real_grants_image_dedupe_and_original_safety(self):
         server = create_owner_runtime_mcp(self.runtime)
         async with Client(server) as client:
