@@ -128,5 +128,50 @@ class CheckpointTests(unittest.TestCase):
             self.save(store)
 
 
+    def test_unfinished_capability_task_requires_approved_context(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore
+        caps = TaskCapabilityStore(self.bus)
+        mid = caps.assign(self.roles['beta'], recipient_id='alpha',
+                          body='synthetic capability task',
+                          request_id='checkpoint_capability_a')['task_id']
+        store = self.store()
+        with self.assertRaisesRegex(CheckpointHold, 'TASK_CONTEXT_INCOMPLETE_OR_FOREIGN'):
+            self.save(store)
+        cp = self.save(store, {mid: 'Approved pending work'})
+        task, = json.loads(cp.bootstrap)['tasks']
+        self.assertEqual(task['task_id'], mid)
+        self.assertEqual(task['recipient_id'], 'alpha')
+        self.assertEqual(task['correlation_id'], mid)
+        self.assertEqual(task['approved_context'], 'Approved pending work')
+        self.assertNotIn('synthetic capability task', cp.bootstrap)
+
+    def test_new_capability_task_invalidates_old_checkpoint(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore
+        caps = TaskCapabilityStore(self.bus)
+        store = self.store()
+        cp = self.save(store)
+        caps.assign(self.roles['beta'], recipient_id='alpha',
+                    body='new synthetic capability task',
+                    request_id='checkpoint_capability_b')
+        with self.assertRaisesRegex(CheckpointHold, 'CHECKPOINT_STALE'):
+            store.assert_current(self.roles['alpha'], cp.checkpoint_id, source_sha256='a'*64)
+
+    def test_completed_capability_task_invalidates_pending_checkpoint(self):
+        from ai_agent_engine.task_capabilities import TaskCapabilityStore
+        caps = TaskCapabilityStore(self.bus)
+        mid = caps.assign(self.roles['beta'], recipient_id='alpha',
+                          body='synthetic capability task',
+                          request_id='checkpoint_capability_c')['task_id']
+        grant = caps.issue(mid, agent_id='alpha', expected_generation=0)
+        store = self.store()
+        cp = self.save(store, {mid: 'Approved pending work'})
+        self.assertNotIn(grant.token, cp.bootstrap)
+        caps.submit_result(mid, grant.token, kind='result', body='synthetic result')
+        with self.assertRaisesRegex(CheckpointHold, 'CHECKPOINT_STALE'):
+            store.assert_current(self.roles['alpha'], cp.checkpoint_id, source_sha256='a'*64)
+        self.assertEqual(json.loads(self.save(store).bootstrap)['tasks'], [])
+        self.assertEqual(caps.collect_result(mid)['body'], 'synthetic result')
+
+
 if __name__ == '__main__':
     unittest.main()
