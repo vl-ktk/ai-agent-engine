@@ -162,8 +162,9 @@ def rotate_existing_owner_project_chat(
     The existing browser lease and writer lock serialize the live grant check
     and registry CAS. No task, result or historical route is deleted.
     The optional checkpoint contract is all-or-none and uses that same writer.
-    A stale checkpoint cannot authorize a new CAS; this does not deliver its
-    bootstrap to the successor or grant any additional worker access.
+    A stale checkpoint cannot authorize a new CAS. A verified checkpoint binding
+    makes scoped context available to a subsequently dispatched worker; this
+    does not issue grants, create a chat or send a message.
     """
     from .chatgpt_web_send_checkpoint import SendCheckpointStore, CheckpointHold
     from .agent_message_bus import MessagePrincipal
@@ -190,6 +191,14 @@ def rotate_existing_owner_project_chat(
                     expected_revision=expected_revision, checkpoints=checkpoints,
                     principal=principal, checkpoint_id=checkpoint_id,
                     source_sha256=source_sha256)
+                from .chatgpt_web_send_rotation import SendChatRotation, RotationHold
+                observation = capture._observe(pin)
+                try:
+                    return SendChatRotation(checkpoints).bind_verified_successor(
+                        principal, checkpoint_id, source_sha256=source_sha256,
+                        observation=observation, rotation_key=rotation_key)
+                except RotationHold as exc:
+                    raise BrowserRouteCaptureHold(str(exc)) from None
             return capture.rotate(
                 pin, expected_conversation_id=expected_conversation_id,
                 expected_revision=expected_revision, rotation_key=rotation_key,
