@@ -103,13 +103,24 @@ class CapabilityDispatcher:
         scoped grant, not an owner credential. UNKNOWN_SEND is never retried
         automatically, including after a process restart.
         """
+        return self._dispatch(approval, expected_generation=0)
+
+    def _dispatch(self, approval, *, expected_generation):
+        """Trusted internal recovery may renew an explicitly revoked manual grant.
+
+        Existing dispatch attempts are never overwritten or retried. The caller
+        must verify the approved checkpoint and successor before recovery.
+        """
         self._validate(approval)
+        if type(expected_generation) is not int or expected_generation < 0:
+            raise DispatchHold("INVALID_DISPATCH_APPROVAL")
         store = self._store
         task_id = approval.task_id
         with store._transaction():
             old = self._entry(task_id)
             if old is not None:
-                if old[:2] != (approval.recipient_id,approval.route_revision):
+                if (old[:2] != (approval.recipient_id,approval.route_revision)
+                        or (expected_generation and old[2] != expected_generation + 1)):
                     raise DispatchHold("DISPATCH_APPROVAL_CHANGED")
                 grant = store._row(task_id)
                 if grant is not None and grant[6] is not None:
@@ -119,9 +130,14 @@ class CapabilityDispatcher:
             if (assignment is None or assignment[0] != approval.recipient_id
                     or assignment[5] <= store._now()):
                 raise DispatchHold("ASSIGNMENT_DENIED")
-            if store._row(task_id) is not None:
-                # Existing manual or previous grant may already have been delivered.
-                raise DispatchHold("GRANT_ALREADY_ISSUED")
+            previous = store._row(task_id)
+            if expected_generation == 0:
+                if previous is not None:
+                    raise DispatchHold("GRANT_ALREADY_ISSUED")
+            elif (previous is None or previous[:2] != (approval.recipient_id,task_id)
+                    or previous[2] != expected_generation or not previous[5]
+                    or previous[6] is not None):
+                raise DispatchHold("RECOVERY_GRANT_CHANGED")
             route = self._routes.active(agent_id=approval.recipient_id)
             if route.revision != approval.route_revision:
                 raise DispatchHold("ROUTE_REVISION_CHANGED")
@@ -130,7 +146,7 @@ class CapabilityDispatcher:
             from .chatgpt_web_send_journal import SendJournal
             SendJournal._legacy_fence(self, task_id, approval.recipient_id)
             grant = store._issue_locked(task_id, agent_id=approval.recipient_id,
-                                        expected_generation=0, ttl_seconds=900)
+                                        expected_generation=expected_generation, ttl_seconds=900)
             attempt = sha256(json.dumps([*self._scope,task_id,approval.recipient_id,
                 route.revision,grant.generation],separators=(",",":")).encode()).hexdigest()
             self._db.execute("""INSERT INTO ae_capability_dispatch VALUES
