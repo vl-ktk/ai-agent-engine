@@ -118,10 +118,10 @@ class SendCheckpointStore:
         """
         tables = {row[0] for row in self._db.execute("""
             SELECT name FROM sqlite_master WHERE type='table' AND name IN
-                ('ae_task_assignments','ae_task_capabilities')""")}
+                ('ae_task_assignments','ae_task_capabilities','ae_capability_dispatch')""")}
         if not tables:
             return []
-        if tables != {'ae_task_assignments','ae_task_capabilities'}:
+        if not {'ae_task_assignments','ae_task_capabilities'} <= tables:
             raise CheckpointHold('CAPABILITY_SCHEMA_INCOMPLETE')
         rows = self._db.execute("""
             SELECT a.task_id,a.sender_id,a.recipient_id,a.body,a.payload_sha256,
@@ -146,10 +146,26 @@ class SendCheckpointStore:
             # whether a new grant is allowed. No token or token hash is read.
             state = ('CAPABILITY_ASSIGNED' if generation is None else
                      'CAPABILITY_REVOKED' if revoked else 'CAPABILITY_PENDING')
+            dispatch = None
+            if 'ae_capability_dispatch' in tables:
+                dispatch = self._db.execute("""
+                    SELECT recipient_id,route_revision,generation,attempt_id,status
+                    FROM ae_capability_dispatch
+                    WHERE owner_id=? AND project_id=? AND task_id=?""",
+                    (*self._scope,mid)).fetchone()
+            if dispatch is not None:
+                dest,revision,issued,attempt,status = dispatch
+                if (dest != recipient or generation is None
+                        or type(revision) is not int or revision < 1
+                        or type(issued) is not int or not 1 <= issued <= generation
+                        or type(attempt) is not str or not _SHA.fullmatch(attempt)
+                        or status not in ('UNKNOWN_SEND','SUBMITTED','NOT_SENT')):
+                    raise CheckpointHold('CAPABILITY_DISPATCH_MISMATCH')
             tasks.append(dict(task_id=mid,sender_id=sender,recipient_id=recipient,
                 kind='task',correlation_id=mid,state=state,result_id=None,
-                expires_at=expires,evidence_sha256=_hash(_encode(
-                    [body,digest,expires,generation,grant_expires,revoked]))))
+                expires_at=expires,dispatch_status=None if dispatch is None else dispatch[4],
+                evidence_sha256=_hash(_encode(
+                    [body,digest,expires,generation,grant_expires,revoked,dispatch]))))
         return tasks
 
     def capture(self, principal, *, instructions, source_sha256, summary, task_context):
