@@ -22,7 +22,7 @@ import tarfile
 WORK = Path("/var/tmp/ae-migration")
 STAGE = WORK / "stage"
 REHEARSAL = WORK / "rehearsal"
-PACKAGE = Path("/home/opc/incoming/netcup-to-oracle.tar.gz")
+PACKAGE = Path(os.environ.get("AE_PACKAGE", "/home/opc/incoming/netcup-to-oracle.tar.gz"))
 RELEASE_ROOT = Path("/opt/ai-agent-engine")
 STATE = Path("/var/lib/ai-agent-engine")
 BACKUP_ROOT = Path("/var/backups/ai-agent-engine")
@@ -64,6 +64,7 @@ def unpack_package():
         raise RuntimeError("PACKAGE_MISSING")
     if WORK.exists():
         shutil.rmtree(WORK)
+    WORK.mkdir(mode=0o700)
     STAGE.mkdir(mode=0o700)
     with tarfile.open(PACKAGE, "r:gz") as archive:
         safe_members(archive)
