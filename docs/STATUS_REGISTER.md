@@ -1,5 +1,7 @@
 # AI Agent Engine — актуальный реестр статусов
 
+**28.11.2026 — 29/121, 2.20 PARTIAL.** Receipt RED подтверждён (#46131710855), исправление 7571147f9be7a39361a624a79f79125fb82fbdbd, predecessor-draft fixture test 1fff0c87edaf1f27523e15b7dc849d027bd595df в draft PR #257. CI: #46131959823 in_progress. GREEN, независимый review и live не подтверждены. Production .75 / rollback .74 неизменны. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
+
 **28.11.2026 — 29/121, 2.20 PARTIAL.** Integration GREEN [CI #46131222680](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46131222680), 4/4 jobs, 2398 tests (79 skipped). Две новые receipt regressions в draft PR #257, [CI #46131710855](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46131710855) результат пока не подтверждён. Полная приёмка, review и live не завершены, production .75 / rollback .74 неизменны. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
 
 **28.11.2026 — 29/121, 2.20 PARTIAL.** Checkpoint fix GREEN: [CI #46131029231](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46131029231), 4/4 jobs success, 2394 tests (79 skipped). В draft PR #257 добавлены 4 интеграционных теста; [CI #46131222680](https://github.com/vl-ktk/ai-agent-engine/actions/runs/46131222680) результат пока не подтверждён. Review/полная offline и live-приёмка не завершены. Production .75 / rollback .74 неизменны. [План](../IMPLEMENTATION_ROADMAP.md), [HANDOFF](../HANDOFF.md). Нижние записи исторические.
