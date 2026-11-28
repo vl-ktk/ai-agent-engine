@@ -132,12 +132,15 @@ class TaskBrowserTools:
         return json.dumps(result,ensure_ascii=False,separators=(",",":"))
 
     def rotate_registered_chat(self, agent_id: str, expected_revision: int,
-                               successor_url: str, rotation_key: str) -> str:
+                               successor_url: str, rotation_key: str, *,
+                               checkpoint_id=None, source_sha256=None,
+                               checkpoint_peers=None) -> str:
         """Owner-runtime-only binding of an explicitly selected existing chat."""
         from .chatgpt_web_route_capture import (
             PinnedProjectChat, observe_selected_successor,
         )
-        from .chatgpt_web_route_host import require_no_live_worker_grants
+        from .chatgpt_web_route_host import (require_no_live_worker_grants,
+                                             require_current_rotation_checkpoint)
         from .chatgpt_web_routes import ChatGPTProjectRouteRegistry, ChatRouteHold
 
         self._assert_running()
@@ -171,6 +174,36 @@ class TaskBrowserTools:
                         raise BrowserHold("SUCCESSOR_CHAT_UNVERIFIED")
                     observation = observe_selected_successor(
                         pin, page, self._browser._context.pages)
+                    if any(v is not None for v in
+                           (checkpoint_id, source_sha256, checkpoint_peers)):
+                        from .agent_message_binding import parse_host_agent_peers
+                        from .agent_message_bus import AgentMessageBus, MessagePrincipal
+                        from .chatgpt_web_send_host import SendOnlyHost
+                        from .chatgpt_web_send_recovery import SendRecovery
+                        from .chatgpt_web_send_checkpoint import SendCheckpointStore
+                        if any(v is None for v in
+                               (checkpoint_id, source_sha256, checkpoint_peers)):
+                            raise BrowserHold("CHECKPOINT_SCOPE_DENIED")
+                        peers = parse_host_agent_peers(checkpoint_peers)
+                        if agent_id not in peers:
+                            raise BrowserHold("CHECKPOINT_SCOPE_DENIED")
+                        principals = {a: MessagePrincipal(owner_id, project_id, a, p)
+                                      for a, p in peers.items()}
+                        checkpoint_routes = ChatGPTProjectRouteRegistry(
+                            db, self._inbox._lock, owner_id=owner_id,
+                            project_id=project_id, chatgpt_project_id=row[0],
+                            allowed_agents=frozenset(principals))
+                        bus = AgentMessageBus(db, self._inbox._lock,
+                                              owner_id=owner_id, project_id=project_id)
+                        def unavailable_send(_request):
+                            raise BrowserHold("CHECKPOINT_SEND_UNAVAILABLE")
+                        checkpoints = SendCheckpointStore(SendRecovery(
+                            SendOnlyHost(bus, checkpoint_routes, principals, unavailable_send)))
+                        require_current_rotation_checkpoint(
+                            db, self._inbox._lock, pin, routes.active(agent_id=agent_id),
+                            expected_conversation_id=row[1], expected_revision=expected_revision,
+                            checkpoints=checkpoints, principal=principals[agent_id],
+                            checkpoint_id=checkpoint_id, source_sha256=source_sha256)
                     route = routes.rotate(
                         agent_id=agent_id, observation=observation,
                         expected_conversation_id=row[1],
