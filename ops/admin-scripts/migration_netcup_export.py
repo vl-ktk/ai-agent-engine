@@ -33,15 +33,31 @@ TRANSFER_KEY_PUB = WORK / "transfer_ed25519.pub"
 # Everything that the standard backup does not cover but the runtime needs.
 # The state list is derived from the live host: every directory under
 # /var/lib/ai-agent-engine except the three the standard snapshot already
-# contains, plus the private configuration tree and the browser profile.
+# contains, plus the private configuration tree, the separate runtime state
+# trees of the vault and diagnostics, the portable (pure Python) release code
+# and the live browser profile.
 SNAPSHOT_COVERED = ("projects", "workspaces", "artifacts")
 FIXED_EXTRA_PATHS = (
     "/etc/ai-agent-engine",
+    "/var/lib/ai-agent-engine-diagnostics",
+    "/var/lib/ai-agent-engine-vault",
     "/opt/ai-agent-engine/owner-web18-chromium-2",
+    "/opt/ai-agent-engine/diagnostic-7-7-v2",
+    "/opt/ai-agent-engine-vault",
+    "/usr/local/lib/ai-agent-engine-web18-boot",
 )
+# Architecture-specific payloads are rebuilt on the target, never copied:
+# the addon venv, the playwright web runtimes and the Chromium binary.
+LIBEXEC_FILES = ("ae-backup.py", "ae-diagnostic-backup.py", "ae-release")
 
 
 def extra_paths():
+    """Exact list of out-of-backup paths that the target must receive.
+
+    Only the listed, portable paths are taken. The addon release directory,
+    the playwright runtimes and the Chromium package are rebuilt on the
+    target architecture instead of being copied.
+    """
     paths = list(FIXED_EXTRA_PATHS)
     try:
         names = sorted(os.listdir(STATE))
@@ -129,7 +145,16 @@ def collect_units():
     # Engine units are "ae-*.service|timer"; the WEB-18 GUI family uses the
     # "aeweb18-*.service" prefix. Both belong to the runtime configuration.
     names = sorted(name for name in os.listdir(UNIT_DIR)
-                   if name.startswith("ae") and name.endswith((".service", ".timer")))
+                   if name.startswith("ae") and name.endswith((".service", ".timer", ".socket")))
+    return [str(UNIT_DIR / name) for name in names]
+
+
+def collect_unit_dropins():
+    """Unit drop-in directories ("*.service.d") carry live host overrides."""
+    names = sorted(name for name in os.listdir(UNIT_DIR)
+                   if name.startswith("ae") and name.endswith(".d")
+                   and os.path.isdir(UNIT_DIR / name)
+                   and not os.path.islink(UNIT_DIR / name))
     return [str(UNIT_DIR / name) for name in names]
 
 
@@ -167,18 +192,34 @@ def build_package():
             shutil.copy2(source, destination)
             entries.append("extra/" + str(relative))
 
-    # 3. systemd units as they are installed on the host
+    # 3. systemd units as they are installed on the host, drop-ins included
     unit_dir = staging / "units"
     unit_dir.mkdir()
     for path in collect_units():
         shutil.copy2(path, unit_dir / Path(path).name)
         entries.append("units/" + Path(path).name)
+    for path in collect_unit_dropins():
+        destination = unit_dir / Path(path).name
+        shutil.copytree(path, destination, symlinks=True)
+        for item in sorted(destination.rglob("*")):
+            if item.is_file() and not item.is_symlink():
+                entries.append("units/" + str(item.relative_to(staging)))
 
-    # 4. standalone backup code actually installed on the host
-    libexec = Path("/usr/local/libexec/ae-backup.py")
-    if libexec.is_file():
-        shutil.copy2(libexec, staging / "ae-backup.py")
-        entries.append("ae-backup.py")
+    # 4. standalone root-owned code actually installed on the host
+    for name in LIBEXEC_FILES:
+        source = Path("/usr/local/libexec") / name
+        if not source.exists():
+            continue
+        destination = staging / "libexec" / name
+        if source.is_dir():
+            shutil.copytree(source, destination, symlinks=True)
+            for item in sorted(destination.rglob("*")):
+                if item.is_file() and not item.is_symlink():
+                    entries.append("libexec/" + str(item.relative_to(staging)))
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+            entries.append("libexec/" + name)
 
     with tarfile.open(PACKAGE, "w:gz") as archive:
         for item in sorted(staging.rglob("*")):

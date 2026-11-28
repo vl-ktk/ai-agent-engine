@@ -123,7 +123,7 @@ def unit_records():
     records = []
     try:
         names = sorted(name for name in os.listdir(UNIT_DIR)
-                       if name.startswith("ae") and name.endswith((".service", ".timer")))
+                       if name.startswith("ae") and name.endswith((".service", ".timer", ".socket")))
     except OSError:
         return records
     for name in names:

@@ -29,6 +29,7 @@ BACKUP_ROOT = Path("/var/backups/ai-agent-engine")
 PROFILE = RELEASE_ROOT / "owner-web18-chromium-2"
 UNIT_DIR = Path("/etc/systemd/system")
 RUNTIME = "ae-runtime"
+VAULT_USER = "ae-vault"
 SNAPSHOT_FILES = ("engine.sqlite3", "files.tar.gz", "manifest.json")
 
 
@@ -167,66 +168,89 @@ def publish_snapshot(path):
 def install_extras():
     """Place every out-of-backup path from the package with Netcup-equivalent ownership.
 
-    /etc keeps root ownership and private modes; /var/lib/ai-agent-engine and
-    the browser profile stay private to ae-runtime.
+    Rules are explicit per subtree: private configuration and root-owned code
+    stay root-owned, runtime state and the browser profile stay private to
+    ae-runtime, and the vault state stays private to its own account.
     """
     owner = pwd.getpwnam(RUNTIME)
+    vault = pwd.getpwnam(VAULT_USER)
     installed = []
     extra = STAGE / "extra"
     if not extra.is_dir():
         return installed
 
-    for source in sorted(extra.rglob("*")):
-        relative = source.relative_to(extra)
-        parts = relative.parts
-        if len(parts) < 2:
-            # Top-level markers ("etc", "var", "opt") are containers, not content.
-            continue
-        if parts[0] == "etc":
-            target = Path("/etc") / Path(*parts[1:])
-            base, group, file_mode = 0, 0, 0o600
-            if "secrets" not in parts:
-                file_mode = 0o640
-        elif parts[0] == "var" and len(parts) > 3 and parts[1] == "lib" \
-                and parts[2] == "ai-agent-engine":
-            target = Path("/var/lib/ai-agent-engine") / Path(*parts[3:])
-            base, group, file_mode = owner.pw_uid, owner.pw_gid, 0o600
-        elif parts[0] == "opt" and len(parts) > 2 and parts[1] == "ai-agent-engine":
-            target = Path("/opt/ai-agent-engine") / Path(*parts[2:])
-            base, group, file_mode = owner.pw_uid, owner.pw_gid, 0o600
-        else:
-            continue
-        # Never touch a system root: only the named subtrees may be written.
-        if target in (Path("/etc"), Path("/var"), Path("/opt"), Path("/usr"), Path("/home")):
-            raise RuntimeError("REFUSED_SYSTEM_ROOT")
-        if source.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
-            os.chown(target, base, group)
-            os.chmod(target, 0o700)
-        elif source.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
-            os.chown(target, base, group)
-            os.chmod(target, file_mode)
-            installed.append(str(target))
+    rules = (
+        # (source parts, target root, owner, directory mode, file mode)
+        (("etc",), Path("/etc"), 0, 0o700, 0o600),
+        (("var", "lib", "ai-agent-engine"), Path("/var/lib/ai-agent-engine"), owner.pw_uid, 0o700, 0o600),
+        (("var", "lib", "ai-agent-engine-diagnostics"), Path("/var/lib/ai-agent-engine-diagnostics"),
+         owner.pw_uid, 0o700, 0o600),
+        (("var", "lib", "ai-agent-engine-vault"), Path("/var/lib/ai-agent-engine-vault"),
+         vault.pw_uid, 0o700, 0o600),
+        (("opt", "ai-agent-engine", "owner-web18-chromium-2"),
+         Path("/opt/ai-agent-engine/owner-web18-chromium-2"), owner.pw_uid, 0o700, 0o600),
+        (("opt", "ai-agent-engine", "diagnostic-7-7-v2"),
+         Path("/opt/ai-agent-engine/diagnostic-7-7-v2"), 0, 0o755, 0o644),
+        (("opt", "ai-agent-engine-vault"), Path("/opt/ai-agent-engine-vault"), 0, 0o755, 0o644),
+        (("usr", "local", "lib", "ai-agent-engine-web18-boot"),
+         Path("/usr/local/lib/ai-agent-engine-web18-boot"), 0, 0o755, 0o755),
+    )
 
-    # systemd units and the standalone backup code.
+    for source in sorted(extra.rglob("*")):
+        parts = source.relative_to(extra).parts
+        for prefix, target_root, uid, dir_mode, file_mode in rules:
+            if parts[:len(prefix)] != prefix or len(parts) <= len(prefix):
+                continue
+            target = target_root / Path(*parts[len(prefix):])
+            if target in (Path("/etc"), Path("/var"), Path("/opt"), Path("/usr"), Path("/home"),
+                          Path("/usr/local"), Path("/usr/local/lib")):
+                raise RuntimeError("REFUSED_SYSTEM_ROOT")
+            if source.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                os.chown(target, uid, uid)
+                os.chmod(target, dir_mode)
+            elif source.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+                os.chown(target, uid, uid)
+                os.chmod(target, file_mode)
+                installed.append(str(target))
+            break
+
+    # systemd units, drop-ins and the standalone root-owned code.
     units = STAGE / "units"
     if units.is_dir():
-        for item in units.iterdir():
-            if item.is_file():
+        for item in sorted(units.iterdir()):
+            if item.is_dir():
+                destination = UNIT_DIR / item.name
+                shutil.copytree(item, destination, symlinks=True)
+                for member in sorted(destination.rglob("*")):
+                    if member.is_file() and not member.is_symlink():
+                        os.chown(member, 0, 0)
+                        os.chmod(member, 0o644)
+                installed.append(str(destination))
+            elif item.is_file():
                 target = UNIT_DIR / item.name
                 shutil.copy2(item, target)
                 os.chown(target, 0, 0)
                 os.chmod(target, 0o644)
                 installed.append(str(target))
-    backup_code = STAGE / "ae-backup.py"
-    if backup_code.is_file():
-        target = Path("/usr/local/libexec/ae-backup.py")
-        shutil.copy2(backup_code, target)
-        os.chown(target, 0, 0)
-        os.chmod(target, 0o755)
-        installed.append(str(target))
+    libexec = STAGE / "libexec"
+    if libexec.is_dir():
+        for item in sorted(libexec.iterdir()):
+            target = Path("/usr/local/libexec") / item.name
+            if item.is_dir():
+                shutil.copytree(item, target, symlinks=True)
+                for member in sorted(target.rglob("*")):
+                    if member.is_file() and not member.is_symlink():
+                        os.chown(member, 0, 0)
+                        os.chmod(member, 0o755)
+            elif item.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, target)
+                os.chown(target, 0, 0)
+                os.chmod(target, 0o755)
+            installed.append(str(target))
     return installed
 
 
