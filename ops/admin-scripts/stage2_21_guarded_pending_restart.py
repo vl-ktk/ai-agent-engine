@@ -146,7 +146,12 @@ def main():
     worker=helper("stage2_12_enable_task_connector")
     units=(*worker.KEEP,worker.UNIT,*worker.TUNNELS)
     flags={u:base.system_active(u) for u in units}
-    need(all(flags.values()),"SERVICE_BASELINE_HOLD")
+    print("RESTART_221_UNIT_FLAGS "+json.dumps(flags,sort_keys=True),flush=True)
+    # Use the same baseline as the successful .77 release activation.
+    # Chromium may be running outside its named unit; require the real CDP
+    # browser and preserve its exact tab inventory and service state.
+    need(all(flags[u] for u in (*worker.KEEP[:3],worker.UNIT,*worker.TUNNELS)),
+         "SERVICE_BASELINE_HOLD")
     for port in (9382,9383,9384):
         tunnel.ready(port,attempts=5)
     before=probe()
