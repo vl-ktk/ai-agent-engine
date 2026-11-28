@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "request_id": "f7c2aa5035be4cbd97e53acda992b54e",
+  "source_sha": "d56118d6de2d3743cd98a1da1c480a12b5bd40c2",
+  "expected_current": "0e04af007375d82daf8f7d3b36c71abb0c784e0b",
+  "script": "ops/admin-scripts/stage2_12_reusable_delivery_stage.py",
+  "script_sha256": "5013dfccde9f52b5f5ec105e5e1d556611b4811c93f2b6838bb90df76b7c02f2"
+}
