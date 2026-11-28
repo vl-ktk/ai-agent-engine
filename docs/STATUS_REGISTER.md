@@ -1,5 +1,7 @@
 # AI Agent Engine — актуальный реестр статусов
 
+**28.11.2026 — 33/120 (27,50%), этап 3: 1/6. 3.1 DOCUMENTATION PASS.** Три решения владельца, [контракт](../STAGE2_ARCHITECTURE_SPEC.md#технический-контракт-текущего-31--редакция-1-28112026), verified readback/13 source links, DAG and existing schema/API map. Pinned core schema 10 vs main 17; future integration 4.2/4.6–4.9. No runtime or release change. Next 3.2 NOT_STARTED, owner approval for new decisions. Нижние записи исторические.
+
 **28.11.2026 — 32/120 (26,67%), этап 2: 22/22 TECHNICAL PASS.** Пункт 2.22 принят по существующим подтверждениям 2.12–2.19, свежему readback пяти COMPLETE цепочек, результатов обоих агентов и журналов CI/Netcup. 19 automatic dispatch, 0 extra on documented replay; .77 / rollback .76, local backup .75 integrity/restore ok. 2.20/2.21 separately PASS. Technical GO only existing two-agent owner-operated scope; unattended activation, dynamic registration, multi-project and broad production not accepted. Next 3.1 not started. [HANDOFF](../HANDOFF.md), [CURRENT_TASK](../CURRENT_TASK.md). Нижние записи исторические.
 
 **28.11.2026 — 31/120 (25,83%), этап 2: 21/22.** По поручению владельца отдельная проверка квот подписки исключена, не PASS; бывший 2.23 — теперь 2.22 итоговая приёмка транспорта, NOT_STARTED. Все принятые пункты сохранены; 2.21 PASS, production .77 / rollback .76. Только документация. Нижние записи исторические.
