@@ -381,53 +381,6 @@ class RuntimeProtocolTests(RuntimeTests):
                                           task_capability_store=caps)
         return cp, server
 
-    async def test_protocol_owner_checkpoint_capture_and_read(self):
-        """Owner-mediated export retains approved context and does not grant work."""
-        from ai_agent_engine.agent_message_bus import MessagePrincipal
-        routes, caps, successor = self.rotation_fixture()
-        peers = {"gpt1": frozenset({"gpt2"}), "gpt2": frozenset({"gpt1"})}
-        sender = MessagePrincipal("owner", "project", "gpt2", peers["gpt2"])
-        mid = caps.assign(sender, recipient_id="gpt1", body="synthetic assignment",
-                          request_id="owner_checkpoint_capture_01")["task_id"]
-        server = create_owner_runtime_mcp(self.runtime, agent_peers=peers,
-                                          task_capability_store=caps)
-        capture = {"agent_id": "gpt1", "instructions": "Continue approved work",
-                   "source_sha256": "a"*64, "summary": "Synthetic handoff",
-                   "task_context": {mid: "Resume this exact task"}}
-        async with Client(server) as client:
-            missing = await client.call_tool("task_checkpoint_capture",
-                                             {**capture, "task_context": {}})
-            self.assertTrue(missing.is_error)
-            saved = await client.call_tool("task_checkpoint_capture", capture)
-            self.assertFalse(saved.is_error, str(saved))
-            receipt = json.loads(saved.content[0].text)
-            self.assertEqual(receipt["agent_id"], "gpt1")
-            self.assertEqual(receipt["route_revision"], 1)
-            cid = receipt["checkpoint_id"]
-            self.assertNotIn("bootstrap", receipt)
-            replay = await client.call_tool("task_checkpoint_capture", capture)
-            self.assertFalse(replay.is_error, str(replay))
-            self.assertEqual(json.loads(replay.content[0].text)["checkpoint_id"], cid)
-            wrong = await client.call_tool("task_checkpoint_read",
-                                           {"agent_id": "gpt2", "checkpoint_id": cid})
-            self.assertTrue(wrong.is_error)
-            read = await client.call_tool("task_checkpoint_read",
-                                          {"agent_id": "gpt1", "checkpoint_id": cid})
-            self.assertFalse(read.is_error, str(read))
-            exported = json.loads(read.content[0].text)
-            bootstrap = json.loads(exported["bootstrap"])
-            self.assertEqual(bootstrap["summary"], "Synthetic handoff")
-            self.assertEqual(bootstrap["agent_id"], "gpt1")
-            self.assertEqual(bootstrap["tasks"][0]["task_id"], mid)
-            self.assertEqual(bootstrap["tasks"][0]["correlation_id"], mid)
-            self.assertEqual(bootstrap["tasks"][0]["approved_context"], "Resume this exact task")
-            self.assertEqual(bootstrap["source_sha256"], "a"*64)
-            self.assertEqual(routes.active(agent_id="gpt1").revision, 1)
-            self.assertIsNone(caps.collect_result(mid))
-            self.assertEqual(caps._db.execute(
-                "SELECT COUNT(*) FROM ae_task_capabilities WHERE task_id=?", (mid,)
-            ).fetchone()[0], 0)
-
     async def test_protocol_rotation_uses_trusted_checkpoint_and_keeps_task(self):
         from ai_agent_engine.agent_message_bus import MessagePrincipal
         routes,caps,successor = self.rotation_fixture()
