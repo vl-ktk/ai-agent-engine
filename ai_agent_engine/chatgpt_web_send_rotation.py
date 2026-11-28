@@ -144,6 +144,61 @@ class SendChatRotation:
             return self.rotate(principal, cp.checkpoint_id,
                                source_sha256=source_sha256, port=port)
 
+    def capture_rotate_and_continue(self, principal, *, expected_revision,
+                                    instructions, source_sha256, summary,
+                                    task_context, port: SyntheticCreatePort,
+                                    task_id, dispatcher):
+        """Compose the existing rotation and dispatch journals on the same writer.
+
+        Only the selected unfinished incoming assignment is continued. This
+        synthetic integration never renews a previously issued grant or retries
+        an uncertain creation or dispatch. The host supplies approved ports.
+        """
+        from .task_capability_dispatch import CapabilityDispatcher, DispatchApproval
+
+        with self._lock:
+            agent = self._cp._principal(principal)
+            if (type(dispatcher) is not CapabilityDispatcher
+                    or dispatcher._routes is not self._routes
+                    or dispatcher._store._db is not self._db
+                    or dispatcher._store._lock is not self._lock
+                    or dispatcher._scope != self._scope):
+                raise RotationHold('TRUSTED_DISPATCH_HOST_REQUIRED')
+            dispatcher._store._task_id(task_id)
+            if type(expected_revision) is not int or expected_revision < 1:
+                raise RotationHold('INVALID_ROUTE_REVISION')
+            if type(task_context) is not dict or task_id not in task_context:
+                raise RotationHold('TASK_CONTEXT_INCOMPLETE_OR_FOREIGN')
+            row = self._row(agent, expected_revision)
+            if row is None:
+                tasks = self._cp._tasks(agent)
+            else:
+                cp = self._cp.load(principal, row[1])
+                tasks = json.loads(cp.bootstrap)['tasks']
+            if not any(t['task_id'] == task_id and t['recipient_id'] == agent
+                       and t['state'] == 'CAPABILITY_ASSIGNED' for t in tasks):
+                raise RotationHold('CONTINUATION_TASK_UNAVAILABLE')
+            approval = DispatchApproval(task_id, agent, expected_revision + 1)
+            assignment = dispatcher._store._assignment(task_id)
+            entry = dispatcher._entry(task_id)
+            if (assignment is None or assignment[0] != agent
+                    or (entry is None and assignment[5] <= dispatcher._store._now())):
+                raise RotationHold('CONTINUATION_TASK_UNAVAILABLE')
+            if entry is not None:
+                if entry[:2] != (agent, approval.route_revision) or row is None or row[2] != 'COMPLETE':
+                    raise RotationHold('DISPATCH_APPROVAL_CHANGED')
+            elif dispatcher._store._row(task_id) is not None:
+                raise RotationHold('GRANT_ALREADY_ISSUED')
+            out = self.capture_and_rotate(
+                principal, expected_revision=expected_revision,
+                instructions=instructions, source_sha256=source_sha256,
+                summary=summary, task_context=task_context, port=port)
+            if out.state != 'COMPLETE':
+                return out, None
+        # Dispatch revalidates the revision before committing a fresh grant.
+        # Its activation runs outside the writer lock, allowing result callbacks.
+        return out, dispatcher.dispatch(approval)
+
     def rotate(self, principal, checkpoint_id, *, source_sha256, port: SyntheticCreatePort):
         """At most one synthetic create per agent/predecessor revision.
 
