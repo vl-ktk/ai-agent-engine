@@ -532,9 +532,12 @@ SendChatRotation(SendCheckpointStore(SendRecovery(SendOnlyHost(bus,routes,roles,
         mid = caps.assign(self.roles['beta'],recipient_id='alpha',
                           body='synthetic',request_id='rotation_expired_cap',ttl_seconds=60)['task_id']
         now[0] = 1061.0
-        self.setup_rotation({mid:'Expired assignment; await core decision'})
-        self.assertEqual(json.loads(self.cp.bootstrap)['tasks'][0]['expires_at'],1060.0)
+        historical_assignment = caps._assignment(mid)
+        self.assertEqual(historical_assignment[5],1060.0)
+        self.setup_rotation({})
+        self.assertEqual(json.loads(self.cp.bootstrap)['tasks'],[])
         self.assertEqual(self.run_rotation(Port(created)).route_revision,2)
+        self.assertEqual(caps._assignment(mid),historical_assignment)
         worker = SyntheticPort(caps)
         with self.assertRaisesRegex(DispatchHold,'ASSIGNMENT_DENIED'):
             CapabilityDispatcher(caps,self.routes,worker).dispatch(DispatchApproval(mid,'alpha',2))
