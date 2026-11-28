@@ -151,6 +151,26 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(routes.history(agent_id="gpt1")), 2)
         self.assertIsNone(successor.last_navigation)
 
+    async def test_owner_runtime_rotation_preserves_predecessor_draft(self):
+        routes, _, successor = self.rotation_fixture()
+        old = routes.active(agent_id="gpt1")
+        predecessor = next(p for p in self.context.pages if p.url == old.direct_url)
+        # The synthetic locator records writes. Seed an unsent draft and prove
+        # the actual rotation path does not edit, navigate or close its page.
+        draft = "Unsaved synthetic draft"
+        predecessor._locator.fill(draft)
+        await self.runtime.invoke("browser_select_tab", tab_id="tab-4",
+                                  operation_id="select_draft_successor_01")
+        self.assertEqual((await self.rotate_fixture(successor.url))["revision"], 2)
+        self.assertEqual(predecessor._locator.actions, [("fill", draft)])
+        self.assertEqual(predecessor.keyboard.actions, [])
+        self.assertEqual(predecessor.mouse.actions, [])
+        self.assertEqual(predecessor.url, old.direct_url)
+        self.assertIsNone(predecessor.last_navigation)
+        self.assertFalse(predecessor.is_closed())
+        self.assertIn(predecessor, self.context.pages)
+        self.assertEqual(routes.history(agent_id="gpt1")[0], old)
+
     async def test_owner_runtime_accepts_same_project_url_alias_and_opens_actual_url(self):
         routes, _, successor = self.rotation_fixture()
         sidebar_url = successor.url
