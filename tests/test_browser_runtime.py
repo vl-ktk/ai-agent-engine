@@ -404,10 +404,68 @@ class RuntimeProtocolTests(RuntimeTests):
             self.assertFalse(replay.is_error,str(replay))
             self.assertIn("ALREADY_RECORDED",replay.content[0].text)
             self.assertEqual(len(routes.history(agent_id="gpt1")),2)
-            grant = caps.issue(mid,agent_id="gpt1",expected_generation=0)
-            self.assertEqual(caps.read_task(mid,grant.token)["task_id"],mid)
-            caps.submit_result(mid,grant.token,kind="result",body="continued")
-            self.assertEqual(caps.collect_result(mid)["correlation_id"],mid)
+            # Exercise the existing owner dispatch and real worker SDK rather
+            # than issuing a grant and submitting directly against SQLite.
+            # All browser content and capabilities here are disposable fixtures.
+            from tests.test_browser_operator import FakeLocator
+            from ai_agent_engine.task_capability_mcp import create_task_capability_mcp
+            import re
+            editor = {"draft": "", "sent": []}
+
+            class Editor(FakeLocator):
+                def fill(self, value, timeout=None):
+                    editor["draft"] = value
+
+            class Send(FakeLocator):
+                def click(self, timeout=None):
+                    editor["sent"].append(editor["draft"])
+                    editor["draft"] = ""
+
+            class Body(FakeLocator):
+                def aria_snapshot(self, timeout=None):
+                    return '- textbox "Ask ChatGPT":\n  - paragraph'+(
+                        ": "+editor["draft"]+'\n- button "Send"' if editor["draft"] else "")
+
+            successor.evaluate = lambda _: {
+                "editor_count": 1, "draft_starts_with_prefix": False,
+                "draft_has_middle": False, "draft_ends_with_tail": False,
+                "draft_task_id": None, "draft_length": 0,
+                "generating": False, "transcript_has_task_id": False,
+                "transcript_scanned": 0, "transcript_editor_only": False,
+                "origin_valid": True}
+            original_locator = successor.locator
+            successor.locator = lambda selector: (Body() if selector == "body"
+                                                  else original_locator(selector))
+            successor.get_by_role = lambda role,name,exact: Editor() if role == "textbox" else Send()
+            dispatch_args = {"task_id":mid,"recipient_id":"gpt1",
+                             "expected_revision":2,"operation_id":"dispatch_cp_protocol_01"}
+            dispatched = await client.call_tool("browser_dispatch_capability_task",dispatch_args)
+            self.assertFalse(dispatched.is_error)
+            self.assertEqual(json.loads(dispatched.content[0].text)["status"],"SUBMITTED")
+            self.assertEqual(len(editor["sent"]),1)
+            self.assertIn(mid,editor["sent"][0])
+            token = re.search(r"capability ([A-Za-z0-9_-]{43})",editor["sent"][0]).group(1)
+            self.assertNotIn(token,dispatched.content[0].text)
+            worker_args = {"task_id":mid,"capability":token}
+            async with Client(create_task_capability_mcp(caps)) as worker:
+                read = await worker.call_tool("task_read",worker_args)
+                self.assertFalse(read.is_error)
+                task = json.loads(read.content[0].text)
+                self.assertEqual((task["task_id"],task["agent_id"],task["correlation_id"],task["body"]),
+                                 (mid,"gpt1",mid,"synthetic"))
+                self.assertFalse((await worker.call_tool("task_submit",
+                    dict(worker_args,kind="result",body="continued"))).is_error)
+            collected = await client.call_tool("task_collect",{"task_id":mid})
+            self.assertFalse(collected.is_error)
+            receipt = json.loads(collected.content[0].text)["result"]
+            self.assertEqual((receipt["agent_id"],receipt["correlation_id"],receipt["body"]),
+                             ("gpt1",mid,"continued"))
+            again = await client.call_tool("browser_dispatch_capability_task",
+                dict(dispatch_args,operation_id="dispatch_cp_protocol_02"))
+            self.assertFalse(again.is_error)
+            self.assertEqual(json.loads(again.content[0].text)["status"],"RESULT_RECORDED")
+            self.assertEqual(len(editor["sent"]),1)
+            self.assertEqual(len(routes.history(agent_id="gpt1")),2)
 
     async def test_protocol_rotation_rejects_stale_checkpoint_without_route_change(self):
         from ai_agent_engine.agent_message_bus import MessagePrincipal
